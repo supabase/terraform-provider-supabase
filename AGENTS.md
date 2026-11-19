@@ -5,7 +5,7 @@ Instructions for AI coding agents working in this repository. It collects what m
 ## Repository map
 
 - `internal/provider/`: all provider code, one file per resource or data source (`<name>_resource.go`, `<name>_data_source.go`) with tests alongside (`<name>_resource_test.go`).
-- `internal/provider/provider.go`: provider config, HTTP client with GET retries, and the `Resources()` / `DataSources()` registration lists.
+- `internal/provider/provider.go`: provider config, HTTP client with GET retries, and the provider entry point. `Resources()` / `DataSources()` return the generated `registry_gen.go` lists.
 - `internal/provider/utils.go`: shared helpers (`NullableToString`, `waitForProjectActive`, `waitForServicesActive`, `waitForAuthServiceActive`).
 - `internal/provider/constants_test.go`: shared test fixtures (`testProjectRef`, API paths like `thirdPartyAuthApiPath`).
 - `examples/`: Terraform snippets used in the docs, embedded by `examples/examples.go` for tests.
@@ -134,7 +134,7 @@ func TestAccThingResource_Case(t *testing.T) {
 ## Adding a resource or data source
 
 1. `internal/provider/<name>_resource.go` (or `_data_source.go`), modeled on the reference.
-2. Register the constructor in `Resources()` or `DataSources()` in `provider.go`.
+2. Run `make register` to add the constructor to `registry_gen.go`. Any top-level `NewX() resource.Resource` or `NewX() datasource.DataSource` is picked up automatically; commit the result.
 3. `examples/resources/supabase_<name>/resource.tf` and `import.sh` (data sources: `examples/data-sources/supabase_<name>/data-source.tf`).
 4. Embed the example in `examples/examples.go`.
 5. `internal/provider/<name>_resource_test.go`, following the test rules above.

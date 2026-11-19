@@ -78,5 +78,9 @@ generate-json: ## Regenerate docs/schema.json
 generate-docs: ## Regenerate the docs in docs/
 	@go generate ./...
 
+.PHONY: register
+register: ## Regenerate the resource and data source registry (internal/provider/registry_gen.go)
+	go generate -run registry .
+
 .PHONY: generate
 generate: generate-docs generate-json ## Regenerate the docs and docs/schema.json
