@@ -20,7 +20,7 @@ import (
 
 // Generate the list of resources and data sources. This must run before the docs
 // generation below, which builds the provider.
-//go:generate go run ./internal/generate/registry -dir internal/provider
+//go:generate go run ./internal/generate/registry -dir internal/services
 
 // Run the docs generation tool, check its repository for more information on how it works and how docs
 // can be customized.

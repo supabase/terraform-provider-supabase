@@ -1,4 +1,4 @@
-package provider
+package services
 
 import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"

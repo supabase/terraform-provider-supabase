@@ -1,7 +1,7 @@
 // Copyright (c) HashiCorp, Inc.
 // SPDX-License-Identifier: MPL-2.0
 
-package provider
+package services_test
 
 import (
 	"bytes"
@@ -26,6 +26,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/services"
 	"gopkg.in/h2non/gock.v1"
 )
 
@@ -41,7 +42,7 @@ func mockMultipartBodyResponse(t *testing.T, projectRef, slug, entrypointPath st
 	if err != nil {
 		t.Fatalf("Failed to create metadata part: %v", err)
 	}
-	meta := bundleMetadata{EntrypointPath: entrypointPath}
+	meta := services.BundleMetadata{EntrypointPath: entrypointPath}
 	if err := json.NewEncoder(pw).Encode(meta); err != nil {
 		t.Fatalf("Failed to encode metadata: %v", err)
 	}

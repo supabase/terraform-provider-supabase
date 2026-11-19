@@ -15,18 +15,18 @@ func TestGenerate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("a_resource.go", `package provider
+	write("a_resource.go", `package services
 func NewBResource() resource.Resource { return nil }
 func NewAResource() resource.Resource { return nil }
 func NewWithArg(x int) resource.Resource { return nil }
 func newPrivate() resource.Resource { return nil }
 func (p *P) NewMethod() resource.Resource { return nil }
 `)
-	write("a_data_source.go", `package provider
+	write("a_data_source.go", `package services
 func NewADataSource() datasource.DataSource { return nil }
 func New(version string) func() provider.Provider { return nil }
 `)
-	write("a_resource_test.go", `package provider
+	write("a_resource_test.go", `package services
 func NewTestOnlyResource() resource.Resource { return nil }
 `)
 
@@ -36,7 +36,7 @@ func NewTestOnlyResource() resource.Resource { return nil }
 	}
 	got := string(src)
 
-	for _, want := range []string{"type generatedRegistry struct{}", "var _ Registry = generatedRegistry{}", "NewAResource,", "NewBResource,", "NewADataSource,"} {
+	for _, want := range []string{"type generatedRegistry struct{}", "var _ Registry = generatedRegistry{}", "func DefaultRegistry() Registry", "NewAResource,", "NewBResource,", "NewADataSource,"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}

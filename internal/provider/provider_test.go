@@ -11,28 +11,20 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
-	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/supabase/terraform-provider-supabase/internal/services"
 	"gopkg.in/h2non/gock.v1"
 )
-
-// newWithBaseClient injects a base HTTP client into the provider for acceptance
-// tests that rely on gock to intercept GET requests through the retrying transport.
-func newWithBaseClient(version string, base *http.Client) func() provider.Provider {
-	return func() provider.Provider {
-		return &SupabaseProvider{version: version, baseHTTPClient: base}
-	}
-}
 
 // testAccProtoV6ProviderFactories are used to instantiate a provider during
 // acceptance testing. The factory function will be invoked for every Terraform
 // CLI command executed to create a provider server to which the CLI can
 // reattach.
 var testAccProtoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServer, error){
-	"supabase": providerserver.NewProtocol6WithError(newWithBaseClient("test", http.DefaultClient)()),
+	"supabase": providerserver.NewProtocol6WithError(NewWithBaseClient("test", http.DefaultClient)()),
 }
 
 var testAccProtoV6ProviderFactoriesActual = map[string]func() (tfprotov6.ProviderServer, error){
@@ -401,11 +393,11 @@ data "supabase_branch" "test" {
 type fakeRegistry struct{}
 
 func (fakeRegistry) Resources() []func() fwresource.Resource {
-	return []func() fwresource.Resource{NewProjectResource}
+	return []func() fwresource.Resource{func() fwresource.Resource { return nil }}
 }
 
 func (fakeRegistry) DataSources() []func() datasource.DataSource {
-	return []func() datasource.DataSource{NewPoolerDataSource}
+	return []func() datasource.DataSource{func() datasource.DataSource { return nil }}
 }
 
 func TestProviderUsesInjectedRegistry(t *testing.T) {
@@ -418,7 +410,7 @@ func TestProviderUsesInjectedRegistry(t *testing.T) {
 	}
 
 	def := &SupabaseProvider{}
-	if got := len(def.Resources(context.Background())); got != len(generatedRegistry{}.Resources()) {
+	if got := len(def.Resources(context.Background())); got != len(services.DefaultRegistry().Resources()) {
 		t.Errorf("nil registry should default to the generated one, got %d resources", got)
 	}
 }

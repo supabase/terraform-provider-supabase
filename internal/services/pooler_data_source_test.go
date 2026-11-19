@@ -1,7 +1,7 @@
 // Copyright (c) HashiCorp, Inc.
 // SPDX-License-Identifier: MPL-2.0
 
-package provider
+package services_test
 
 import (
 	"os"
@@ -16,41 +16,34 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
-func TestAccBranchDataSource(t *testing.T) {
+func TestAccPoolerDataSource(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
 		t.Skip("Organization ID not set")
 	}
 
 	projectResourceName := "supabase_project.test"
-	resourceName := "supabase_branch.test"
-	dataSourceName := "data.supabase_branch.test"
-	gitBranch := "develop"
+	dataSourceName := "data.supabase_pooler.test"
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Read testing
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Branch/datasource/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Pooler/basic/"),
 				ConfigVariables: config.Variables{
 					"organization_id": config.StringVariable(organizationID),
 					"project_name":    config.StringVariable(acctest.RandomName()),
-					"git_branch":      config.StringVariable(gitBranch),
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.CompareValuePairs(
-						dataSourceName, tfjsonpath.New("parent_project_ref"),
+						dataSourceName, tfjsonpath.New("project_ref"),
 						projectResourceName, tfjsonpath.New("id"),
 						compare.ValuesSame(),
 					),
-					statecheck.ExpectKnownValue(dataSourceName, tfjsonpath.New("branches"), knownvalue.SetSizeExact(1)),
-					statecheck.ExpectKnownValue(dataSourceName, tfjsonpath.New("branches"), knownvalue.SetPartial([]knownvalue.Check{
-						knownvalue.ObjectPartial(map[string]knownvalue.Check{
-							"git_branch": knownvalue.StringExact(gitBranch),
-						}),
+					statecheck.ExpectKnownValue(dataSourceName, tfjsonpath.New("url"), knownvalue.MapPartial(map[string]knownvalue.Check{
+						"transaction": knownvalue.NotNull(),
 					})),
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("git_branch"), knownvalue.StringExact(gitBranch)),
 				},
 			},
 		},

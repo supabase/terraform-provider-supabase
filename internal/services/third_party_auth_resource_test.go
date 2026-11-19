@@ -1,7 +1,7 @@
 // Copyright (c) HashiCorp, Inc.
 // SPDX-License-Identifier: MPL-2.0
 
-package provider
+package services_test
 
 import (
 	"crypto/rand"
@@ -33,6 +33,7 @@ import (
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/services"
 	"gopkg.in/h2non/gock.v1"
 )
 
@@ -420,7 +421,7 @@ resource "supabase_third_party_auth" "test" {
 }
 
 func TestBuildThirdPartyAuthCreateBody_CustomJWKSRejectsPrivateMaterial(t *testing.T) {
-	data := &ThirdPartyAuthResourceModel{
+	data := &services.ThirdPartyAuthResourceModel{
 		ProjectRef: types.StringValue(testProjectRef),
 		CustomJWKS: jsontypes.NewNormalizedValue(`{
   "keys": [
@@ -435,7 +436,7 @@ func TestBuildThirdPartyAuthCreateBody_CustomJWKSRejectsPrivateMaterial(t *testi
 }`),
 	}
 
-	_, diags := buildThirdPartyAuthCreateBody(data)
+	_, diags := services.BuildThirdPartyAuthCreateBody(data)
 	if !diags.HasError() {
 		t.Fatalf("expected diagnostics for private custom_jwks")
 	}
@@ -447,11 +448,11 @@ func TestBuildThirdPartyAuthCreateBody_CustomJWKSRejectsPrivateMaterial(t *testi
 func TestBuildThirdPartyAuthCreateBody_RejectsUnknownSources(t *testing.T) {
 	testCases := []struct {
 		name string
-		data ThirdPartyAuthResourceModel
+		data services.ThirdPartyAuthResourceModel
 	}{
 		{
 			name: "oidc_issuer_url",
-			data: ThirdPartyAuthResourceModel{
+			data: services.ThirdPartyAuthResourceModel{
 				ProjectRef:    types.StringValue(testProjectRef),
 				OIDCIssuerURL: types.StringUnknown(),
 				JWKSURL:       types.StringNull(),
@@ -460,7 +461,7 @@ func TestBuildThirdPartyAuthCreateBody_RejectsUnknownSources(t *testing.T) {
 		},
 		{
 			name: "jwks_url",
-			data: ThirdPartyAuthResourceModel{
+			data: services.ThirdPartyAuthResourceModel{
 				ProjectRef:    types.StringValue(testProjectRef),
 				OIDCIssuerURL: types.StringNull(),
 				JWKSURL:       types.StringUnknown(),
@@ -469,7 +470,7 @@ func TestBuildThirdPartyAuthCreateBody_RejectsUnknownSources(t *testing.T) {
 		},
 		{
 			name: "custom_jwks",
-			data: ThirdPartyAuthResourceModel{
+			data: services.ThirdPartyAuthResourceModel{
 				ProjectRef:    types.StringValue(testProjectRef),
 				OIDCIssuerURL: types.StringNull(),
 				JWKSURL:       types.StringNull(),
@@ -480,7 +481,7 @@ func TestBuildThirdPartyAuthCreateBody_RejectsUnknownSources(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			_, diags := buildThirdPartyAuthCreateBody(&testCase.data)
+			_, diags := services.BuildThirdPartyAuthCreateBody(&testCase.data)
 			if !diags.HasError() {
 				t.Fatalf("expected diagnostics for unknown %s", testCase.name)
 			}
@@ -494,11 +495,11 @@ func TestBuildThirdPartyAuthCreateBody_RejectsUnknownSources(t *testing.T) {
 func TestBuildThirdPartyAuthCreateBody_RequiresExactlyOneKnownSource(t *testing.T) {
 	testCases := []struct {
 		name string
-		data ThirdPartyAuthResourceModel
+		data services.ThirdPartyAuthResourceModel
 	}{
 		{
 			name: "zero",
-			data: ThirdPartyAuthResourceModel{
+			data: services.ThirdPartyAuthResourceModel{
 				ProjectRef:    types.StringValue(testProjectRef),
 				OIDCIssuerURL: types.StringNull(),
 				JWKSURL:       types.StringNull(),
@@ -507,7 +508,7 @@ func TestBuildThirdPartyAuthCreateBody_RequiresExactlyOneKnownSource(t *testing.
 		},
 		{
 			name: "multiple",
-			data: ThirdPartyAuthResourceModel{
+			data: services.ThirdPartyAuthResourceModel{
 				ProjectRef:    types.StringValue(testProjectRef),
 				OIDCIssuerURL: types.StringValue("https://issuer.example.com"),
 				JWKSURL:       types.StringValue("https://issuer.example.com/.well-known/jwks.json"),
@@ -518,7 +519,7 @@ func TestBuildThirdPartyAuthCreateBody_RequiresExactlyOneKnownSource(t *testing.
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			_, diags := buildThirdPartyAuthCreateBody(&testCase.data)
+			_, diags := services.BuildThirdPartyAuthCreateBody(&testCase.data)
 			if !diags.HasError() {
 				t.Fatalf("expected diagnostics for %s sources", testCase.name)
 			}
@@ -530,10 +531,10 @@ func TestBuildThirdPartyAuthCreateBody_RequiresExactlyOneKnownSource(t *testing.
 }
 
 func TestSetThirdPartyAuthState_CustomJWKSRejectsPrivateMaterial(t *testing.T) {
-	data := &ThirdPartyAuthResourceModel{
+	data := &services.ThirdPartyAuthResourceModel{
 		ProjectRef: types.StringValue(testProjectRef),
 	}
-	diags := setThirdPartyAuthState(data, api.ThirdPartyAuth{
+	diags := services.SetThirdPartyAuthState(data, api.ThirdPartyAuth{
 		Id:   thirdPartyAuthUUID(t, testThirdPartyAuthUUID),
 		Type: "custom_jwks",
 		CustomJwks: nullable.NewNullableWithValue[interface{}](map[string]any{
@@ -560,10 +561,10 @@ func TestSetThirdPartyAuthState_CustomJWKSRejectsPrivateMaterial(t *testing.T) {
 }
 
 func TestSetThirdPartyAuthState_ResolvedJWKSRejectsPrivateMaterial(t *testing.T) {
-	data := &ThirdPartyAuthResourceModel{
+	data := &services.ThirdPartyAuthResourceModel{
 		ProjectRef: types.StringValue(testProjectRef),
 	}
-	diags := setThirdPartyAuthState(data, api.ThirdPartyAuth{
+	diags := services.SetThirdPartyAuthState(data, api.ThirdPartyAuth{
 		Id:         thirdPartyAuthUUID(t, testThirdPartyAuthUUID),
 		Type:       "oidc",
 		CustomJwks: nullable.NewNullNullable[interface{}](),

@@ -68,7 +68,7 @@ The `go` directive in `go.mod` is only the minimum language version and may be l
 
 The provider is built on the [Terraform Plugin Framework](https://developer.hashicorp.com/terraform/plugin/framework). Each resource calls the [Supabase Management API](https://supabase.com/docs/reference/api/introduction) through the generated Go client in [`github.com/supabase/cli/pkg/api`](https://pkg.go.dev/github.com/supabase/cli/pkg/api), so a resource can only use the endpoints that client exposes. If you're planning a feature, check that the endpoint you need is there before you start, and mention it in your issue if it isn't.
 
-Most of your work happens in `internal/provider/`, where each resource lives in its own file, such as `apikey_resource.go`, with its tests next to it in `apikey_resource_test.go`. The Terraform snippets in `examples/` appear in the docs, and many tests use them as their configuration too. The [examples README](examples/README.md) explains how that works.
+Most of your work happens in `internal/services/`, where each resource lives in its own file, such as `apikey_resource.go`, with its tests next to it in `apikey_resource_test.go`. The Terraform snippets in `examples/` appear in the docs, and many tests use them as their configuration too. The [examples README](examples/README.md) explains how that works.
 
 ### Building and testing
 
@@ -83,7 +83,7 @@ make lint
 When the tests pass, the output of `make test` ends with a line similar to the following:
 
 ```
-ok  	github.com/supabase/terraform-provider-supabase/internal/provider	12.561s
+ok  	github.com/supabase/terraform-provider-supabase/internal/services	12.561s
 ```
 
 Every test mocks the Management API with [gock](https://github.com/h2non/gock), so you don't need a Supabase account or an access token, and the tests never create or change anything real.
@@ -137,15 +137,15 @@ Your build talks to the real Management API with your access token, so `terrafor
 
 ## Adding a resource or data source
 
-A new resource touches a handful of places, and the easiest way to start is to copy an existing one. [`third_party_auth_resource.go`](internal/provider/third_party_auth_resource.go) is a good model, because it follows the patterns reviewers look for.
+A new resource touches a handful of places, and the easiest way to start is to copy an existing one. [`third_party_auth_resource.go`](internal/services/third_party_auth_resource.go) is a good model, because it follows the patterns reviewers look for.
 
-Start with the resource itself in `internal/provider/<name>_resource.go`, or `<name>_data_source.go` for a data source. It holds the schema, the CRUD methods and, for resources, `ImportState`. Give the resource and each attribute a `MarkdownDescription`, because that's the text users read in the docs.
+Start with the resource itself in `internal/services/<name>_resource.go`, or `<name>_data_source.go` for a data source. It holds the schema, the CRUD methods and, for resources, `ImportState`. Give the resource and each attribute a `MarkdownDescription`, because that's the text users read in the docs.
 
-Then register the constructor in `Resources()` or `DataSources()` in [`provider.go`](internal/provider/provider.go), so Terraform knows the resource exists.
+Then run `make register` to add the constructor to the generated registry in [`registry_gen.go`](internal/services/registry_gen.go), so Terraform knows the resource exists.
 
 Add an example in `examples/resources/supabase_<name>/resource.tf`, with an `import.sh` next to it that shows the import ID in the same style as the other resources. A data source gets `examples/data-sources/supabase_<name>/data-source.tf` instead. Embed the example in [`examples/examples.go`](examples/examples.go) and use it as the configuration in at least one test, so a broken example fails the tests before it reaches the docs.
 
-Write the tests in `<name>_resource_test.go`, and mock every API call with gock. Shared API paths live in [`constants_test.go`](internal/provider/constants_test.go). Finally, regenerate the docs as described in the next section.
+Write the tests in `<name>_resource_test.go`, and mock every API call with gock. Shared API paths live in [`constants_test.go`](internal/services/constants_test.go). Finally, regenerate the docs as described in the next section.
 
 ## Updating the docs
 
