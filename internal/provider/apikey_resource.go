@@ -22,6 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -170,15 +171,15 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	found, diags := readApiKeyFound(ctx, &data, r.client)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	err := readApiKeyDatabase(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		tflog.Info(ctx, "api key not found. Removing from state.")
+		resp.State.RemoveResource(ctx)
 		return
 	}
 
-	// If the key was deleted out-of-band, remove it from state
-	if !found {
-		resp.State.RemoveResource(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
 
@@ -364,28 +365,17 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	resp.Diagnostics.Append(deleteApiKey(ctx, &data, r.client)...)
 }
 
-func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	found, diags := readApiKeyFound(ctx, state, client)
-	if !found && !diags.HasError() {
-		msg := fmt.Sprintf("Unable to read apiKey database, got status %d", http.StatusNotFound)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-	}
-	return diags
-}
-
-// readApiKeyFound reports false (without an error) when the key no longer exists.
-func readApiKeyFound(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) (bool, diag.Diagnostics) {
+// readApiKeyDatabase refreshes state from the API. It returns an errs.NotFoundErr when the key no longer exists.
+func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1GetProjectApiKeyParams{Reveal: Ptr(true)})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read apiKey database, got error: %s", err)
-		return false, diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read api key, got error: %w", err)
 	}
 	if httpResp.StatusCode() == http.StatusNotFound {
-		return false, nil
+		return errs.NewNotFoundErr("api key", state.Id.ValueString())
 	}
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read apiKey database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return false, diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read api key, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
 	idValue := NullableToString(httpResp.JSON200.Id)
@@ -412,7 +402,7 @@ func readApiKeyFound(ctx context.Context, state *ApiKeyResourceModel, client *ap
 			"role": types.StringValue(roleValue),
 		})
 		if diags.HasError() {
-			return false, diags
+			return fmt.Errorf("unable to read api key, got error: %v", diags)
 		}
 		secretJwtTemplate = obj
 	} else {
@@ -420,7 +410,7 @@ func readApiKeyFound(ctx context.Context, state *ApiKeyResourceModel, client *ap
 			"role": types.StringNull(),
 		})
 		if diags.HasError() {
-			return false, diags
+			return fmt.Errorf("unable to read api key, got error: %v", diags)
 		}
 		secretJwtTemplate = obj
 	}
@@ -432,7 +422,7 @@ func readApiKeyFound(ctx context.Context, state *ApiKeyResourceModel, client *ap
 	state.Type = database.Type
 	state.Description = database.Description
 	state.SecretJwtTemplate = database.SecretJwtTemplate
-	return true, nil
+	return nil
 }
 
 func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -505,7 +495,10 @@ func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 	}
 	plan.SecretJwtTemplate = obj
 
-	return readApiKeyDatabase(ctx, plan, client)
+	if err := readApiKeyDatabase(ctx, plan, client); err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	}
+	return nil
 }
 
 func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -532,7 +525,10 @@ func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 
 	plan.Description = NullableToString(httpResp.JSON200.Description)
 
-	return readApiKeyDatabase(ctx, plan, client)
+	if err := readApiKeyDatabase(ctx, plan, client); err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	}
+	return nil
 }
 
 func nullableDescription(description types.String) nullable.Nullable[string] {

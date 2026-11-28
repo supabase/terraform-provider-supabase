@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -190,15 +191,15 @@ func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	found, diags := readBranch(ctx, &data, r.client)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	err := readBranch(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		tflog.Info(ctx, "branch not found. Removing from state.")
+		resp.State.RemoveResource(ctx)
 		return
 	}
 
-	// If the branch was deleted out-of-band, remove it from state
-	if !found {
-		resp.State.RemoveResource(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
 
@@ -258,34 +259,30 @@ func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	plan.ParentProjectRef = types.StringValue(httpResp.JSON200.ParentProjectRef)
 	plan.GitBranch = types.StringPointerValue(httpResp.JSON200.GitBranch)
 	plan.Persistent = types.BoolValue(httpResp.JSON200.Persistent)
-	if diag := readBranchDatabase(ctx, plan, client); diag.HasError() {
-		for _, err := range diag.Errors() {
-			tflog.Warn(ctx, fmt.Sprintf("%s: %s", err.Summary(), err.Detail()))
-		}
+	if err := readBranchDatabase(ctx, plan, client); err != nil {
+		tflog.Warn(ctx, fmt.Sprintf("Client Error: %s", err))
 	}
 	return nil
 }
 
-func readBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) (bool, diag.Diagnostics) {
-	found, diags := readBranchDatabaseFound(ctx, state, client)
-	if !found || diags.HasError() {
-		return found, diags
+// readBranch refreshes state from the API. It returns an errs.NotFoundErr when the branch no longer exists.
+func readBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
+	if err := readBranchDatabase(ctx, state, client); err != nil {
+		return err
 	}
-	return true, readBranchPersistent(ctx, state, client)
+	return readBranchPersistent(ctx, state, client)
 }
 
-func readBranchPersistent(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func readBranchPersistent(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	if state.ParentProjectRef.IsNull() || state.Id.IsNull() {
 		return nil
 	}
 	httpResp, err := client.V1ListAllBranchesWithResponse(ctx, state.ParentProjectRef.ValueString())
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read branch, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read branch, got error: %w", err)
 	}
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 	for _, branch := range *httpResp.JSON200 {
 		if branch.Id.String() == state.Id.ValueString() {
@@ -296,28 +293,17 @@ func readBranchPersistent(ctx context.Context, state *BranchResourceModel, clien
 	return nil
 }
 
-func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	found, diags := readBranchDatabaseFound(ctx, state, client)
-	if !found && !diags.HasError() {
-		msg := fmt.Sprintf("Unable to read branch database, got status %d", http.StatusNotFound)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-	}
-	return diags
-}
-
-// readBranchDatabaseFound reports false (without an error) when the branch no longer exists.
-func readBranchDatabaseFound(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) (bool, diag.Diagnostics) {
+// readBranchDatabase refreshes the database block from the API. It returns an errs.NotFoundErr when the branch no longer exists.
+func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, state.Id.ValueString())
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read branch database, got error: %s", err)
-		return false, diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read branch database, got error: %w", err)
 	}
 	if httpResp.StatusCode() == http.StatusNotFound {
-		return false, nil
+		return errs.NewNotFoundErr("branch", state.Id.ValueString())
 	}
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return false, diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
 	database := BranchDatabaseModel{
@@ -332,7 +318,10 @@ func readBranchDatabaseFound(ctx context.Context, state *BranchResourceModel, cl
 	}
 	db, diags := types.ObjectValueFrom(ctx, database.AttributeTypes(), database)
 	state.Database = db
-	return !diags.HasError(), diags
+	if diags.HasError() {
+		return fmt.Errorf("unable to read branch database, got error: %v", diags)
+	}
+	return nil
 }
 
 func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -379,10 +368,8 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	// Update computed fields
 	plan.Id = types.StringValue(httpResp.JSON201.Id.String())
 	plan.Persistent = types.BoolValue(httpResp.JSON201.Persistent)
-	if diag := readBranchDatabase(ctx, plan, client); diag.HasError() {
-		for _, err := range diag.Errors() {
-			tflog.Warn(ctx, fmt.Sprintf("%s: %s", err.Summary(), err.Detail()))
-		}
+	if err := readBranchDatabase(ctx, plan, client); err != nil {
+		tflog.Warn(ctx, fmt.Sprintf("Client Error: %s", err))
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"gopkg.in/h2non/gock.v1"
 )
 
@@ -59,6 +60,13 @@ func TestAPIKeyResource_ReadRemovesResourceOnNotFound(t *testing.T) {
 	if !resp.State.Raw.IsNull() {
 		t.Fatal("expected resource to be removed from state on 404")
 	}
+
+	gock.New(defaultApiEndpoint).
+		Get(apiKeysApiPath + "/" + keyID).
+		Reply(http.StatusNotFound)
+	if err := readApiKeyDatabase(ctx, &data, client); !errs.NotFound(err) {
+		t.Fatalf("expected a not found error from readApiKeyDatabase, got: %v", err)
+	}
 }
 
 func TestBranchResource_ReadRemovesResourceOnNotFound(t *testing.T) {
@@ -102,5 +110,12 @@ func TestBranchResource_ReadRemovesResourceOnNotFound(t *testing.T) {
 	}
 	if !resp.State.Raw.IsNull() {
 		t.Fatal("expected resource to be removed from state on 404")
+	}
+
+	gock.New(defaultApiEndpoint).
+		Get("/v1/branches/" + branchID).
+		Reply(http.StatusNotFound)
+	if err := readBranch(ctx, &data, client); !errs.NotFound(err) {
+		t.Fatalf("expected a not found error from readBranch, got: %v", err)
 	}
 }
