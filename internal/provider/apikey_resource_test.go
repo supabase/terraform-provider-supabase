@@ -329,8 +329,7 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 				},
 			},
 			// After the key is deleted outside Terraform, Read removes it from state, so Terraform plans to
-			// create it again. The final destroy then deletes a key that is already gone, which covers
-			// Delete treating a 404 as success.
+			// create it again.
 			{
 				PreConfig: func() {
 					client, err := sweeperClient()

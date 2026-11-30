@@ -234,7 +234,14 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(deleteBranch(ctx, &data, r.client)...)
+	err := deleteBranch(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		return
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
+	}
 }
 
 func (r *BranchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
@@ -374,41 +381,44 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	return nil
 }
 
-func deleteBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func deleteBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1DeleteABranchWithResponse(ctx, state.Id.ValueString(), &api.V1DeleteABranchParams{})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to delete branch, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete branch, got error: %w", err)
 	}
+
+	if httpResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("branch", state.Id.ValueString())
+	}
+
 	// on 422 --> attempt demote and retry
 	if httpResp.StatusCode() == http.StatusUnprocessableEntity {
-		if diags := demoteBranch(ctx, state, client); diags.HasError() {
-			return diags
+		if err := demoteBranch(ctx, state, client); err != nil {
+			return err
 		}
+
 		httpResp, err = client.V1DeleteABranchWithResponse(ctx, state.Id.ValueString(), &api.V1DeleteABranchParams{})
 		if err != nil {
-			msg := fmt.Sprintf("Unable to delete branch, got error: %s", err)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+			return fmt.Errorf("unable to delete branch, got error: %w", err)
 		}
 	}
+
 	if httpResp.StatusCode() != http.StatusOK {
-		msg := fmt.Sprintf("Unable to delete branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 	return nil
 }
 
-func demoteBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func demoteBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1UpdateABranchConfigWithResponse(ctx, state.Id.ValueString(), api.UpdateBranchBody{
-		Persistent: Ptr(false),
+		Persistent: new(false),
 	})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to demote persistent branch, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to demote persistent branch, got error: %w", err)
 	}
+
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to demote persistent branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to demote persistent branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 	return nil
 }
