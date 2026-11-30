@@ -246,7 +246,7 @@ func TestWaitForServicesActive_UnhealthyFailsAfterTimeout(t *testing.T) {
 		Persist().
 		Reply(http.StatusOK).
 		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameDb, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "fatal"}`)},
+			{Name: api.V1ServiceHealthResponseNameDb, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "fatal"}`)},
 			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
 		})
 
@@ -461,7 +461,7 @@ func TestWaitForServicesActive_TransientErrorsKeepsPolling(t *testing.T) {
 
 	responses := [][]api.V1ServiceHealthResponse{
 		{
-			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "not found"}`)},
+			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "not found"}`)},
 			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.COMINGUP},
 		},
 		{
@@ -470,11 +470,11 @@ func TestWaitForServicesActive_TransientErrorsKeepsPolling(t *testing.T) {
 		},
 		{
 			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "Failed to retrieve project's auth service health"}`)},
+			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Failed to retrieve project's auth service health"}`)},
 		},
 		{
 			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameRealtime, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "Service health check failed"}`)},
+			{Name: api.V1ServiceHealthResponseNameRealtime, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Service health check failed"}`)},
 		},
 		{
 			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
@@ -534,7 +534,7 @@ func TestWaitForServicesActive_HTTPErrorOmitsEarlierUnhealthyReason(t *testing.T
 		Get(healthApiPath).
 		Reply(http.StatusOK).
 		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameRealtime, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "Service health check failed"}`)},
+			{Name: api.V1ServiceHealthResponseNameRealtime, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Service health check failed"}`)},
 		})
 	gock.New(defaultApiEndpoint).
 		Get(healthApiPath).
@@ -666,7 +666,7 @@ func TestWaitForProjectAndServicesActive_SharesOneDeadline(t *testing.T) {
 			Persist().
 			Reply(http.StatusOK).
 			JSON([]api.V1ServiceHealthResponse{
-				{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "Service health check failed"}`)},
+				{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Service health check failed"}`)},
 			})
 		gock.New(defaultApiEndpoint).
 			Get(projectApiPath).

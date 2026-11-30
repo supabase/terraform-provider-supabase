@@ -336,7 +336,7 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					resp, err := client.V1DeleteProjectApiKeyWithResponse(t.Context(), projectRef, uuid.MustParse(keyID), &api.V1DeleteProjectApiKeyParams{Reveal: Ptr(true)})
+					resp, err := client.V1DeleteProjectApiKeyWithResponse(t.Context(), projectRef, uuid.MustParse(keyID), &api.V1DeleteProjectApiKeyParams{Reveal: new(true)})
 					if err != nil {
 						t.Fatalf("deleting the API key outside Terraform: %v", err)
 					}
