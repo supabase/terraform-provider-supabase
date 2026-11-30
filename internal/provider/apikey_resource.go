@@ -362,7 +362,15 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(deleteApiKey(ctx, &data, r.client)...)
+	err := deleteApiKey(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		return
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
+		return
+	}
 }
 
 // readApiKeyDatabase refreshes state from the API. It returns an errs.NotFoundErr when the key no longer exists.
@@ -538,15 +546,19 @@ func nullableDescription(description types.String) nullable.Nullable[string] {
 	return nullable.NewNullableWithValue(description.ValueString())
 }
 
-func deleteApiKey(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func deleteApiKey(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1DeleteProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1DeleteProjectApiKeyParams{Reveal: Ptr(true)})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to delete apiKey, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete apiKey, got error: %w", err)
 	}
+
+	if httpResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("apikey", fmt.Sprintf("%s/%s", state.ProjectRef.ValueString(), state.Id.ValueString()))
+	}
+
 	if httpResp.StatusCode() != http.StatusOK {
-		msg := fmt.Sprintf("Unable to delete apiKey, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete apiKey, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
+
 	return nil
 }
