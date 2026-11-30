@@ -672,11 +672,11 @@ func TestBuildThirdPartyAuthCreateBody(t *testing.T) {
 	}{
 		"oidc_issuer_url": {
 			data: ThirdPartyAuthResourceModel{OIDCIssuerURL: types.StringValue(testOIDCIssuerExample), JWKSURL: types.StringNull(), CustomJWKS: jsontypes.NewNormalizedNull()},
-			want: api.V1CreateProjectTpaIntegrationJSONRequestBody{OidcIssuerUrl: Ptr(testOIDCIssuerExample)},
+			want: api.V1CreateProjectTpaIntegrationJSONRequestBody{OidcIssuerUrl: new(testOIDCIssuerExample)},
 		},
 		"jwks_url": {
 			data: ThirdPartyAuthResourceModel{OIDCIssuerURL: types.StringNull(), JWKSURL: types.StringValue(testOIDCIssuerExample + "/jwks.json"), CustomJWKS: jsontypes.NewNormalizedNull()},
-			want: api.V1CreateProjectTpaIntegrationJSONRequestBody{JwksUrl: Ptr(testOIDCIssuerExample + "/jwks.json")},
+			want: api.V1CreateProjectTpaIntegrationJSONRequestBody{JwksUrl: new(testOIDCIssuerExample + "/jwks.json")},
 		},
 		"custom_jwks": {
 			data: ThirdPartyAuthResourceModel{OIDCIssuerURL: types.StringNull(), JWKSURL: types.StringNull(), CustomJWKS: jsontypes.NewNormalizedValue(testPublicJWKS)},

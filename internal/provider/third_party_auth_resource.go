@@ -405,10 +405,10 @@ func deleteThirdPartyAuth(ctx context.Context, data *ThirdPartyAuthResourceModel
 func buildThirdPartyAuthCreateBody(data *ThirdPartyAuthResourceModel) (api.V1CreateProjectTpaIntegrationJSONRequestBody, error) {
 	var body api.V1CreateProjectTpaIntegrationJSONRequestBody
 	if !data.OIDCIssuerURL.IsNull() {
-		body.OidcIssuerUrl = Ptr(data.OIDCIssuerURL.ValueString())
+		body.OidcIssuerUrl = new(data.OIDCIssuerURL.ValueString())
 	}
 	if !data.JWKSURL.IsNull() {
-		body.JwksUrl = Ptr(data.JWKSURL.ValueString())
+		body.JwksUrl = new(data.JWKSURL.ValueString())
 	}
 	if !data.CustomJWKS.IsNull() {
 		var customJWKS any

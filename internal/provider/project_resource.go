@@ -311,7 +311,7 @@ func createProject(ctx context.Context, data *ProjectResourceModel, client *api.
 		RegionSelection:  &region,
 	}
 	if !data.InstanceSize.IsUnknown() && !data.InstanceSize.IsNull() {
-		body.DesiredInstanceSize = Ptr(api.V1CreateProjectBodyDesiredInstanceSize(data.InstanceSize.ValueString()))
+		body.DesiredInstanceSize = new(api.V1CreateProjectBodyDesiredInstanceSize(data.InstanceSize.ValueString()))
 	}
 
 	httpResp, err := client.V1CreateAProjectWithResponse(ctx, body)
