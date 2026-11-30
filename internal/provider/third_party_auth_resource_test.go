@@ -92,7 +92,7 @@ func testAccThirdPartyAuthImportStateID(projectResource, resourceName string) re
 	}
 }
 
-func basic(t *testing.T) {
+func TestAccThirdPartyAuthResource_basic(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
 		t.Skip("Organization ID not set")
