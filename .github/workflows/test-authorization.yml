@@ -60,10 +60,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/testacc.yml
-    with:
-      repository: ${{ github.event.pull_request.head.repo.full_name }}
-      ref: ${{ github.event.pull_request.head.sha }}
-      base: ${{ github.event.pull_request.base.sha }}
     secrets:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       ORGANIZATION_ID: ${{ secrets.ORGANIZATION_ID }}

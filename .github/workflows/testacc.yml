@@ -4,23 +4,15 @@
 #
 # This is a reusable workflow. test.yml calls it after each push to main and nightly, and
 # test-authorization.yml calls it for pull requests that a maintainer has approved.
+#
+# For a pull request event it tests the head commit named in the event, which cannot change after
+# the approval, and runs only the tests for the files the pull request changed. For any other event
+# it tests the calling workflow's commit and runs every test.
 name: Acceptance Tests
 
 on:
   workflow_call:
     inputs:
-      repository:
-        description: Repository to check out, as owner/name. Empty means the calling repository.
-        type: string
-        default: ""
-      ref:
-        description: Commit to test. Empty means the calling workflow's commit.
-        type: string
-        default: ""
-      base:
-        description: Base commit of a pull request. When set, only the tests for changed files run. Empty runs every test.
-        type: string
-        default: ""
       parallel:
         description: Number of tests to run at once.
         type: string
@@ -56,13 +48,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ inputs.repository }}
-          ref: ${{ inputs.ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: select
         env:
-          BASE_SHA: ${{ inputs.base }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           base=""
           if [ -n "$BASE_SHA" ]; then
@@ -75,9 +67,8 @@ jobs:
 
   # Run acceptance tests with the latest stable Terraform CLI.
   testacc:
-    # Pull requests pass a base commit and run only the tests for changed files, so the name says
-    # which kind of run this is.
-    name: Run acceptance tests (${{ inputs.base != '' && 'changes' || 'all' }})
+    # Pull requests run only the tests for changed files, so the name says which kind of run this is.
+    name: Run acceptance tests (${{ github.event_name == 'pull_request_target' && 'changes' || 'all' }})
     needs: changes
     if: needs.changes.outputs.acceptance == 'true'
     runs-on: ubuntu-latest
@@ -89,8 +80,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ inputs.repository }}
-          ref: ${{ inputs.ref }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
