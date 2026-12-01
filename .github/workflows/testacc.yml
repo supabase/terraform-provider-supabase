@@ -39,6 +39,9 @@ permissions:
 env:
   # The acceptance test command. Each run adds its own -parallel and -run flags.
   ACC_TEST_CMD: go test -v -cover -timeout 120m ./internal/provider/
+  # Tests put this in the names of the projects they create, so the cleanup step can delete only
+  # the projects of this run. A rerun of the same workflow run gets a new attempt number.
+  ACC_TEST_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   # Decide which acceptance tests are needed. See the script for the rules. The checked-out code
@@ -72,7 +75,9 @@ jobs:
 
   # Run acceptance tests with the latest stable Terraform CLI.
   testacc:
-    name: Run acceptance tests
+    # Pull requests pass a base commit and run only the tests for changed files, so the name says
+    # which kind of run this is.
+    name: Run acceptance tests (${{ inputs.base != '' && 'changes' || 'all' }})
     needs: changes
     if: needs.changes.outputs.acceptance == 'true'
     runs-on: ubuntu-latest
@@ -117,3 +122,18 @@ jobs:
           COMMAND_FILE: ${{ runner.temp }}/testacc.cmd
           LOG_FILE: ${{ runner.temp }}/testacc.log
         run: bash .github/scripts/write-test-summary.sh
+      # A failed or canceled run can leave projects behind. This deletes the ones that this run
+      # created, and only those, because the run ID is part of their names.
+      - name: Sweep
+        if: ${{ always() && steps.tests.outcome != 'skipped' }}
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          ORGANIZATION_ID: ${{ secrets.ORGANIZATION_ID }}
+        run: |
+          # Without these secrets the live tests skip, so there is nothing to delete.
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$ORGANIZATION_ID" ]; then
+            echo "No live test credentials, so no projects to delete."
+            exit 0
+          fi
+          go test ./internal/provider -sweep=all -timeout 30m

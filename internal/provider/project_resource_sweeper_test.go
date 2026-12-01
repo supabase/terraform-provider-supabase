@@ -24,7 +24,8 @@ func init() {
 }
 
 // sweepProjects deletes every project whose name starts with
-// acctest.NamePrefix. The Management API is global, so the region passed by
+// acctest.SweepPrefix(), which is narrowed to a single test run when
+// ACC_TEST_RUN_ID is set. The Management API is global, so the region passed by
 // the sweeper runner is ignored. It keeps going after a failed delete and
 // returns all failures together.
 func sweepProjects(_ string) error {
@@ -43,9 +44,11 @@ func sweepProjects(_ string) error {
 		return fmt.Errorf("unable to list projects, got status %d: %s", listResp.StatusCode(), listResp.Body)
 	}
 
+	prefix := acctest.SweepPrefix()
+
 	var errList []error
 	for _, project := range *listResp.JSON200 {
-		if !strings.HasPrefix(project.Name, acctest.NamePrefix) ||
+		if !strings.HasPrefix(project.Name, prefix) ||
 			project.Status == api.V1ProjectWithDatabaseResponseStatusREMOVED {
 			continue
 		}
