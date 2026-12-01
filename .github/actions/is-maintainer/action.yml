@@ -29,5 +29,5 @@ runs:
           echo "is-maintainer=true" >> "$GITHUB_OUTPUT"
         else
           echo "is-maintainer=false" >> "$GITHUB_OUTPUT"
-          echo "::notice::$USERNAME is not listed in $MAINTAINERS_FILE, so acceptance tests are skipped."
+          echo "::notice::$USERNAME is not listed in $MAINTAINERS_FILE."
         fi
