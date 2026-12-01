@@ -41,6 +41,29 @@ var allServicesHealthy = []api.V1ServiceHealthResponse{
 	{Name: api.V1ServiceHealthResponseNameStorage, Status: api.ACTIVEHEALTHY, Healthy: true},
 }
 
+// matchJSONBody is a gock matcher that fails unless the request body equals expected.
+func matchJSONBody(t *testing.T, expected map[string]any) func(*http.Request, *gock.Request) (bool, error) {
+	t.Helper()
+
+	return func(req *http.Request, _ *gock.Request) (bool, error) {
+		bodyBytes, err := io.ReadAll(req.Body)
+		if err != nil {
+			return false, err
+		}
+
+		var actual map[string]any
+		if err := json.Unmarshal(bodyBytes, &actual); err != nil {
+			return false, err
+		}
+
+		if !reflect.DeepEqual(actual, expected) {
+			return false, fmt.Errorf("unexpected request body: got %#v, want %#v", actual, expected)
+		}
+
+		return true, nil
+	}
+}
+
 // jsonSubsetCheck is a knownvalue.Check for JSON-encoded string attributes. It
 // passes when every expected key is present with an equal value, ignoring any
 // extra keys the API returns.
@@ -455,7 +478,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32"}),
+				DbAllowedCidrs: new([]string{"203.0.113.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -463,7 +486,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusCreated).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32"}),
+				DbAllowedCidrs: new([]string{"203.0.113.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -495,7 +518,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32"}),
+				DbAllowedCidrs: new([]string{"203.0.113.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -528,7 +551,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusCreated).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
+				DbAllowedCidrs: new([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -536,7 +559,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
+				DbAllowedCidrs: new([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -555,7 +578,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 			Reply(http.StatusOK).
 			JSON(api.NetworkRestrictionsResponse{
 				Config: api.NetworkRestrictionsRequest{
-					DbAllowedCidrs: Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
+					DbAllowedCidrs: new([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 				},
 			})
 		gock.New(defaultApiEndpoint).
@@ -906,7 +929,7 @@ func TestAccSettingsResource_WaitsForProjectActive(t *testing.T) {
 		Reply(http.StatusCreated).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: Ptr([]string{"0.0.0.0/0"}),
+				DbAllowedCidrs: new([]string{"0.0.0.0/0"}),
 			},
 		})
 
@@ -915,7 +938,7 @@ func TestAccSettingsResource_WaitsForProjectActive(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: Ptr([]string{"0.0.0.0/0"}),
+				DbAllowedCidrs: new([]string{"0.0.0.0/0"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -923,7 +946,7 @@ func TestAccSettingsResource_WaitsForProjectActive(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: Ptr([]string{"0.0.0.0/0"}),
+				DbAllowedCidrs: new([]string{"0.0.0.0/0"}),
 			},
 		})
 
@@ -1428,7 +1451,7 @@ func TestServicesForSettings(t *testing.T) {
 		},
 		"update counts only changed blocks": {
 			plan:  withBlocks(func(m *SettingsResourceModel) { m.Api, m.Auth = block, changed }),
-			state: Ptr(withBlocks(func(m *SettingsResourceModel) { m.Api, m.Auth = block, block })),
+			state: new(withBlocks(func(m *SettingsResourceModel) { m.Api, m.Auth = block, block })),
 			want:  []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth},
 		},
 		"pooler is never written": {
@@ -1472,13 +1495,13 @@ func TestAccSettingsResource_WaitsOnlyForServicesItWrites(t *testing.T) {
 		Post(networkRestrictionsApiPath).
 		Reply(http.StatusCreated).
 		JSON(api.NetworkRestrictionsResponse{
-			Config: api.NetworkRestrictionsRequest{DbAllowedCidrs: Ptr([]string{"0.0.0.0/0"})},
+			Config: api.NetworkRestrictionsRequest{DbAllowedCidrs: new([]string{"0.0.0.0/0"})},
 		})
 	gock.New(defaultApiEndpoint).
 		Get(networkRestrictionsApiPath).
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
-			Config: api.NetworkRestrictionsRequest{DbAllowedCidrs: Ptr([]string{"0.0.0.0/0"})},
+			Config: api.NetworkRestrictionsRequest{DbAllowedCidrs: new([]string{"0.0.0.0/0"})},
 		})
 
 	resource.Test(t, resource.TestCase{
@@ -1527,7 +1550,7 @@ func TestAccSettingsResource_RidesOutBriefUnhealthyService(t *testing.T) {
 		Times(2).
 		Reply(http.StatusOK).
 		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "Service health check failed"}`)},
+			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Service health check failed"}`)},
 		})
 	gock.New(defaultApiEndpoint).
 		Get(healthApiPath).

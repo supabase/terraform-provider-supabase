@@ -19,10 +19,6 @@ import (
 	"github.com/supabase/cli/pkg/api"
 )
 
-func Ptr[T any](v T) *T {
-	return &v
-}
-
 // NullableToString converts an oapi-codegen [nullable.Nullable] to an appropriate
 // terraform string type.
 func NullableToString[T ~string](n nullable.Nullable[T]) tftypes.String {

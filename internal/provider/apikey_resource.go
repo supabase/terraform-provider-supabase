@@ -22,6 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -170,8 +171,15 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	resp.Diagnostics.Append(readApiKey(ctx, &data, r.client)...)
-	if resp.Diagnostics.HasError() {
+	err := readApiKeyDatabase(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		tflog.Info(ctx, "api key not found. Removing from state.")
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
 
@@ -354,22 +362,28 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(deleteApiKey(ctx, &data, r.client)...)
-}
+	err := deleteApiKey(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		return
+	}
 
-func readApiKey(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	return readApiKeyDatabase(ctx, state, client)
-}
-
-func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1GetProjectApiKeyParams{Reveal: Ptr(true)})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read apiKey database, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		resp.Diagnostics.AddError("Client Error", err.Error())
+		return
+	}
+}
+
+// readApiKeyDatabase refreshes state from the API. It returns an errs.NotFoundErr when the key no longer exists.
+func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) error {
+	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1GetProjectApiKeyParams{Reveal: new(true)})
+	if err != nil {
+		return fmt.Errorf("unable to read api key, got error: %w", err)
+	}
+	if httpResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("api key", state.Id.ValueString())
 	}
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read apiKey database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read api key, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
 	idValue := NullableToString(httpResp.JSON200.Id)
@@ -396,7 +410,7 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 			"role": types.StringValue(roleValue),
 		})
 		if diags.HasError() {
-			return diags
+			return fmt.Errorf("unable to read api key, got error: %v", diags)
 		}
 		secretJwtTemplate = obj
 	} else {
@@ -404,7 +418,7 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 			"role": types.StringNull(),
 		})
 		if diags.HasError() {
-			return diags
+			return fmt.Errorf("unable to read api key, got error: %v", diags)
 		}
 		secretJwtTemplate = obj
 	}
@@ -420,7 +434,7 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 }
 
 func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	reveal := Ptr(true)
+	reveal := new(true)
 	resp, err := client.V1GetProjectApiKeysWithResponse(ctx, plan.ProjectRef.ValueString(), &api.V1GetProjectApiKeysParams{Reveal: reveal})
 	if err != nil {
 		msg := fmt.Sprintf("Unable to read apiKeys, got error: %s", err)
@@ -489,7 +503,10 @@ func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 	}
 	plan.SecretJwtTemplate = obj
 
-	return readApiKeyDatabase(ctx, plan, client)
+	if err := readApiKeyDatabase(ctx, plan, client); err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	}
+	return nil
 }
 
 func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -500,7 +517,7 @@ func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 		secretJwtTemplate = nullable.Nullable[map[string]interface{}]{}
 	}
 
-	httpResp, err := client.V1UpdateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), uuid.MustParse(plan.Id.ValueString()), &api.V1UpdateProjectApiKeyParams{Reveal: Ptr(true)}, api.UpdateApiKeyBody{
+	httpResp, err := client.V1UpdateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), uuid.MustParse(plan.Id.ValueString()), &api.V1UpdateProjectApiKeyParams{Reveal: new(true)}, api.UpdateApiKeyBody{
 		Name:              plan.Name.ValueStringPointer(),
 		Description:       nullableDescription(plan.Description),
 		SecretJwtTemplate: secretJwtTemplate,
@@ -516,7 +533,10 @@ func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 
 	plan.Description = NullableToString(httpResp.JSON200.Description)
 
-	return readApiKeyDatabase(ctx, plan, client)
+	if err := readApiKeyDatabase(ctx, plan, client); err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	}
+	return nil
 }
 
 func nullableDescription(description types.String) nullable.Nullable[string] {
@@ -526,15 +546,19 @@ func nullableDescription(description types.String) nullable.Nullable[string] {
 	return nullable.NewNullableWithValue(description.ValueString())
 }
 
-func deleteApiKey(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	httpResp, err := client.V1DeleteProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1DeleteProjectApiKeyParams{Reveal: Ptr(true)})
+func deleteApiKey(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) error {
+	httpResp, err := client.V1DeleteProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1DeleteProjectApiKeyParams{Reveal: new(true)})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to delete apiKey, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete apiKey, got error: %w", err)
 	}
+
+	if httpResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("apikey", fmt.Sprintf("%s/%s", state.ProjectRef.ValueString(), state.Id.ValueString()))
+	}
+
 	if httpResp.StatusCode() != http.StatusOK {
-		msg := fmt.Sprintf("Unable to delete apiKey, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete apiKey, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
+
 	return nil
 }

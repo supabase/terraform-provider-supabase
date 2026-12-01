@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -190,8 +191,15 @@ func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	resp.Diagnostics.Append(readBranch(ctx, &data, r.client)...)
-	if resp.Diagnostics.HasError() {
+	err := readBranch(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		tflog.Info(ctx, "branch not found. Removing from state.")
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
 
@@ -226,7 +234,14 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(deleteBranch(ctx, &data, r.client)...)
+	err := deleteBranch(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		return
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
+	}
 }
 
 func (r *BranchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
@@ -251,33 +266,30 @@ func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	plan.ParentProjectRef = types.StringValue(httpResp.JSON200.ParentProjectRef)
 	plan.GitBranch = types.StringPointerValue(httpResp.JSON200.GitBranch)
 	plan.Persistent = types.BoolValue(httpResp.JSON200.Persistent)
-	if diag := readBranchDatabase(ctx, plan, client); diag.HasError() {
-		for _, err := range diag.Errors() {
-			tflog.Warn(ctx, fmt.Sprintf("%s: %s", err.Summary(), err.Detail()))
-		}
+	if err := readBranchDatabase(ctx, plan, client); err != nil {
+		tflog.Warn(ctx, fmt.Sprintf("Client Error: %s", err))
 	}
 	return nil
 }
 
-func readBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	if diags := readBranchDatabase(ctx, state, client); diags.HasError() {
-		return diags
+// readBranch refreshes state from the API. It returns an errs.NotFoundErr when the branch no longer exists.
+func readBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
+	if err := readBranchDatabase(ctx, state, client); err != nil {
+		return err
 	}
 	return readBranchPersistent(ctx, state, client)
 }
 
-func readBranchPersistent(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func readBranchPersistent(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	if state.ParentProjectRef.IsNull() || state.Id.IsNull() {
 		return nil
 	}
 	httpResp, err := client.V1ListAllBranchesWithResponse(ctx, state.ParentProjectRef.ValueString())
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read branch, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read branch, got error: %w", err)
 	}
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 	for _, branch := range *httpResp.JSON200 {
 		if branch.Id.String() == state.Id.ValueString() {
@@ -288,15 +300,17 @@ func readBranchPersistent(ctx context.Context, state *BranchResourceModel, clien
 	return nil
 }
 
-func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+// readBranchDatabase refreshes the database block from the API. It returns an errs.NotFoundErr when the branch no longer exists.
+func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, state.Id.ValueString())
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read branch database, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read branch database, got error: %w", err)
+	}
+	if httpResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("branch", state.Id.ValueString())
 	}
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
 	database := BranchDatabaseModel{
@@ -309,9 +323,12 @@ func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client 
 		Version:   types.StringValue(httpResp.JSON200.PostgresVersion),
 		Status:    types.StringValue(string(httpResp.JSON200.Status)),
 	}
-	db, diag := types.ObjectValueFrom(ctx, database.AttributeTypes(), database)
+	db, diags := types.ObjectValueFrom(ctx, database.AttributeTypes(), database)
 	state.Database = db
-	return diag
+	if diags.HasError() {
+		return fmt.Errorf("unable to read branch database, got error: %v", diags)
+	}
+	return nil
 }
 
 func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -329,7 +346,7 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 		(resp.StatusCode() == http.StatusOK && len(*resp.JSON200) == 0) {
 		httpResp, err := client.V1CreateABranchWithResponse(ctx, plan.ParentProjectRef.ValueString(), api.CreateBranchBody{
 			BranchName: "Production",
-			IsDefault:  Ptr(true),
+			IsDefault:  new(true),
 		})
 		if err != nil {
 			msg := fmt.Sprintf("Unable to enable branching, got error: %s", err)
@@ -358,49 +375,50 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	// Update computed fields
 	plan.Id = types.StringValue(httpResp.JSON201.Id.String())
 	plan.Persistent = types.BoolValue(httpResp.JSON201.Persistent)
-	if diag := readBranchDatabase(ctx, plan, client); diag.HasError() {
-		for _, err := range diag.Errors() {
-			tflog.Warn(ctx, fmt.Sprintf("%s: %s", err.Summary(), err.Detail()))
-		}
+	if err := readBranchDatabase(ctx, plan, client); err != nil {
+		tflog.Warn(ctx, fmt.Sprintf("Client Error: %s", err))
 	}
 	return nil
 }
 
-func deleteBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func deleteBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1DeleteABranchWithResponse(ctx, state.Id.ValueString(), &api.V1DeleteABranchParams{})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to delete branch, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete branch, got error: %w", err)
 	}
+
+	if httpResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("branch", state.Id.ValueString())
+	}
+
 	// on 422 --> attempt demote and retry
 	if httpResp.StatusCode() == http.StatusUnprocessableEntity {
-		if diags := demoteBranch(ctx, state, client); diags.HasError() {
-			return diags
+		if err := demoteBranch(ctx, state, client); err != nil {
+			return err
 		}
+
 		httpResp, err = client.V1DeleteABranchWithResponse(ctx, state.Id.ValueString(), &api.V1DeleteABranchParams{})
 		if err != nil {
-			msg := fmt.Sprintf("Unable to delete branch, got error: %s", err)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+			return fmt.Errorf("unable to delete branch, got error: %w", err)
 		}
 	}
+
 	if httpResp.StatusCode() != http.StatusOK {
-		msg := fmt.Sprintf("Unable to delete branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 	return nil
 }
 
-func demoteBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func demoteBranch(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1UpdateABranchConfigWithResponse(ctx, state.Id.ValueString(), api.UpdateBranchBody{
-		Persistent: Ptr(false),
+		Persistent: new(false),
 	})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to demote persistent branch, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to demote persistent branch, got error: %w", err)
 	}
+
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to demote persistent branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to demote persistent branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 	return nil
 }
