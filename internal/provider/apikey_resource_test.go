@@ -196,6 +196,43 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 	}
 }
 
+func TestApiKeyResourceTypeValidation(t *testing.T) {
+	t.Parallel()
+
+	attr, ok := testResourceSchema(t, NewApiKeyResource()).Attributes["type"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("type is not a string attribute")
+	}
+	if !attr.Optional {
+		t.Fatal("type must be configurable")
+	}
+
+	tests := map[string]struct {
+		value     string
+		expectErr bool
+	}{
+		"secret":      {value: "secret"},
+		"publishable": {value: "publishable"},
+		// Legacy keys can't be created through the API.
+		"legacy":  {value: "legacy", expectErr: true},
+		"unknown": {value: "other", expectErr: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			resp := &validator.StringResponse{}
+			for _, v := range attr.Validators {
+				v.ValidateString(t.Context(), validator.StringRequest{Path: path.Root("type"), ConfigValue: types.StringValue(tt.value)}, resp)
+			}
+			if resp.Diagnostics.HasError() != tt.expectErr {
+				t.Errorf("type %q: expected error %t, got diagnostics: %v", tt.value, tt.expectErr, resp.Diagnostics)
+			}
+		})
+	}
+}
+
 // TestApiKeyResourceValidation checks that plan rejects the names the API would reject.
 func TestApiKeyResourceValidation(t *testing.T) {
 	t.Parallel()
@@ -249,7 +286,7 @@ type apiKeyRequest struct {
 func TestCreateApiKey(t *testing.T) {
 	t.Parallel()
 
-	const keyName, description = "ci_key", "Key for CI"
+	const keyName, description = "web_key", "Key for the browser"
 
 	keyReply := func(keyType api.ApiKeyResponseType) api.ApiKeyResponse {
 		return api.ApiKeyResponse{
@@ -271,9 +308,27 @@ func TestCreateApiKey(t *testing.T) {
 		keyType  types.String
 		requests []apiKeyRequest
 	}{
+		"publishable key": {
+			keyType: types.StringValue("publishable"),
+			requests: []apiKeyRequest{
+				{
+					method: http.MethodPost, path: apiKeysApiPath,
+					body:   map[string]any{"name": keyName, "type": "publishable", "description": description},
+					status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypePublishable),
+				},
+				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypePublishable)},
+			},
+		},
 		// Secret keys are created directly: the provider doesn't create a "default" publishable key first.
-		"secret key": {
+		"secret key when type is not set": {
 			keyType: types.StringUnknown(),
+			requests: []apiKeyRequest{
+				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
+				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret)},
+			},
+		},
+		"secret key": {
+			keyType: types.StringValue("secret"),
 			requests: []apiKeyRequest{
 				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
 				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret)},
@@ -325,19 +380,6 @@ func TestUpdateApiKey(t *testing.T) {
 		description types.String
 		requests    []apiKeyRequest
 	}{
-		// The API rejects any secret_jwt_template in an update to a publishable key, even null.
-		"publishable key is updated without a JWT template": {
-			keyType:     api.ApiKeyResponseTypePublishable,
-			description: types.StringValue(description),
-			requests: []apiKeyRequest{
-				{
-					method: http.MethodPatch, path: apiKeyApiPath,
-					body:   map[string]any{"name": keyName, "description": description},
-					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypePublishable, nullable.NewNullableWithValue(description)),
-				},
-				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypePublishable, nullable.NewNullableWithValue(description))},
-			},
-		},
 		"secret key is updated with the service_role JWT template": {
 			keyType:     api.ApiKeyResponseTypeSecret,
 			description: types.StringValue(description),
@@ -597,6 +639,107 @@ func TestAccApiKeyResource_update(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 				ImportStateIdFunc: testAccApiKeyImportStateID(projectResourceName, resourceName),
+			},
+		},
+	})
+}
+
+func TestAccApiKeyResource_publishable(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	projectResourceName := "supabase_project.test"
+	resourceName := "supabase_apikey.test"
+	projectName := acctest.RandomName()
+	keyName := "web_key"
+	publishable := config.Variables{"type": config.StringVariable("publishable")}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			// Create a publishable key.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, publishable),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
+					statecheck.CompareValuePairs(
+						resourceName, tfjsonpath.New("project_ref"),
+						projectResourceName, tfjsonpath.New("id"),
+						compare.ValuesSame(),
+					),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("name"), knownvalue.StringExact(keyName)),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("publishable")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("api_key"), knownvalue.NotNull()),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("secret_jwt_template"), knownvalue.ObjectExact(map[string]knownvalue.Check{
+						"role": knownvalue.Null(),
+					})),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.Null()),
+				},
+			},
+			{
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables:   testAccApiKeyLiveVariables(organizationID, projectName, keyName, publishable),
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: testAccApiKeyImportStateID(projectResourceName, resourceName),
+			},
+			// The description of a publishable key changes in place. The API rejects any JWT template in this
+			// update, even null, so this also checks the provider doesn't send one.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+					"type":        config.StringVariable("publishable"),
+					"description": config.StringVariable("Key for the browser"),
+				}),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("publishable")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.StringExact("Key for the browser")),
+				},
+			},
+			// Removing type from the config keeps the key.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+					"description": config.StringVariable("Key for the browser"),
+				}),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("publishable")),
+				},
+			},
+			// Changing the type replaces the key.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+					"type":        config.StringVariable("secret"),
+					"description": config.StringVariable("Key for the browser"),
+				}),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionReplace),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("secret")),
+				},
 			},
 		},
 	})

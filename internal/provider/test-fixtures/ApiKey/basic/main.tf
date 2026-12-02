@@ -2,6 +2,7 @@ resource "supabase_apikey" "test" {
   project_ref = supabase_project.test.id
   name        = var.name
   description = var.description
+  type        = var.type
 }
 
 resource "supabase_project" "test" {
@@ -25,5 +26,9 @@ variable "name" {
 }
 
 variable "description" {
+  default = null
+}
+
+variable "type" {
   default = null
 }
