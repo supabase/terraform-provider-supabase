@@ -30,6 +30,7 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 | All tests                                 | `make test`                                                                       |
 | Some tests                                | `make test TESTARGS="-run TestAccThirdPartyAuthResource -v"`                      |
 | Live acceptance tests, in parallel        | `make testacc` (needs `SUPABASE_ACCESS_TOKEN` and `ORGANIZATION_ID`)              |
+| Register new resources and data sources   | `make register`                                                                   |
 | Lint                                      | `make lint`                                                                       |
 | Regenerate `docs/` and `docs/schema.json` | `make generate`                                                                   |
 | Find API client methods                   | `go doc github.com/supabase/cli/pkg/api ClientWithResponses \| grep -i <keyword>` |
