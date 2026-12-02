@@ -22,7 +22,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
-	"github.com/supabase/terraform-provider-supabase/internal/services"
 )
 
 // Ensure SupabaseProvider satisfies various provider interfaces.
@@ -37,12 +36,12 @@ type SupabaseProvider struct {
 	baseHTTPClient *http.Client
 	// registry supplies the resources and data sources. It defaults to the
 	// generated registry when nil.
-	registry services.Registry
+	registry Registry
 }
 
-func (p *SupabaseProvider) getRegistry() services.Registry {
+func (p *SupabaseProvider) getRegistry() Registry {
 	if p.registry == nil {
-		return services.DefaultRegistry()
+		return generatedRegistry{}
 	}
 	return p.registry
 }

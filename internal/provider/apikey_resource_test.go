@@ -1,7 +1,7 @@
 // Copyright (c) HashiCorp, Inc.
 // SPDX-License-Identifier: MPL-2.0
 
-package services_test
+package provider
 
 import (
 	"fmt"
@@ -24,19 +24,18 @@ import (
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
-	"github.com/supabase/terraform-provider-supabase/internal/services"
 	"gopkg.in/h2non/gock.v1"
 )
 
 func TestNullableDescription(t *testing.T) {
 	t.Parallel()
 
-	got := services.NullableDescription(types.StringNull())
+	got := nullableDescription(types.StringNull())
 	if got.IsSpecified() {
 		t.Fatalf("expected unspecified nullable for null description, got %#v", got)
 	}
 
-	got = services.NullableDescription(types.StringValue("Service key for test"))
+	got = nullableDescription(types.StringValue("Service key for test"))
 	if !got.IsSpecified() || got.IsNull() || got.MustGet() != "Service key for test" {
 		t.Fatalf("expected nullable value for description, got %#v", got)
 	}
@@ -134,7 +133,7 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 				t.Fatalf("Failed to create client: %v", err)
 			}
 
-			actualProjectRef, actualKeyID, diag := services.ResolveAPIKeyImportID(t.Context(), client, tt.id)
+			actualProjectRef, actualKeyID, diag := resolveAPIKeyImportID(t.Context(), client, tt.id)
 			if tt.expectErrorSummary != "" {
 				if diag == nil || diag.Summary() != tt.expectErrorSummary {
 					t.Errorf("Expected error %q, got: %v", tt.expectErrorSummary, diag)

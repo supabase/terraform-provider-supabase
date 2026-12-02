@@ -1,7 +1,7 @@
 // Copyright (c) HashiCorp, Inc.
 // SPDX-License-Identifier: MPL-2.0
 
-package services_test
+package provider
 
 import (
 	"bytes"
@@ -29,7 +29,6 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
-	"github.com/supabase/terraform-provider-supabase/internal/services"
 	"gopkg.in/h2non/gock.v1"
 )
 
@@ -446,7 +445,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: services.Ptr([]string{"203.0.113.1/32"}),
+				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -454,7 +453,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusCreated).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: services.Ptr([]string{"203.0.113.1/32"}),
+				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -486,7 +485,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: services.Ptr([]string{"203.0.113.1/32"}),
+				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -519,7 +518,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusCreated).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: services.Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
+				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -527,7 +526,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: services.Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
+				DbAllowedCidrs: Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -546,7 +545,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 			Reply(http.StatusOK).
 			JSON(api.NetworkRestrictionsResponse{
 				Config: api.NetworkRestrictionsRequest{
-					DbAllowedCidrs: services.Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
+					DbAllowedCidrs: Ptr([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 				},
 			})
 		gock.New(defaultApiEndpoint).
@@ -682,7 +681,7 @@ func TestParseConfigNestedOmitempty(t *testing.T) {
 	}
 
 	field := jsontypes.NewNormalizedValue(userConfig)
-	result, err := services.ParseConfig(field, apiResponse)
+	result, err := parseConfig(field, apiResponse)
 	if err != nil {
 		t.Fatalf("parseConfig failed: %v", err)
 	}
@@ -722,7 +721,7 @@ func TestParseConfigNullablePreservesUserValue(t *testing.T) {
 	}
 
 	field := jsontypes.NewNormalizedValue(userConfig)
-	result, err := services.ParseConfig(field, apiResponse)
+	result, err := parseConfig(field, apiResponse)
 	if err != nil {
 		t.Fatalf("parseConfig failed: %v", err)
 	}
@@ -789,14 +788,14 @@ resource "supabase_settings" "test" {
 }
 
 func TestDecodeDatabaseConfig(t *testing.T) {
-	if _, err := services.DecodeDatabaseConfig(http.StatusBadRequest, []byte(`{"message":"bad request"}`)); err == nil {
+	if _, err := decodeDatabaseConfig(http.StatusBadRequest, []byte(`{"message":"bad request"}`)); err == nil {
 		t.Error("expected an error for a non-200 status")
 	}
 	// A null body would otherwise null out every managed key in state.
-	if _, err := services.DecodeDatabaseConfig(http.StatusOK, []byte(`null`)); err == nil {
+	if _, err := decodeDatabaseConfig(http.StatusOK, []byte(`null`)); err == nil {
 		t.Error("expected an error for a null body")
 	}
-	config, err := services.DecodeDatabaseConfig(http.StatusOK, []byte(`{"log_connections":true}`))
+	config, err := decodeDatabaseConfig(http.StatusOK, []byte(`{"log_connections":true}`))
 	if err != nil {
 		t.Fatalf("decodeDatabaseConfig failed: %v", err)
 	}
@@ -818,7 +817,7 @@ func TestParseConfigGenericResponse(t *testing.T) {
 		"max_connections":   float64(100),
 	}
 
-	result, err := services.ParseConfig(jsontypes.NewNormalizedValue(userConfig), apiResponse)
+	result, err := parseConfig(jsontypes.NewNormalizedValue(userConfig), apiResponse)
 	if err != nil {
 		t.Fatalf("parseConfig failed: %v", err)
 	}
@@ -849,7 +848,7 @@ func TestParseConfigGenericResponseWithoutState(t *testing.T) {
 		"work_mem":        nil,
 	}
 
-	result, err := services.ParseConfig(jsontypes.NewNormalizedNull(), apiResponse)
+	result, err := parseConfig(jsontypes.NewNormalizedNull(), apiResponse)
 	if err != nil {
 		t.Fatalf("parseConfig failed: %v", err)
 	}
@@ -897,7 +896,7 @@ func TestAccSettingsResource_WaitsForProjectActive(t *testing.T) {
 		Reply(http.StatusCreated).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: services.Ptr([]string{"0.0.0.0/0"}),
+				DbAllowedCidrs: Ptr([]string{"0.0.0.0/0"}),
 			},
 		})
 
@@ -906,7 +905,7 @@ func TestAccSettingsResource_WaitsForProjectActive(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: services.Ptr([]string{"0.0.0.0/0"}),
+				DbAllowedCidrs: Ptr([]string{"0.0.0.0/0"}),
 			},
 		})
 	gock.New(defaultApiEndpoint).
@@ -914,7 +913,7 @@ func TestAccSettingsResource_WaitsForProjectActive(t *testing.T) {
 		Reply(http.StatusOK).
 		JSON(api.NetworkRestrictionsResponse{
 			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: services.Ptr([]string{"0.0.0.0/0"}),
+				DbAllowedCidrs: Ptr([]string{"0.0.0.0/0"}),
 			},
 		})
 
@@ -1272,16 +1271,16 @@ resource "supabase_settings" "branch" {
 }
 
 func TestReadOnlyStorageWarning(t *testing.T) {
-	if w := services.ReadOnlyStorageWarning(jsontypes.NewNormalizedValue(`{"fileSizeLimit":52428800,"features":{"s3Protocol":{"enabled":true}}}`)); w != nil {
+	if w := readOnlyStorageWarning(jsontypes.NewNormalizedValue(`{"fileSizeLimit":52428800,"features":{"s3Protocol":{"enabled":true}}}`)); w != nil {
 		t.Errorf("unexpected warning: %v", w)
 	}
-	if w := services.ReadOnlyStorageWarning(jsontypes.NewNormalizedNull()); w != nil {
+	if w := readOnlyStorageWarning(jsontypes.NewNormalizedNull()); w != nil {
 		t.Errorf("unexpected warning for null: %v", w)
 	}
-	if w := services.ReadOnlyStorageWarning(jsontypes.NewNormalizedUnknown()); w != nil {
+	if w := readOnlyStorageWarning(jsontypes.NewNormalizedUnknown()); w != nil {
 		t.Errorf("unexpected warning for unknown: %v", w)
 	}
-	w := services.ReadOnlyStorageWarning(jsontypes.NewNormalizedValue(`{"fileSizeLimit":52428800,"migrationVersion":"lifecycle-writer-coordination","capabilities":{"list_v2":true,"iceberg_catalog":true,"object_versioning":true}}`))
+	w := readOnlyStorageWarning(jsontypes.NewNormalizedValue(`{"fileSizeLimit":52428800,"migrationVersion":"lifecycle-writer-coordination","capabilities":{"list_v2":true,"iceberg_catalog":true,"object_versioning":true}}`))
 	if w == nil {
 		t.Fatal("expected warning")
 	}
@@ -1299,11 +1298,11 @@ func TestReadStorageConfigReadOnlyKeys(t *testing.T) {
 	}
 	// Import: null state must not pick up read-only keys.
 	prev := jsontypes.NewNormalizedNull()
-	got, err := services.ParseConfig(prev, apiResponse)
+	got, err := parseConfig(prev, apiResponse)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = services.RestoreReadOnlyStorageKeys(prev, got)
+	got, err = restoreReadOnlyStorageKeys(prev, got)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1311,7 +1310,7 @@ func TestReadStorageConfigReadOnlyKeys(t *testing.T) {
 	if err := json.Unmarshal([]byte(got.ValueString()), &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range services.ReadOnlyStorageKeys {
+	for _, k := range readOnlyStorageKeys {
 		if _, ok := m[k]; ok {
 			t.Errorf("read-only key %q leaked into state", k)
 		}
@@ -1321,11 +1320,11 @@ func TestReadStorageConfigReadOnlyKeys(t *testing.T) {
 	}
 	// Refresh: a user-set value is kept as planned, others are untouched.
 	prev = jsontypes.NewNormalizedValue(`{"fileSizeLimit":52428800,"migrationVersion":"revoke-grants-to-unused-operations"}`)
-	got, err = services.ParseConfig(prev, apiResponse)
+	got, err = parseConfig(prev, apiResponse)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = services.RestoreReadOnlyStorageKeys(prev, got)
+	got, err = restoreReadOnlyStorageKeys(prev, got)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1353,11 +1352,11 @@ func TestReadStorageConfigNullDatabasePoolMode(t *testing.T) {
 		"refresh":      jsontypes.NewNormalizedValue(`{"fileSizeLimit":52428800}`),
 		"user-set-key": jsontypes.NewNormalizedValue(`{"fileSizeLimit":52428800,"databasePoolMode":null}`),
 	} {
-		got, err := services.ParseConfig(prev, apiResponse)
+		got, err := parseConfig(prev, apiResponse)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err = services.RestoreReadOnlyStorageKeys(prev, got)
+		got, err = restoreReadOnlyStorageKeys(prev, got)
 		if err != nil {
 			t.Fatal(err)
 		}

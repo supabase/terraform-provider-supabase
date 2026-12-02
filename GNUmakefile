@@ -79,7 +79,7 @@ generate-docs: ## Regenerate the docs in docs/
 	@go generate ./...
 
 .PHONY: register
-register: ## Regenerate the resource and data source registry (internal/services/registry_gen.go)
+register: ## Regenerate the resource and data source registry (internal/provider/registry_gen.go)
 	go generate -run registry .
 
 .PHONY: generate

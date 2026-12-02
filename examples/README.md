@@ -16,6 +16,6 @@ To see how a generated page will look on the Terraform Registry, paste it from `
 
 ## How the tests use them
 
-[`examples.go`](examples.go) embeds the example files as Go strings, and tests in `internal/services/` use those strings as their Terraform configuration. When you add an example, embed it in `examples.go` too and use it in at least one test, so a broken example fails the build instead of reaching the docs.
+[`examples.go`](examples.go) embeds the example files as Go strings, and tests in `internal/provider/` use those strings as their Terraform configuration. When you add an example, embed it in `examples.go` too and use it in at least one test, so a broken example fails the build instead of reaching the docs.
 
 After you change an example, run `make generate` to regenerate the docs, as described in [Updating the docs](../CONTRIBUTING.md#updating-the-docs).

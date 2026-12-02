@@ -1,4 +1,4 @@
-package services_test
+package provider
 
 import (
 	"fmt"
@@ -17,7 +17,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
-	"github.com/supabase/terraform-provider-supabase/internal/services"
 	"gopkg.in/h2non/gock.v1"
 )
 
@@ -47,7 +46,7 @@ func testAccSecretChecks(resourceName string, secrets ...testAccSecret) []statec
 			"name":  knownvalue.StringExact(secret.name),
 			"value": knownvalue.StringExact(secret.value),
 		}))
-		digests[secret.name] = knownvalue.StringExact(services.ComputeSecretDigest(secret.value))
+		digests[secret.name] = knownvalue.StringExact(computeSecretDigest(secret.value))
 	}
 	return []statecheck.StateCheck{
 		statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("secrets"), knownvalue.SetExact(setChecks)),
@@ -241,10 +240,10 @@ func TestAccEdgeFunctionSecretsResource_ReadDrift(t *testing.T) {
 	defer gock.OffAll()
 
 	apiKeyPlain := "original-secret"
-	apiKeyDigest := services.ComputeSecretDigest(apiKeyPlain)
+	apiKeyDigest := computeSecretDigest(apiKeyPlain)
 
 	// The "drifted" digest simulates someone updating the secret out-of-band.
-	driftedDigest := services.ComputeSecretDigest("some-other-value-set-outside-terraform")
+	driftedDigest := computeSecretDigest("some-other-value-set-outside-terraform")
 
 	testConfig := fmt.Sprintf(`
 resource "supabase_edge_function_secrets" "test" {
@@ -423,7 +422,7 @@ func TestAccEdgeFunctionSecretsResource_ImportNotFound(t *testing.T) {
 	notFoundRef := "nonexistentprojectref"
 
 	apiKeyPlain := "secret-api-key"
-	apiKeyDigest := services.ComputeSecretDigest(apiKeyPlain)
+	apiKeyDigest := computeSecretDigest(apiKeyPlain)
 
 	testConfig := fmt.Sprintf(`
 resource "supabase_edge_function_secrets" "test" {
@@ -490,7 +489,7 @@ func TestAccEdgeFunctionSecretsResource_FilterSupabaseSecrets(t *testing.T) {
 	defer gock.OffAll()
 
 	apiKeyPlain := "secret-api-key-123"
-	apiKeyDigest := services.ComputeSecretDigest(apiKeyPlain)
+	apiKeyDigest := computeSecretDigest(apiKeyPlain)
 
 	testConfig := fmt.Sprintf(`
 resource "supabase_edge_function_secrets" "test" {
@@ -523,11 +522,11 @@ resource "supabase_edge_function_secrets" "test" {
 			},
 			{
 				Name:  "SUPABASE_URL",
-				Value: services.ComputeSecretDigest("https://example.supabase.co"),
+				Value: computeSecretDigest("https://example.supabase.co"),
 			},
 			{
 				Name:  "SUPABASE_ANON_KEY",
-				Value: services.ComputeSecretDigest("anon-key-value"),
+				Value: computeSecretDigest("anon-key-value"),
 			},
 		})
 
@@ -565,10 +564,10 @@ func TestAccEdgeFunctionSecretsResource_IgnoresUnmanagedSecrets(t *testing.T) {
 	defer gock.OffAll()
 
 	apiKeyPlain := "test-api-key"
-	apiKeyDigest := services.ComputeSecretDigest(apiKeyPlain)
+	apiKeyDigest := computeSecretDigest(apiKeyPlain)
 
 	// Pre-existing secret that exists in the project but is NOT managed by Terraform
-	managementApiUrlDigest := services.ComputeSecretDigest("https://api.management.example.com")
+	managementApiUrlDigest := computeSecretDigest("https://api.management.example.com")
 
 	testConfig := fmt.Sprintf(`
 resource "supabase_edge_function_secrets" "test" {
@@ -649,8 +648,8 @@ func TestSecretDigestsPlanModifier_ComputesDigests(t *testing.T) {
 	apiKeyPlain := "test-api-key"
 	dbUrlPlain := "postgresql://localhost:5432/db"
 
-	apiKeyDigest := services.ComputeSecretDigest(apiKeyPlain)
-	dbUrlDigest := services.ComputeSecretDigest(dbUrlPlain)
+	apiKeyDigest := computeSecretDigest(apiKeyPlain)
+	dbUrlDigest := computeSecretDigest(dbUrlPlain)
 
 	testConfig := fmt.Sprintf(`
 resource "supabase_edge_function_secrets" "test" {
@@ -727,7 +726,7 @@ func TestAccEdgeFunctionSecretsResource_EmptySecretsNotTreatedAsImport(t *testin
 	// operation).
 	defer gock.OffAll()
 
-	apiKeyDigest := services.ComputeSecretDigest("remote-secret-value")
+	apiKeyDigest := computeSecretDigest("remote-secret-value")
 
 	testConfig := fmt.Sprintf(`
 resource "supabase_edge_function_secrets" "test" {
@@ -780,8 +779,8 @@ func TestAccEdgeFunctionSecretsResource_ImportThenRefresh(t *testing.T) {
 	apiKeyPlain := "secret-api-key-123"
 	dbUrlPlain := "postgresql://user:pass@localhost:5432/db"
 
-	apiKeyDigest := services.ComputeSecretDigest(apiKeyPlain)
-	dbUrlDigest := services.ComputeSecretDigest(dbUrlPlain)
+	apiKeyDigest := computeSecretDigest(apiKeyPlain)
+	dbUrlDigest := computeSecretDigest(dbUrlPlain)
 
 	secretsResponse := []api.SecretResponse{
 		{Name: "API_KEY", Value: apiKeyDigest},
@@ -890,7 +889,7 @@ func TestAccEdgeFunctionSecretsResource_ProjectRef_RequiresReplace(t *testing.T)
 	projectRefB := "project-ref-b"
 
 	apiKeyPlain := "secret-api-key-123"
-	apiKeyDigest := services.ComputeSecretDigest(apiKeyPlain)
+	apiKeyDigest := computeSecretDigest(apiKeyPlain)
 
 	config1 := fmt.Sprintf(`
 resource "supabase_edge_function_secrets" "test" {

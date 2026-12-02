@@ -1,7 +1,7 @@
 // Copyright (c) HashiCorp, Inc.
 // SPDX-License-Identifier: MPL-2.0
 
-package services_test
+package provider
 
 import (
 	"net/http"
@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/supabase/cli/pkg/api"
-	"github.com/supabase/terraform-provider-supabase/internal/services"
 	"gopkg.in/h2non/gock.v1"
 )
 
@@ -37,7 +36,7 @@ func TestWaitForProjectActive_TerminalState(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForProjectActive(t.Context(), testProjectRef, client, 5*time.Minute)
+	diags := waitForProjectActive(t.Context(), testProjectRef, client, 5*time.Minute)
 
 	if !diags.HasError() {
 		t.Errorf("Expected error for terminal state, got success")
@@ -68,7 +67,7 @@ func TestWaitForProjectActive_BranchRefFallsBackToBranchesEndpoint(t *testing.T)
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
+	diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
 	if diags.HasError() {
 		t.Errorf("Expected success for active branch ref, got errors: %v", diags)
 	}
@@ -102,7 +101,7 @@ func TestWaitForProjectActive_BranchRefPollsUntilActive(t *testing.T) {
 			t.Fatalf("Failed to create client: %v", err)
 		}
 
-		diags := services.WaitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
+		diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
 		if diags.HasError() {
 			t.Errorf("Expected success once branch becomes active, got errors: %v", diags)
 		}
@@ -132,7 +131,7 @@ func TestWaitForProjectActive_BranchRefTerminalState(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
+	diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
 	if !diags.HasError() {
 		t.Errorf("Expected error for branch in terminal state, got success")
 	}
@@ -158,7 +157,7 @@ func TestWaitForProjectActive_UnknownRefFails(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
+	diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
 	if !diags.HasError() {
 		t.Errorf("Expected error for ref unknown to both endpoints, got success")
 	}
@@ -188,7 +187,7 @@ func TestWaitForProjectActive_BranchEndpointErrorFails(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
+	diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
 	if !diags.HasError() {
 		t.Errorf("Expected error when branches endpoint fails, got success")
 	}
@@ -224,7 +223,7 @@ func TestWaitForServicesActive_AllHealthy(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
+	diags := waitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
 	if diags.HasError() {
 		t.Errorf("Expected success, got errors: %v", diags)
 	}
@@ -248,7 +247,7 @@ func TestWaitForServicesActive_UnhealthyFails(t *testing.T) {
 		Get(healthApiPath).
 		Reply(http.StatusOK).
 		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameDb, Status: api.UNHEALTHY, Healthy: false, Error: services.Ptr(`{"error": "fatal"}`)},
+			{Name: api.V1ServiceHealthResponseNameDb, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "fatal"}`)},
 			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
 		})
 
@@ -257,7 +256,7 @@ func TestWaitForServicesActive_UnhealthyFails(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
+	diags := waitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
 	if !diags.HasError() {
 		t.Error("Expected error for unhealthy service, got success")
 	}
@@ -282,7 +281,7 @@ func TestIsDataApiDisabled_EmptySchema(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	disabled, diags := services.IsDataApiDisabled(t.Context(), testProjectRef, client)
+	disabled, diags := isDataApiDisabled(t.Context(), testProjectRef, client)
 	if diags.HasError() {
 		t.Fatalf("Unexpected error: %v", diags)
 	}
@@ -310,7 +309,7 @@ func TestIsDataApiDisabled_NonEmptySchema(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	disabled, diags := services.IsDataApiDisabled(t.Context(), testProjectRef, client)
+	disabled, diags := isDataApiDisabled(t.Context(), testProjectRef, client)
 	if diags.HasError() {
 		t.Fatalf("Unexpected error: %v", diags)
 	}
@@ -333,7 +332,7 @@ func TestIsDataApiDisabled_ApiError(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	_, diags := services.IsDataApiDisabled(t.Context(), testProjectRef, client)
+	_, diags := isDataApiDisabled(t.Context(), testProjectRef, client)
 	if !diags.HasError() {
 		t.Error("Expected error when API returns 500")
 	}
@@ -361,7 +360,7 @@ func TestWaitForServicesActive_ContinuesWhenPostgrestConfigFails(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
+	diags := waitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
 	if diags.HasError() {
 		t.Errorf("Expected success when PostgREST config fails but services are healthy, got errors: %v", diags)
 	}
@@ -402,7 +401,7 @@ func TestWaitForServicesActive_SkipsRestWhenDataApiDisabled(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
+	diags := waitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
 	if diags.HasError() {
 		t.Errorf("Expected success when data API is disabled, got errors: %v", diags)
 	}
@@ -434,7 +433,7 @@ func TestWaitForAuthServiceActive_ChecksOnlyAuth(t *testing.T) {
 		t.Fatalf("Failed to create client: %v", err)
 	}
 
-	diags := services.WaitForAuthServiceActive(t.Context(), testProjectRef, client, 5*time.Minute)
+	diags := waitForAuthServiceActive(t.Context(), testProjectRef, client, 5*time.Minute)
 	if diags.HasError() {
 		t.Errorf("Expected success, got errors: %v", diags)
 	}
@@ -453,7 +452,7 @@ func TestWaitForServicesActive_TransientErrorsKeepsPolling(t *testing.T) {
 
 	responses := [][]api.V1ServiceHealthResponse{
 		{
-			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.UNHEALTHY, Healthy: false, Error: services.Ptr(`{"error": "not found"}`)},
+			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "not found"}`)},
 			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.COMINGUP},
 		},
 		{
@@ -462,7 +461,7 @@ func TestWaitForServicesActive_TransientErrorsKeepsPolling(t *testing.T) {
 		},
 		{
 			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: services.Ptr(`{"error": "Failed to retrieve project's auth service health"}`)},
+			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: Ptr(`{"error": "Failed to retrieve project's auth service health"}`)},
 		},
 		{
 			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
@@ -493,7 +492,7 @@ func TestWaitForServicesActive_TransientErrorsKeepsPolling(t *testing.T) {
 			t.Fatalf("Failed to create client: %v", err)
 		}
 
-		diags := services.WaitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
+		diags := waitForServicesActive(t.Context(), testProjectRef, client, 5*time.Minute)
 		if diags.HasError() {
 			t.Errorf("Expected success, got errors: %v", diags)
 		}
