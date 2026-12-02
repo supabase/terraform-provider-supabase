@@ -86,9 +86,9 @@ When the tests pass, the output of `make test` ends with a line similar to the f
 ok  	github.com/supabase/terraform-provider-supabase/internal/provider	12.561s
 ```
 
-Every test mocks the Management API with [gock](https://github.com/h2non/gock), so you don't need a Supabase account or an access token, and the tests never create or change anything real.
+There are two kinds of tests. _Unit tests_ check the code directly, so they need no Supabase account or network. _Acceptance tests_ run Terraform against the live Management API, and they create and delete real projects in a Supabase organization. To run them, set `SUPABASE_ACCESS_TOKEN` to an access token and `ORGANIZATION_ID` to the organization's slug, which is in your dashboard URL. Without `ORGANIZATION_ID`, they're skipped, so `make test` on its own never changes anything real. `make testacc` runs the tests verbosely and several at a time. Some older acceptance tests still run offline against [gock](https://github.com/h2non/gock) mocks; we're phasing those out.
 
-Most tests are Terraform _acceptance tests_, which the Terraform testing framework skips unless the `TF_ACC` environment variable is set. `make test` sets it for you. If you run `go test` yourself, set `TF_ACC=1` too, because otherwise `go test` still reports success while running fewer than half the tests.
+The Terraform testing framework also skips acceptance tests unless the `TF_ACC` environment variable is set. `make test` sets it for you. If you run `go test` yourself, set `TF_ACC=1` too, because otherwise `go test` still reports success while skipping those tests.
 
 While you work, you can run only the tests you care about by passing extra flags through `TESTARGS`. For example, to run the API key resource tests with verbose output, run the following command:
 
@@ -135,6 +135,28 @@ You can skip `terraform init` while the override is active. Terraform prints a w
 
 Your build talks to the real Management API with your access token, so `terraform apply` changes real projects. A dedicated test project is the safest place to experiment.
 
+### Cleaning up test resources with sweepers
+
+If you try your build against the real Management API, a failed run can leave projects behind. A _sweeper_ deletes them. It lists the resources in your account and deletes the ones that match a naming rule, by running the same `Delete` method that `terraform destroy` uses.
+
+Sweepers are the one thing in this repository that talks to the real API. They're destructive and can't be undone, so check which account your access token belongs to before you run one.
+
+Name the projects you create for testing so that they start with `acc-test`, such as `acc-test-my-change`. The project sweeper deletes only projects with that prefix, so it leaves your other projects alone. It also skips projects that are already removed.
+
+To run the sweepers, run the following command:
+
+```shell
+SUPABASE_ACCESS_TOKEN=<access-token> make sweep
+```
+
+The sweeper prints the name and ID of each project as it deletes it. If a delete fails, the sweeper reports the failure and carries on with the remaining projects. To run a single sweeper, pass `-sweep-run` through `SWEEPARGS`:
+
+```shell
+SUPABASE_ACCESS_TOKEN=<access-token> SWEEPARGS="-sweep-run=supabase_project" make sweep
+```
+
+By default, sweepers use `https://api.supabase.com`. To use a different API endpoint, set `SUPABASE_API_ENDPOINT`.
+
 ## Adding a resource or data source
 
 A new resource touches a handful of places, and the easiest way to start is to copy an existing one. [`third_party_auth_resource.go`](internal/provider/third_party_auth_resource.go) is a good model, because it follows the patterns reviewers look for.
@@ -145,7 +167,7 @@ Then register the constructor in `Resources()` or `DataSources()` in [`provider.
 
 Add an example in `examples/resources/supabase_<name>/resource.tf`, with an `import.sh` next to it that shows the import ID in the same style as the other resources. A data source gets `examples/data-sources/supabase_<name>/data-source.tf` instead. Embed the example in [`examples/examples.go`](examples/examples.go) and use it as the configuration in at least one test, so a broken example fails the tests before it reaches the docs.
 
-Write the tests in `<name>_resource_test.go`, and mock every API call with gock. Shared API paths live in [`constants_test.go`](internal/provider/constants_test.go). Finally, regenerate the docs as described in the next section.
+Write the tests in `<name>_resource_test.go`, with their Terraform configurations in `internal/provider/test-fixtures/`. Acceptance tests run against the live Management API. Anything that isn't an integration test, such as a validator, import ID parsing or how the resource handles an API response, gets a plain Go unit test that calls the code directly. [`third_party_auth_resource_test.go`](internal/provider/third_party_auth_resource_test.go) shows both kinds. We're actively phasing out gock, so don't add new gock mocks or copy the remaining gock tests. If you change a resource that's still tested with gock, cover your change with a unit test or a live acceptance test instead. Shared fixture IDs live in [`constants_test.go`](internal/provider/constants_test.go). Finally, regenerate the docs as described in the next section.
 
 ## Updating the docs
 
@@ -210,3 +232,19 @@ If you've found a bug in Supabase itself rather than in the provider, please rep
 See [LICENSE](LICENSE).
 
 If you're ready to start, browse the [open issues](https://github.com/supabase/terraform-provider-supabase/issues) or open one for the change you have in mind. Maintainers cutting a release can follow [RELEASING.md](RELEASING.md).
+
+## Changelog
+
+Changelog entries are managed with [changie](https://changie.dev). Do not edit `CHANGELOG.md` directly; each pull request adds its own entry file under `.changes/unreleased/`.
+
+After opening your pull request (you need its number), run:
+
+```shell
+make changelog
+```
+
+and choose a kind (`NOTES`, `FEATURES`, `ENHANCEMENTS` or `BUG FIXES`), write a short description, and enter the PR number. Prefix the description with the affected object where relevant, for example `resource/supabase_settings: Keep read-only storage keys out of state`. Commit the generated file with your PR.
+
+Pull requests that need no entry (dependency bumps, CI or test-only changes) can carry the `skip-changelog` label.
+
+Maintainers fold the entries into `CHANGELOG.md` when they cut a release, as described in [RELEASING.md](RELEASING.md).

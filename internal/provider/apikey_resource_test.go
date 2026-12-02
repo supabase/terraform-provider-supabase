@@ -1,6 +1,3 @@
-// Copyright (c) HashiCorp, Inc.
-// SPDX-License-Identifier: MPL-2.0
-
 package provider
 
 import (
@@ -190,7 +187,7 @@ func TestAccApiKeyResource_basic(t *testing.T) {
 	projectName := acctest.RandomName()
 	keyName := "test_key"
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Create and Read testing
@@ -242,7 +239,7 @@ func TestAccApiKeyResource_update(t *testing.T) {
 	projectName := acctest.RandomName()
 	keyName := "test_key"
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Create without description
@@ -306,13 +303,68 @@ func TestAccApiKeyResource_update(t *testing.T) {
 	})
 }
 
+func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	resourceName := "supabase_apikey.test"
+	vars := testAccApiKeyLiveVariables(organizationID, acctest.RandomName(), "test_key", nil)
+	var projectRef, keyID string
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: vars,
+				Check: func(s *terraform.State) error {
+					rs, ok := s.RootModule().Resources[resourceName]
+					if !ok {
+						return fmt.Errorf("resource %s not found in state", resourceName)
+					}
+					projectRef, keyID = rs.Primary.Attributes["project_ref"], rs.Primary.ID
+					return nil
+				},
+			},
+			// After the key is deleted outside Terraform, Read removes it from state, so Terraform plans to
+			// create it again.
+			{
+				PreConfig: func() {
+					client, err := sweeperClient()
+					if err != nil {
+						t.Fatal(err)
+					}
+					resp, err := client.V1DeleteProjectApiKeyWithResponse(t.Context(), projectRef, uuid.MustParse(keyID), &api.V1DeleteProjectApiKeyParams{Reveal: new(true)})
+					if err != nil {
+						t.Fatalf("deleting the API key outside Terraform: %v", err)
+					}
+					if resp.StatusCode() != http.StatusOK {
+						t.Fatalf("deleting the API key outside Terraform: got status %d: %s", resp.StatusCode(), resp.Body)
+					}
+				},
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: vars,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+		},
+	})
+}
+
 func TestAccApiKeyResource_invalidName(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
 		t.Skip("Organization ID not set")
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			{

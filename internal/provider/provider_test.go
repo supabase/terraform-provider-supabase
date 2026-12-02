@@ -1,6 +1,3 @@
-// Copyright (c) HashiCorp, Inc.
-// SPDX-License-Identifier: MPL-2.0
-
 package provider
 
 import (
@@ -38,6 +35,18 @@ var testAccProtoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServe
 var testAccProtoV6ProviderFactoriesActual = map[string]func() (tfprotov6.ProviderServer, error){
 	"supabase": providerserver.NewProtocol6WithError(New("test")()),
 }
+
+// offlineProviderConfig configures the provider in HCL instead of environment
+// variables, so tests that never reach the API can use resource.ParallelTest.
+// testAccPreCheck sets environment variables, which Go forbids in parallel tests.
+// The endpoint is a closed local port, so an accidental API call fails at once
+// and never reaches a real Supabase API with the fake token.
+const offlineProviderConfig = `
+provider "supabase" {
+  access_token = "test"
+  endpoint     = "http://127.0.0.1:1"
+}
+`
 
 func testAccPreCheck(t *testing.T) {
 	// You can add code here to run prior to any test case execution, for example assertions
