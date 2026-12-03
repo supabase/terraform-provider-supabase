@@ -289,7 +289,7 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	// check force_destroy
 	if e, ok := errors.AsType[*errs.BadRequestErr](err); ok && data.ForceDestroy.ValueBool() {
 		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
-		
+
 		if strings.Contains(e.Message, "Project not ready for deletion") {
 			deleteTimeout, diags := data.Timeouts.Delete(ctx, defaultWaitTimeout)
 			resp.Diagnostics.Append(diags...)
