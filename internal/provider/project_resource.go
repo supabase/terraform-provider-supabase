@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -64,6 +65,7 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
 				Create: true,
 				Update: true,
+				Delete: true,
 			}),
 		},
 		Attributes: map[string]schema.Attribute{
@@ -282,6 +284,29 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if errs.NotFound(err) {
 		tflog.Trace(ctx, fmt.Sprintf("project not found: %s", data.Id.ValueString()))
 		return
+	}
+
+	// check force_destroy
+	if e, ok := errors.AsType[*errs.BadRequestErr](err); ok && data.ForceDestroy.ValueBool() {
+		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
+		
+		if strings.Contains(e.Message, "Project not ready for deletion") {
+			deleteTimeout, diags := data.Timeouts.Delete(ctx, defaultWaitTimeout)
+			resp.Diagnostics.Append(diags...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+
+			resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.client, deleteTimeout)...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+		}
+
+		err := deleteProject(ctx, &data, r.client)
+		if err != nil {
+			resp.Diagnostics.AddError("Client Error", err.Error())
+		}
 	}
 
 	if err != nil {
