@@ -1,16 +1,24 @@
 package provider
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
+	"sync"
 	"testing"
 
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
+	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
@@ -56,8 +64,8 @@ func TestAccProjectResource_basic(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 
-				// database_password is not refreshed from the API
-				ImportStateVerifyIgnore: []string{"database_password"},
+				// database_password and force_destroy are not returned by the API
+				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
 			},
 		},
 	})
@@ -150,8 +158,8 @@ func TestAccProjectResource_update(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 
-				// database_password is not refreshed from the API
-				ImportStateVerifyIgnore: []string{"database_password"},
+				// database_password and force_destroy are not returned by the API
+				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
 			},
 		},
 	})
@@ -189,4 +197,126 @@ func TestAccProjectResource_legacyAPIKeysDeprecated(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestProjectResource_forceDestroy(t *testing.T) {
+	t.Parallel()
+
+	const notReady = `{"message":"Project not ready for deletion"}`
+	type reply struct {
+		status int
+		body   string
+	}
+
+	tests := map[string]struct {
+		forceDestroy bool
+		deletes      []reply // Responses to successive DELETE calls.
+		wantDeletes  int
+		wantGets     int
+		wantErr      bool
+	}{
+		"deleted on first call": {
+			deletes:     []reply{{http.StatusOK, `{}`}},
+			wantDeletes: 1,
+		},
+		"not ready without force_destroy": {
+			deletes:     []reply{{http.StatusBadRequest, notReady}},
+			wantDeletes: 1,
+			wantErr:     true,
+		},
+		"not ready with force_destroy waits and retries": {
+			forceDestroy: true,
+			deletes:      []reply{{http.StatusBadRequest, notReady}, {http.StatusOK, `{}`}},
+			wantDeletes:  2,
+			wantGets:     1,
+		},
+		"not ready with force_destroy, gone on retry": {
+			forceDestroy: true,
+			deletes:      []reply{{http.StatusBadRequest, notReady}, {http.StatusNotFound, `{}`}},
+			wantDeletes:  2,
+			wantGets:     1,
+		},
+		"not ready with force_destroy, retry fails": {
+			forceDestroy: true,
+			deletes:      []reply{{http.StatusBadRequest, notReady}, {http.StatusBadRequest, notReady}},
+			wantDeletes:  2,
+			wantGets:     1,
+			wantErr:      true,
+		},
+		"unrelated bad request with force_destroy is not retried": {
+			forceDestroy: true,
+			deletes:      []reply{{http.StatusBadRequest, `{"message":"nope"}`}},
+			wantDeletes:  1,
+			wantErr:      true,
+		},
+		"not found on first call": {
+			deletes:     []reply{{http.StatusNotFound, `{}`}},
+			wantDeletes: 1,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var mu sync.Mutex
+			var deletes, gets int
+			path := "/v1/projects/" + testProjectRef
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodDelete && r.URL.Path == path:
+					if deletes >= len(tc.deletes) {
+						t.Errorf("unexpected extra DELETE")
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					rep := tc.deletes[deletes]
+					deletes++
+					w.WriteHeader(rep.status)
+					_, _ = w.Write([]byte(rep.body))
+				case r.Method == http.MethodGet && r.URL.Path == path:
+					gets++
+					_, _ = fmt.Fprintf(w, `{"id":%q,"status":%q}`, testProjectRef, api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			r := &ProjectResource{client: client}
+			s := testResourceSchema(t, r)
+			raw := testObjectValue(t, s, map[string]string{"id": testProjectRef})
+			vals := map[string]tftypes.Value{}
+			if err := raw.As(&vals); err != nil {
+				t.Fatal(err)
+			}
+			vals["force_destroy"] = tftypes.NewValue(tftypes.Bool, tc.forceDestroy)
+			// A null timeouts block yields the default timeout.
+			state := tfsdk.State{Schema: s, Raw: tftypes.NewValue(raw.Type(), vals)}
+
+			resp := &fwresource.DeleteResponse{State: state}
+			r.Delete(t.Context(), fwresource.DeleteRequest{State: state}, resp)
+
+			if got := resp.Diagnostics.HasError(); got != tc.wantErr {
+				t.Fatalf("error = %v, want %v: %v", got, tc.wantErr, resp.Diagnostics)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if deletes != tc.wantDeletes {
+				t.Errorf("DELETE calls = %d, want %d", deletes, tc.wantDeletes)
+			}
+			if gets != tc.wantGets {
+				t.Errorf("GET calls = %d, want %d", gets, tc.wantGets)
+			}
+		})
+	}
 }

@@ -25,6 +25,9 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
+// projectNotReadyForDeletionMessage is the API error text returned when deleting a project that is still provisioning.
+const projectNotReadyForDeletionMessage = "Project not ready for deletion"
+
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
 	_ resource.Resource                = &ProjectResource{}
@@ -84,10 +87,12 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Validators:          []validator.String{stringvalidator.LengthAtLeast(4)},
 			},
 			"force_destroy": schema.BoolAttribute{
-				MarkdownDescription: "Force destroy the project",
-				Optional:            true,
-				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				MarkdownDescription: "When `true`, destroying a project that is still provisioning or otherwise not ready " +
+					"makes Terraform wait for it to become active (up to the `delete` timeout) and then delete it. " +
+					"Defaults to `false`, in which case destroy fails until the project is ready.",
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
 			},
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Region where the project is located",
@@ -281,32 +286,29 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 
 	err := deleteProject(ctx, &data, r.client)
+
+	// With force_destroy, wait for a project that is still provisioning and delete it again.
+	if e, ok := errors.AsType[*errs.BadRequestErr](err); ok && data.ForceDestroy.ValueBool() &&
+		strings.Contains(e.Message, projectNotReadyForDeletionMessage) {
+		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
+
+		deleteTimeout, diags := data.Timeouts.Delete(ctx, defaultWaitTimeout)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.client, deleteTimeout)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		err = deleteProject(ctx, &data, r.client)
+	}
+
 	if errs.NotFound(err) {
 		tflog.Trace(ctx, fmt.Sprintf("project not found: %s", data.Id.ValueString()))
 		return
-	}
-
-	// check force_destroy
-	if e, ok := errors.AsType[*errs.BadRequestErr](err); ok && data.ForceDestroy.ValueBool() {
-		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
-
-		if strings.Contains(e.Message, "Project not ready for deletion") {
-			deleteTimeout, diags := data.Timeouts.Delete(ctx, defaultWaitTimeout)
-			resp.Diagnostics.Append(diags...)
-			if resp.Diagnostics.HasError() {
-				return
-			}
-
-			resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.client, deleteTimeout)...)
-			if resp.Diagnostics.HasError() {
-				return
-			}
-		}
-
-		err := deleteProject(ctx, &data, r.client)
-		if err != nil {
-			resp.Diagnostics.AddError("Client Error", err.Error())
-		}
 	}
 
 	if err != nil {
@@ -315,9 +317,6 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 
 	tflog.Trace(ctx, "delete project")
-
-	// Save data into Terraform state
-	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
 func (r *ProjectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
