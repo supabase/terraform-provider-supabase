@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_project: Fix creating, refreshing and importing a project with `instance_size = "nano"`. A project with no compute add-on now reads as `nano`'
+time: 2026-12-03T12:00:00.000000-05:00
+custom:
+    PR: "460"

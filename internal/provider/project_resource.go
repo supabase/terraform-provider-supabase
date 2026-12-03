@@ -389,7 +389,9 @@ func readProject(ctx context.Context, data *ProjectResourceModel, client *api.Cl
 	data.OrganizationId = types.StringValue(project.OrganizationId)
 	data.Name = types.StringValue(project.Name)
 	data.Region = types.StringValue(project.Region)
-	data.InstanceSize = types.StringNull()
+	// Nano is the base compute size and has no addon, so it is the default
+	// when no compute_instance addon is selected.
+	data.InstanceSize = types.StringValue(string(api.V1CreateProjectBodyDesiredInstanceSizeNano))
 
 	legacyKeysResp, err := client.V1GetProjectLegacyApiKeysWithResponse(ctx, project.Id)
 	if err != nil {
