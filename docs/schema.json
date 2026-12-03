@@ -344,7 +344,7 @@
               },
               "force_destroy": {
                 "type": "bool",
-                "description": "When `true`, destroying a project that is still provisioning or otherwise not ready makes Terraform wait for it to become active (up to the `delete` timeout) and then delete it. Defaults to `false`, in which case destroy fails until the project is ready.",
+                "description": "When `true`, destroying a project that was recently created, restored, restarted or paused makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). Defaults to `false`, in which case destroy fails until the project is ready.",
                 "description_kind": "markdown",
                 "optional": true,
                 "computed": true

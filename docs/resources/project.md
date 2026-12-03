@@ -35,7 +35,7 @@ resource "supabase_project" "test" {
 
 ### Optional
 
-- `force_destroy` (Boolean) When `true`, destroying a project that is still provisioning or otherwise not ready makes Terraform wait for it to become active (up to the `delete` timeout) and then delete it. Defaults to `false`, in which case destroy fails until the project is ready.
+- `force_destroy` (Boolean) When `true`, destroying a project that was recently created, restored, restarted or paused makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). Defaults to `false`, in which case destroy fails until the project is ready.
 - `instance_size` (String) Desired instance size of the project
 - `legacy_api_keys_enabled` (Boolean, Deprecated) Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
