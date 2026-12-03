@@ -51,7 +51,11 @@ func sweepProjects(_ string) error {
 		}
 
 		log.Printf("[INFO] Sweeping %s: deleting project %q (id: %s)", projectSweeperName, project.Name, project.Ref)
-		if err := deleteWithResource(ctx, client, NewProjectResource, map[string]any{"id": project.Ref}); err != nil {
+		if err := deleteWithResource(ctx, client, NewProjectResource, map[string]any{
+			"id":            project.Ref,
+			"force_destroy": true,
+		},
+		); err != nil {
 			log.Printf("[ERROR] Sweeping %s: failed to delete project %q (id: %s): %s", projectSweeperName, project.Name, project.Ref, err)
 			errList = append(errList, fmt.Errorf("project %q (%s): %w", project.Name, project.Ref, err))
 			continue
