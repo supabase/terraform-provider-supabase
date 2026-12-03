@@ -149,6 +149,12 @@ To run the sweepers, run the following command:
 SUPABASE_ACCESS_TOKEN=<access-token> make sweep
 ```
 
+To delete only the projects from one test run, set `ACC_TEST_RUN_ID`. Tests then name their projects `acc-test-<run ID>-<random>`, and the sweeper deletes only projects that start with `acc-test-<run ID>-`. CI sets it to the GitHub run ID and attempt number, so each run cleans up after itself without touching other runs' projects.
+
+```shell
+ACC_TEST_RUN_ID=my-run SUPABASE_ACCESS_TOKEN=<access-token> make sweep
+```
+
 The sweeper prints the name and ID of each project as it deletes it. If a delete fails, the sweeper reports the failure and carries on with the remaining projects. To run a single sweeper, pass `-sweep-run` through `SWEEPARGS`:
 
 ```shell

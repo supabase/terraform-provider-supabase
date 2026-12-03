@@ -1,0 +1,65 @@
+# Runs the acceptance tests on pull requests, including pull requests from forks, and controls who
+# can start them. They run when either:
+#   - a maintainer opened the pull request, or
+#   - the pull request has the `automated-testing` label, and a maintainer added it or pushed the
+#     latest commit.
+# The label is removed again when anyone else adds it or pushes to the pull request, so it never
+# covers commits that no maintainer has seen.
+#
+# The acceptance tests use real credentials, so this workflow uses pull_request_target. It runs
+# the base branch's copy of the workflow, so a pull request cannot change these checks. It never
+# runs the pull request's code until a maintainer has approved it, and then only the commit that
+# the event named.
+name: Test Authorization
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled]
+
+permissions: {}
+
+jobs:
+  gate:
+    name: Check maintainer
+    # Other labels do not matter.
+    if: github.event.action != 'labeled' || github.event.label.name == 'automated-testing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      approved: ${{ steps.author.outputs.is-maintainer == 'true' || (contains(github.event.pull_request.labels.*.name, 'automated-testing') && steps.sender.outputs.is-maintainer == 'true') }}
+    steps:
+      # For pull_request_target this checks out the base branch, which holds the maintainers list.
+      # Never check out the pull request's code in this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: author
+        uses: ./.github/actions/is-maintainer
+        with:
+          username: ${{ github.event.pull_request.user.login }}
+      # The sender is whoever added the label or pushed the commit that triggered this run.
+      - id: sender
+        uses: ./.github/actions/is-maintainer
+        with:
+          username: ${{ github.event.sender.login }}
+      - name: Remove the label
+        if: contains(github.event.pull_request.labels.*.name, 'automated-testing') && steps.sender.outputs.is-maintainer != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api --method DELETE "repos/$REPO/issues/$PR/labels/automated-testing"
+
+  acceptance:
+    name: Acceptance tests
+    needs: gate
+    if: needs.gate.outputs.approved == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/testacc.yml
+    secrets:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      ORGANIZATION_ID: ${{ secrets.ORGANIZATION_ID }}
