@@ -1,13 +1,16 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"gopkg.in/h2non/gock.v1"
@@ -402,4 +405,29 @@ data "supabase_branch" "test" {
 			},
 		},
 	})
+}
+
+type fakeRegistry struct{}
+
+func (fakeRegistry) Resources() []func() fwresource.Resource {
+	return []func() fwresource.Resource{NewProjectResource}
+}
+
+func (fakeRegistry) DataSources() []func() datasource.DataSource {
+	return []func() datasource.DataSource{NewPoolerDataSource}
+}
+
+func TestProviderUsesInjectedRegistry(t *testing.T) {
+	p := &SupabaseProvider{registry: fakeRegistry{}}
+	if got := len(p.Resources(context.Background())); got != 1 {
+		t.Errorf("expected 1 resource, got %d", got)
+	}
+	if got := len(p.DataSources(context.Background())); got != 1 {
+		t.Errorf("expected 1 data source, got %d", got)
+	}
+
+	def := &SupabaseProvider{}
+	if got := len(def.Resources(context.Background())); got != len(generatedRegistry{}.Resources()) {
+		t.Errorf("nil registry should default to the generated one, got %d resources", got)
+	}
 }

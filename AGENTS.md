@@ -5,7 +5,7 @@ Instructions for AI coding agents working in this repository. It collects what m
 ## Repository map
 
 - `internal/provider/`: all provider code, one file per resource or data source (`<name>_resource.go`, `<name>_data_source.go`) with tests alongside (`<name>_resource_test.go`).
-- `internal/provider/provider.go`: provider config, HTTP client with retries, and the `Resources()` / `DataSources()` registration lists.
+- `internal/provider/provider.go`: provider config, HTTP client with retries, and the provider entry point. `Resources()` / `DataSources()` return the generated `registry_gen.go` lists.
 - `internal/provider/utils.go`: shared helpers (`NullableToString`, `waitForProjectActive`, `waitForServicesActive`, `waitForAuthServiceActive`).
 - `internal/errs/`: typed errors shared across resources (`NewNotFoundErr`, `NotFound`).
 - `internal/validators/`: Terraform Plugin Framework validators shared across resources, such as `URL`. Check `terraform-plugin-framework-validators` first, and add a validator here only when it has no equivalent.
@@ -30,6 +30,7 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 | All tests                                 | `make test`                                                                       |
 | Some tests                                | `make test TESTARGS="-run TestAccThirdPartyAuthResource -v"`                      |
 | Live acceptance tests, in parallel        | `make testacc` (needs `SUPABASE_ACCESS_TOKEN` and `ORGANIZATION_ID`)              |
+| Register new resources and data sources   | `make register`                                                                   |
 | Lint                                      | `make lint`                                                                       |
 | Regenerate `docs/` and `docs/schema.json` | `make generate`                                                                   |
 | Find API client methods                   | `go doc github.com/supabase/cli/pkg/api ClientWithResponses \| grep -i <keyword>` |
@@ -135,7 +136,7 @@ Also:
 ## Adding a resource or data source
 
 1. `internal/provider/<name>_resource.go` (or `_data_source.go`), modeled on the reference.
-2. Register the constructor in `Resources()` or `DataSources()` in `provider.go`.
+2. Run `make register` to add the constructor to `registry_gen.go`. Any top-level `NewX() resource.Resource` or `NewX() datasource.DataSource` is picked up automatically; commit the result.
 3. `examples/resources/supabase_<name>/resource.tf` and `import.sh` (data sources: `examples/data-sources/supabase_<name>/data-source.tf`).
 4. Embed the example in `examples/examples.go`.
 5. `internal/provider/<name>_resource_test.go` and `test-fixtures/<Name>/`, following the test rules above.

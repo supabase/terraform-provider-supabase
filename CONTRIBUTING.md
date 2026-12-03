@@ -163,7 +163,7 @@ A new resource touches a handful of places, and the easiest way to start is to c
 
 Start with the resource itself in `internal/provider/<name>_resource.go`, or `<name>_data_source.go` for a data source. It holds the schema, the CRUD methods and, for resources, `ImportState`. Give the resource and each attribute a `MarkdownDescription`, because that's the text users read in the docs.
 
-Then register the constructor in `Resources()` or `DataSources()` in [`provider.go`](internal/provider/provider.go), so Terraform knows the resource exists.
+Then run `make register`. It finds every top-level `NewX() resource.Resource` or `NewX() datasource.DataSource` constructor and adds it to the generated `internal/provider/registry_gen.go`, so Terraform knows the resource exists. Commit the result. `make generate` runs it for you too.
 
 Add an example in `examples/resources/supabase_<name>/resource.tf`, with an `import.sh` next to it that shows the import ID in the same style as the other resources. A data source gets `examples/data-sources/supabase_<name>/data-source.tf` instead. Embed the example in [`examples/examples.go`](examples/examples.go) and use it as the configuration in at least one test, so a broken example fails the tests before it reaches the docs.
 

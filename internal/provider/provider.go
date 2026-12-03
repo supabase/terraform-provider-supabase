@@ -34,6 +34,16 @@ type SupabaseProvider struct {
 	// testing.
 	version        string
 	baseHTTPClient *http.Client
+	// registry supplies the resources and data sources. It defaults to the
+	// generated registry when nil.
+	registry Registry
+}
+
+func (p *SupabaseProvider) getRegistry() Registry {
+	if p.registry == nil {
+		return generatedRegistry{}
+	}
+	return p.registry
 }
 
 // SupabaseProviderModel describes the provider data model.
@@ -409,25 +419,12 @@ func (p *SupabaseProvider) Configure(ctx context.Context, req provider.Configure
 
 func (p *SupabaseProvider) Resources(ctx context.Context) []func() resource.Resource {
 	tflog.Debug(ctx, "supabase_provider returning resources")
-	return []func() resource.Resource{
-		NewProjectResource,
-		NewSettingsResource,
-		NewBranchResource,
-		NewEdgeFunctionResource,
-		NewEdgeFunctionSecretsResource,
-		NewApiKeyResource,
-		NewThirdPartyAuthResource,
-	}
+	return p.getRegistry().Resources()
 }
 
 func (p *SupabaseProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	tflog.Debug(ctx, "supabase_provider returning data sources")
-	return []func() datasource.DataSource{
-		NewBranchDataSource,
-		NewPoolerDataSource,
-		NewAPIKeysDataSource,
-		NewNetworkBansDataSource,
-	}
+	return p.getRegistry().DataSources()
 }
 
 func New(version string) func() provider.Provider {
