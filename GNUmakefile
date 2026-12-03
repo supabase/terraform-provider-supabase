@@ -43,9 +43,14 @@ test: ## Run all tests (pass extra flags with TESTARGS, e.g. TESTARGS="-run Test
 # Maximum number of tests to run at once. Override it with, for example, make testacc PARALLEL=7.
 PARALLEL ?= 3
 
+# TESTARGS is left unquoted so it can hold several flags, and so an empty
+# TESTARGS doesn't become an empty argument that stops go test reading the
+# flags after it, such as -timeout. Quote a -run pattern containing | inside
+# TESTARGS so the shell doesn't read it as a pipe, for example:
+#   make testacc TESTARGS='-run="TestAccBranchResource_|TestAccApiKeyResource_"'
 .PHONY: testacc
 testacc: ## Run all tests verbosely (set PARALLEL to change how many run at once, default 3)
-	TF_ACC=1 go test ./internal/provider/... -v -parallel $(PARALLEL) "$(TESTARGS)" -timeout 120m
+	TF_ACC=1 go test ./internal/provider/... -v -parallel $(PARALLEL) $(TESTARGS) -timeout 120m
 
 # Unlike the other test targets, this talks to the real Management API and
 # permanently deletes projects whose names start with "acc-test". The
