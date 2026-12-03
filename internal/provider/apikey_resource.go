@@ -110,10 +110,18 @@ func (d *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Optional:            true,
 			},
 			"type": schema.StringAttribute{
-				MarkdownDescription: "Type of the API key",
-				Computed:            true,
+				MarkdownDescription: "Type of the API key: `secret` for server-side use, or `publishable` " +
+					"for use in browsers and apps. New keys are `secret` when `type` is not set. " +
+					"Changing `type` replaces the key; removing it from the configuration keeps the current type.",
+				Optional: true,
+				Computed: true,
+				Validators: []validator.String{
+					stringvalidator.OneOf(string(api.CreateApiKeyBodyTypeSecret), string(api.CreateApiKeyBodyTypePublishable)),
+				},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
+					// Only a configured type replaces the key, so removing `type` from the config keeps the key.
+					stringplanmodifier.RequiresReplaceIfConfigured(),
 				},
 			},
 			"api_key": schema.StringAttribute{
@@ -452,11 +460,16 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 }
 
 func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+	keyType := api.CreateApiKeyBodyTypeSecret
+	if plan.Type.ValueString() == string(api.CreateApiKeyBodyTypePublishable) {
+		keyType = api.CreateApiKeyBodyTypePublishable
+	}
+
 	httpResp, err := client.V1CreateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), &api.V1CreateProjectApiKeyParams{Reveal: new(true)}, api.CreateApiKeyBody{
 		Name:              plan.Name.ValueString(),
-		Type:              api.CreateApiKeyBodyTypeSecret,
+		Type:              keyType,
 		Description:       nullableDescription(plan.Description),
-		SecretJwtTemplate: nullable.NewNullableWithValue(map[string]interface{}{"role": "service_role"}),
+		SecretJwtTemplate: secretJwtTemplateFor(string(keyType)),
 	})
 	if err != nil {
 		msg := fmt.Sprintf("Unable to create apiKey, got error: %s", err)
@@ -475,18 +488,19 @@ func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 	return nil
 }
 
-func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	var secretJwtTemplate nullable.Nullable[map[string]interface{}]
-	if plan.Type.ValueString() == string(api.ApiKeyResponseTypeSecret) {
-		secretJwtTemplate = nullable.NewNullableWithValue(map[string]interface{}{"role": "service_role"})
-	} else {
-		secretJwtTemplate = nullable.Nullable[map[string]interface{}]{}
+// secretJwtTemplateFor returns the JWT template to send for a key of the given type. Only secret keys have one.
+func secretJwtTemplateFor(keyType string) nullable.Nullable[map[string]any] {
+	if keyType == string(api.CreateApiKeyBodyTypeSecret) {
+		return nullable.NewNullableWithValue(map[string]any{"role": "service_role"})
 	}
+	return nullable.Nullable[map[string]any]{}
+}
 
+func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
 	httpResp, err := client.V1UpdateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), uuid.MustParse(plan.Id.ValueString()), &api.V1UpdateProjectApiKeyParams{Reveal: new(true)}, api.UpdateApiKeyBody{
 		Name:              plan.Name.ValueStringPointer(),
 		Description:       nullableDescription(plan.Description),
-		SecretJwtTemplate: secretJwtTemplate,
+		SecretJwtTemplate: secretJwtTemplateFor(plan.Type.ValueString()),
 	})
 	if err != nil {
 		msg := fmt.Sprintf("Unable to update apiKey, got error: %s", err)
