@@ -37,7 +37,7 @@
               },
               "description": {
                 "type": "string",
-                "description": "Description of the API key",
+                "description": "Description of the API key.",
                 "description_kind": "markdown",
                 "optional": true
               },
@@ -49,7 +49,7 @@
               },
               "name": {
                 "type": "string",
-                "description": "Name of the API key",
+                "description": "Name of the API key: 4 to 64 characters, made of lowercase letters, digits and underscores, starting with a letter or an underscore. `anon` and `service_role` are reserved for the legacy keys.",
                 "description_kind": "markdown",
                 "required": true
               },
@@ -77,8 +77,9 @@
               },
               "type": {
                 "type": "string",
-                "description": "Type of the API key",
+                "description": "Type of the API key: `secret` for server-side use, or `publishable` for use in browsers and apps. New keys are `secret` when `type` is not set. Changing `type` replaces the key; removing it from the configuration keeps the current type.",
                 "description_kind": "markdown",
+                "optional": true,
                 "computed": true
               }
             },

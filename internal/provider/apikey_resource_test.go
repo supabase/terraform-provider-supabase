@@ -1,14 +1,22 @@
 package provider
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
@@ -20,16 +28,17 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
-	"gopkg.in/h2non/gock.v1"
 )
 
 func TestNullableDescription(t *testing.T) {
 	t.Parallel()
 
+	// The API only changes a description that's in the request, so a removed description is sent as null.
 	got := nullableDescription(types.StringNull())
-	if got.IsSpecified() {
-		t.Fatalf("expected unspecified nullable for null description, got %#v", got)
+	if !got.IsSpecified() || !got.IsNull() {
+		t.Fatalf("expected explicit null for null description, got %#v", got)
 	}
 
 	got = nullableDescription(types.StringValue("Service key for test"))
@@ -39,13 +48,24 @@ func TestNullableDescription(t *testing.T) {
 }
 
 func TestResolveAPIKeyImportID(t *testing.T) {
+	t.Parallel()
+
 	knownID := uuid.New()
 	otherID := uuid.New()
+
+	key := func(id uuid.UUID, name string, keyType api.ApiKeyResponseType) api.ApiKeyResponse {
+		return api.ApiKeyResponse{Id: nullable.NewNullableWithValue(id.String()), Name: name, Type: nullable.NewNullableWithValue(keyType)}
+	}
+	// The API always lists the two legacy keys, with their name as their ID. Their ID isn't a UUID.
+	legacy := func(name string) api.ApiKeyResponse {
+		return api.ApiKeyResponse{Id: nullable.NewNullableWithValue(name), Name: name, Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypeLegacy)}
+	}
 
 	tests := []struct {
 		name string
 		id   string
-		mock func()
+		// keys is the project's key list the server returns. Nil means the test expects no API call.
+		keys []api.ApiKeyResponse
 
 		expectProjectRef   string
 		expectKeyID        string
@@ -58,24 +78,18 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 			expectKeyID:      knownID.String(),
 		},
 		{
-			name: "import by name",
-			id:   testProjectRef + "/mykey",
-			mock: func() {
-				gock.New(defaultApiEndpoint).Get(apiKeysApiPath).Reply(http.StatusOK).
-					JSON([]api.ApiKeyResponse{{Id: nullable.NewNullableWithValue(knownID.String()), Name: "mykey", Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypeSecret)}})
-			},
+			name:             "import by name",
+			id:               testProjectRef + "/mykey",
+			keys:             []api.ApiKeyResponse{key(knownID, "mykey", api.ApiKeyResponseTypeSecret)},
 			expectProjectRef: testProjectRef,
 			expectKeyID:      knownID.String(),
 		},
 		{
 			name: "import by name and type",
 			id:   testProjectRef + "/mykey/secret",
-			mock: func() {
-				gock.New(defaultApiEndpoint).Get(apiKeysApiPath).Reply(http.StatusOK).
-					JSON([]api.ApiKeyResponse{
-						{Id: nullable.NewNullableWithValue(otherID.String()), Name: "mykey", Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypePublishable)},
-						{Id: nullable.NewNullableWithValue(knownID.String()), Name: "mykey", Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypeSecret)},
-					})
+			keys: []api.ApiKeyResponse{
+				key(otherID, "mykey", api.ApiKeyResponseTypePublishable),
+				key(knownID, "mykey", api.ApiKeyResponseTypeSecret),
 			},
 			expectProjectRef: testProjectRef,
 			expectKeyID:      knownID.String(),
@@ -83,30 +97,52 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 		{
 			name: "import by name (ambiguous)",
 			id:   testProjectRef + "/mykey",
-			mock: func() {
-				gock.New(defaultApiEndpoint).Get(apiKeysApiPath).Reply(http.StatusOK).
-					JSON([]api.ApiKeyResponse{
-						{Id: nullable.NewNullableWithValue(knownID.String()), Name: "mykey", Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypePublishable)},
-						{Id: nullable.NewNullableWithValue(otherID.String()), Name: "mykey", Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypeSecret)},
-					})
+			keys: []api.ApiKeyResponse{
+				key(knownID, "mykey", api.ApiKeyResponseTypePublishable),
+				key(otherID, "mykey", api.ApiKeyResponseTypeSecret),
 			},
 			expectErrorSummary: "Ambiguous Import Identifier",
 		},
 		{
+			name: "import by name with the legacy keys listed",
+			id:   testProjectRef + "/mykey",
+			keys: []api.ApiKeyResponse{
+				legacy("anon"),
+				legacy("service_role"),
+				key(knownID, "mykey", api.ApiKeyResponseTypeSecret),
+			},
+			expectProjectRef: testProjectRef,
+			expectKeyID:      knownID.String(),
+		},
+		{
+			name:               "import by name of the legacy anon key",
+			id:                 testProjectRef + "/anon",
+			keys:               []api.ApiKeyResponse{legacy("anon"), legacy("service_role")},
+			expectErrorSummary: "Legacy API Key",
+		},
+		{
+			name:               "import by name of the legacy service_role key",
+			id:                 testProjectRef + "/service_role",
+			keys:               []api.ApiKeyResponse{legacy("anon"), legacy("service_role")},
+			expectErrorSummary: "Legacy API Key",
+		},
+		{
 			name: "key name not found",
 			id:   testProjectRef + "/mykey",
-			mock: func() {
-				gock.New(defaultApiEndpoint).Get(apiKeysApiPath).Reply(http.StatusOK).
-					JSON([]api.ApiKeyResponse{
-						{Id: nullable.NewNullableWithValue(knownID.String()), Name: "knownkey", Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypePublishable)},
-						{Id: nullable.NewNullableWithValue(otherID.String()), Name: "otherkey", Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypeSecret)},
-					})
+			keys: []api.ApiKeyResponse{
+				key(knownID, "knownkey", api.ApiKeyResponseTypePublishable),
+				key(otherID, "otherkey", api.ApiKeyResponseTypeSecret),
 			},
 			expectErrorSummary: "Import Error",
 		},
 		{
 			name:               "import by name and bad type",
 			id:                 testProjectRef + "/mykey/badtype",
+			expectErrorSummary: "Unexpected Import Identifier",
+		},
+		{
+			name:               "import by name and legacy type",
+			id:                 testProjectRef + "/anon/legacy",
 			expectErrorSummary: "Unexpected Import Identifier",
 		},
 		{
@@ -118,14 +154,22 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gock.InterceptClient(http.DefaultClient)
-			defer gock.RestoreClient(http.DefaultClient)
-			defer gock.OffAll()
-			if tt.mock != nil {
-				tt.mock()
-			}
+			t.Parallel()
 
-			client, err := api.NewClientWithResponses(defaultApiEndpoint)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.keys == nil || r.Method != http.MethodGet || r.URL.Path != apiKeysApiPath {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(tt.keys); err != nil {
+					t.Errorf("encoding reply: %v", err)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			client, err := api.NewClientWithResponses(server.URL)
 			if err != nil {
 				t.Fatalf("Failed to create client: %v", err)
 			}
@@ -150,6 +194,292 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApiKeyResourceTypeValidation(t *testing.T) {
+	t.Parallel()
+
+	attr, ok := testResourceSchema(t, NewApiKeyResource()).Attributes["type"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("type is not a string attribute")
+	}
+	if !attr.Optional {
+		t.Fatal("type must be configurable")
+	}
+
+	tests := map[string]struct {
+		value     string
+		expectErr bool
+	}{
+		"secret":      {value: "secret"},
+		"publishable": {value: "publishable"},
+		// Legacy keys can't be created through the API.
+		"legacy":  {value: "legacy", expectErr: true},
+		"unknown": {value: "other", expectErr: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			resp := &validator.StringResponse{}
+			for _, v := range attr.Validators {
+				v.ValidateString(t.Context(), validator.StringRequest{Path: path.Root("type"), ConfigValue: types.StringValue(tt.value)}, resp)
+			}
+			if resp.Diagnostics.HasError() != tt.expectErr {
+				t.Errorf("type %q: expected error %t, got diagnostics: %v", tt.value, tt.expectErr, resp.Diagnostics)
+			}
+		})
+	}
+}
+
+// TestApiKeyResourceValidation checks that plan rejects the names the API would reject.
+func TestApiKeyResourceValidation(t *testing.T) {
+	t.Parallel()
+
+	attrs := testResourceSchema(t, NewApiKeyResource()).Attributes
+
+	tests := map[string]struct {
+		attribute string
+		value     types.String
+		expectErr bool
+	}{
+		"name at the minimum length":       {attribute: "name", value: types.StringValue("abcd")},
+		"name at the maximum length":       {attribute: "name", value: types.StringValue(strings.Repeat("a", 64))},
+		"name with digits and underscores": {attribute: "name", value: types.StringValue("_ci_key_2")},
+		"name too short":                   {attribute: "name", value: types.StringValue("abc"), expectErr: true},
+		"name too long":                    {attribute: "name", value: types.StringValue(strings.Repeat("a", 65)), expectErr: true},
+		"name anon is reserved":            {attribute: "name", value: types.StringValue("anon"), expectErr: true},
+		"name service_role is reserved":    {attribute: "name", value: types.StringValue("service_role"), expectErr: true},
+		"name with uppercase":              {attribute: "name", value: types.StringValue("CiKey"), expectErr: true},
+		"name starting with a digit":       {attribute: "name", value: types.StringValue("2_ci_key"), expectErr: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			attr, ok := attrs[tt.attribute].(schema.StringAttribute)
+			if !ok {
+				t.Fatalf("%s is not a string attribute", tt.attribute)
+			}
+			resp := &validator.StringResponse{}
+			for _, v := range attr.Validators {
+				v.ValidateString(t.Context(), validator.StringRequest{Path: path.Root(tt.attribute), ConfigValue: tt.value}, resp)
+			}
+			if resp.Diagnostics.HasError() != tt.expectErr {
+				t.Errorf("%s %q: expected error %t, got diagnostics: %v", tt.attribute, tt.value.ValueString(), tt.expectErr, resp.Diagnostics)
+			}
+		})
+	}
+}
+
+// apiKeyRequest is a request the test server expects, and the reply it sends back.
+type apiKeyRequest struct {
+	method string
+	path   string
+	body   map[string]any
+	status int
+	reply  any
+}
+
+func TestCreateApiKey(t *testing.T) {
+	t.Parallel()
+
+	const keyName, description = "web_key", "Key for the browser"
+
+	keyReply := func(keyType api.ApiKeyResponseType) api.ApiKeyResponse {
+		return api.ApiKeyResponse{
+			Id:          nullable.NewNullableWithValue(testApiKeyUUID),
+			Name:        keyName,
+			Type:        nullable.NewNullableWithValue(keyType),
+			ApiKey:      nullable.NewNullableWithValue("sb_" + string(keyType) + "_test"),
+			Description: nullable.NewNullableWithValue(description),
+		}
+	}
+	secretBody := map[string]any{
+		"name":                keyName,
+		"type":                "secret",
+		"description":         description,
+		"secret_jwt_template": map[string]any{"role": "service_role"},
+	}
+
+	tests := map[string]struct {
+		keyType  types.String
+		requests []apiKeyRequest
+	}{
+		"publishable key": {
+			keyType: types.StringValue("publishable"),
+			requests: []apiKeyRequest{
+				{
+					method: http.MethodPost, path: apiKeysApiPath,
+					body:   map[string]any{"name": keyName, "type": "publishable", "description": description},
+					status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypePublishable),
+				},
+				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypePublishable)},
+			},
+		},
+		// Secret keys are created directly: the provider doesn't create a "default" publishable key first.
+		"secret key when type is not set": {
+			keyType: types.StringUnknown(),
+			requests: []apiKeyRequest{
+				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
+				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret)},
+			},
+		},
+		"secret key": {
+			keyType: types.StringValue("secret"),
+			requests: []apiKeyRequest{
+				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
+				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret)},
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newApiKeyTestClient(t, tt.requests)
+			plan := ApiKeyResourceModel{
+				ProjectRef:        types.StringValue(testProjectRef),
+				Name:              types.StringValue(keyName),
+				Description:       types.StringValue(description),
+				Type:              tt.keyType,
+				ApiKey:            types.StringUnknown(),
+				SecretJwtTemplate: types.ObjectUnknown(secretJwtTemplateAttrTypes),
+				Id:                types.StringUnknown(),
+			}
+			if diags := createApiKey(t.Context(), &plan, client); diags.HasError() {
+				t.Fatalf("createApiKey: %v", diags)
+			}
+			if plan.Id.ValueString() != testApiKeyUUID {
+				t.Errorf("expected id %q, got %q", testApiKeyUUID, plan.Id.ValueString())
+			}
+		})
+	}
+}
+
+func TestUpdateApiKey(t *testing.T) {
+	t.Parallel()
+
+	const keyName, description = "web_key", "Updated description"
+
+	keyReply := func(keyType api.ApiKeyResponseType, description nullable.Nullable[string]) api.ApiKeyResponse {
+		return api.ApiKeyResponse{
+			Id:          nullable.NewNullableWithValue(testApiKeyUUID),
+			Name:        keyName,
+			Type:        nullable.NewNullableWithValue(keyType),
+			Description: description,
+		}
+	}
+	secretJwtTemplate := map[string]any{"role": "service_role"}
+
+	tests := map[string]struct {
+		keyType     api.ApiKeyResponseType
+		description types.String
+		requests    []apiKeyRequest
+	}{
+		"secret key is updated with the service_role JWT template": {
+			keyType:     api.ApiKeyResponseTypeSecret,
+			description: types.StringValue(description),
+			requests: []apiKeyRequest{
+				{
+					method: http.MethodPatch, path: apiKeyApiPath,
+					body:   map[string]any{"name": keyName, "description": description, "secret_jwt_template": secretJwtTemplate},
+					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(description)),
+				},
+				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(description))},
+			},
+		},
+		// The API keeps a description that's left out of the request, so removing it must send null.
+		"removed description is sent as null": {
+			keyType:     api.ApiKeyResponseTypeSecret,
+			description: types.StringNull(),
+			requests: []apiKeyRequest{
+				{
+					method: http.MethodPatch, path: apiKeyApiPath,
+					body:   map[string]any{"name": keyName, "description": nil, "secret_jwt_template": secretJwtTemplate},
+					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullNullable[string]()),
+				},
+				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullNullable[string]())},
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newApiKeyTestClient(t, tt.requests)
+			plan := ApiKeyResourceModel{
+				ProjectRef:        types.StringValue(testProjectRef),
+				Id:                types.StringValue(testApiKeyUUID),
+				Name:              types.StringValue(keyName),
+				Description:       tt.description,
+				Type:              types.StringValue(string(tt.keyType)),
+				ApiKey:            types.StringUnknown(),
+				SecretJwtTemplate: types.ObjectUnknown(secretJwtTemplateAttrTypes),
+			}
+			if diags := updateApiKey(t.Context(), &plan, client); diags.HasError() {
+				t.Fatalf("updateApiKey: %v", diags)
+			}
+			if !plan.Description.Equal(tt.description) {
+				t.Errorf("expected description %s, got %s", tt.description, plan.Description)
+			}
+		})
+	}
+}
+
+// newApiKeyTestClient returns a client for a test server that expects exactly the given requests, in order.
+// It fails the test on any other request, a body that differs, or a request that never arrives.
+func newApiKeyTestClient(t *testing.T, requests []apiKeyRequest) *api.ClientWithResponses {
+	t.Helper()
+
+	var mu sync.Mutex
+	next := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if next >= len(requests) {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		want := requests[next]
+		next++
+		if r.Method != want.method || r.URL.Path != want.path {
+			t.Errorf("request %d: expected %s %s, got %s %s", next, want.method, want.path, r.Method, r.URL.Path)
+		}
+		if want.body != nil {
+			var got map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+				t.Errorf("request %d: decoding body: %v", next, err)
+			}
+			if !reflect.DeepEqual(got, want.body) {
+				t.Errorf("request %d: expected body %v, got %v", next, want.body, got)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(want.status)
+		if err := json.NewEncoder(w).Encode(want.reply); err != nil {
+			t.Errorf("request %d: encoding reply: %v", next, err)
+		}
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		if next != len(requests) {
+			t.Errorf("expected %d requests, got %d", len(requests), next)
+		}
+	})
+
+	client, err := api.NewClientWithResponses(server.URL)
+	if err != nil {
+		t.Fatalf("creating client: %v", err)
+	}
+	return client
 }
 
 func testAccApiKeyImportStateID(projectResource, apiKeyResource string) resource.ImportStateIdFunc {
@@ -289,15 +619,127 @@ func TestAccApiKeyResource_update(t *testing.T) {
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.StringExact("Updated description")),
 				},
 			},
+			// Remove description
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
-					"description": config.StringVariable("Updated description"),
-				}),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, nil),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.Null()),
+				},
+			},
+			{
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables:   testAccApiKeyLiveVariables(organizationID, projectName, keyName, nil),
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
 				ImportStateIdFunc: testAccApiKeyImportStateID(projectResourceName, resourceName),
+			},
+		},
+	})
+}
+
+func TestAccApiKeyResource_publishable(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	projectResourceName := "supabase_project.test"
+	resourceName := "supabase_apikey.test"
+	projectName := acctest.RandomName()
+	keyName := "web_key"
+	publishable := config.Variables{"type": config.StringVariable("publishable")}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			// Create a publishable key.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, publishable),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
+					statecheck.CompareValuePairs(
+						resourceName, tfjsonpath.New("project_ref"),
+						projectResourceName, tfjsonpath.New("id"),
+						compare.ValuesSame(),
+					),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("name"), knownvalue.StringExact(keyName)),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("publishable")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("api_key"), knownvalue.NotNull()),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("secret_jwt_template"), knownvalue.ObjectExact(map[string]knownvalue.Check{
+						"role": knownvalue.Null(),
+					})),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.Null()),
+				},
+			},
+			{
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables:   testAccApiKeyLiveVariables(organizationID, projectName, keyName, publishable),
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: testAccApiKeyImportStateID(projectResourceName, resourceName),
+			},
+			// The description of a publishable key changes in place. The API rejects any JWT template in this
+			// update, even null, so this also checks the provider doesn't send one.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+					"type":        config.StringVariable("publishable"),
+					"description": config.StringVariable("Key for the browser"),
+				}),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("publishable")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.StringExact("Key for the browser")),
+				},
+			},
+			// Removing type from the config keeps the key.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+					"description": config.StringVariable("Key for the browser"),
+				}),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("publishable")),
+				},
+			},
+			// Changing the type replaces the key.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+					"type":        config.StringVariable("secret"),
+					"description": config.StringVariable("Key for the browser"),
+				}),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionReplace),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("secret")),
+				},
 			},
 		},
 	})
@@ -358,6 +800,93 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 	})
 }
 
+// The provider creates only the key in the configuration. It used to also create a publishable key named "default"
+// whenever the project had none. New projects come with one, so the test deletes it before creating a key.
+func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	resourceName := "supabase_apikey.test"
+	vars := testAccApiKeyLiveVariables(organizationID, acctest.RandomName(), "test_key", nil)
+	var projectRef, keyID string
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: vars,
+				Check: func(s *terraform.State) error {
+					rs, ok := s.RootModule().Resources[resourceName]
+					if !ok {
+						return fmt.Errorf("resource %s not found in state", resourceName)
+					}
+					projectRef, keyID = rs.Primary.Attributes["project_ref"], rs.Primary.ID
+					return nil
+				},
+			},
+			// Delete the default publishable key, and the test's key so that Terraform creates it again.
+			{
+				PreConfig: func() {
+					client, err := sweeperClient()
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, key := range testAccListApiKeys(t, client, projectRef) {
+						if key.Name == "default" && key.Type.IsSpecified() && !key.Type.IsNull() && key.Type.MustGet() == api.ApiKeyResponseTypePublishable {
+							testAccDeleteApiKey(t, client, projectRef, key.Id.MustGet())
+						}
+					}
+					testAccDeleteApiKey(t, client, projectRef, keyID)
+				},
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigVariables: vars,
+				Check: func(*terraform.State) error {
+					client, err := sweeperClient()
+					if err != nil {
+						return err
+					}
+					for _, key := range testAccListApiKeys(t, client, projectRef) {
+						if key.Name == "default" && key.Type.IsSpecified() && !key.Type.IsNull() && key.Type.MustGet() == api.ApiKeyResponseTypePublishable {
+							return fmt.Errorf("a publishable key named default was created with %s", resourceName)
+						}
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// testAccListApiKeys lists a project's API keys, including the legacy ones.
+func testAccListApiKeys(t *testing.T, client *api.ClientWithResponses, projectRef string) []api.ApiKeyResponse {
+	t.Helper()
+
+	resp, err := client.V1GetProjectApiKeysWithResponse(t.Context(), projectRef, &api.V1GetProjectApiKeysParams{})
+	if err != nil {
+		t.Fatalf("listing API keys: %v", err)
+	}
+	if resp.JSON200 == nil {
+		t.Fatalf("listing API keys: got status %d: %s", resp.StatusCode(), resp.Body)
+	}
+	return *resp.JSON200
+}
+
+// testAccDeleteApiKey deletes an API key outside Terraform.
+func testAccDeleteApiKey(t *testing.T, client *api.ClientWithResponses, projectRef, keyID string) {
+	t.Helper()
+
+	resp, err := client.V1DeleteProjectApiKeyWithResponse(t.Context(), projectRef, uuid.MustParse(keyID), &api.V1DeleteProjectApiKeyParams{})
+	if err != nil {
+		t.Fatalf("deleting API key %s: %v", keyID, err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		t.Fatalf("deleting API key %s: got status %d: %s", keyID, resp.StatusCode(), resp.Body)
+	}
+}
+
 func TestAccApiKeyResource_invalidName(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
@@ -372,6 +901,23 @@ func TestAccApiKeyResource_invalidName(t *testing.T) {
 				ConfigVariables: testAccApiKeyLiveVariables(organizationID, acctest.RandomName(), "Invalid-Name-123", nil),
 				// Terraform wraps long diagnostics across lines, so whitespace is matched with \s+.
 				ExpectError: regexp.MustCompile(`Name\s+must\s+start\s+with\s+a\s+lowercase\s+letter`),
+			},
+		},
+	})
+}
+
+// Plans the embedded documentation example, so a broken example fails the tests
+// before it reaches the docs. Planning new keys makes no API calls, and the
+// example's project ref is a placeholder, so this is the one plan-only test that
+// doesn't run against the live API.
+func TestAccApiKeyResource_example(t *testing.T) {
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			{
+				Config:             offlineProviderConfig + examples.ApiKeyResourceConfig,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})
