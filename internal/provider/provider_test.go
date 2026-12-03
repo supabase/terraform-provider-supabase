@@ -17,7 +17,7 @@ import (
 )
 
 // newWithBaseClient injects a base HTTP client into the provider for acceptance
-// tests that rely on gock to intercept GET requests through the retrying transport.
+// tests that rely on gock to intercept requests through the retrying transport.
 func newWithBaseClient(version string, base *http.Client) func() provider.Provider {
 	return func() provider.Provider {
 		return &SupabaseProvider{version: version, baseHTTPClient: base}

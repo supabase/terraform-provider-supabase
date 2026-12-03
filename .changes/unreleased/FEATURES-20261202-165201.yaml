@@ -1,0 +1,5 @@
+kind: FEATURES
+body: 'resource/supabase_apikey: Add `type` to create publishable keys'
+time: 2026-12-02T16:52:01.000000-05:00
+custom:
+    PR: "455"
