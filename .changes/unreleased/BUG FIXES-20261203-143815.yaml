@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Keep the configured `hook_before_user_created_secrets`, `hook_after_user_created_secrets` and `nimbus_oauth_client_secret` in `auth` instead of failing the apply with an inconsistent result'
+time: 2026-12-03T14:38:15-05:00
+custom:
+    PR: "461"
