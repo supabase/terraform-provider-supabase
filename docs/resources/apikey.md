@@ -24,12 +24,12 @@ resource "supabase_apikey" "new" {
 
 ### Required
 
-- `name` (String) Name of the API key
+- `name` (String) Name of the API key: 4 to 64 characters, made of lowercase letters, digits and underscores, starting with a letter or an underscore. `anon` and `service_role` are reserved for the legacy keys.
 - `project_ref` (String) Project reference ID
 
 ### Optional
 
-- `description` (String) Description of the API key
+- `description` (String) Description of the API key.
 
 ### Read-Only
 
