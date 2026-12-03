@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -43,6 +44,7 @@ type ProjectResourceModel struct {
 	OrganizationId       types.String   `tfsdk:"organization_id"`
 	Name                 types.String   `tfsdk:"name"`
 	DatabasePassword     types.String   `tfsdk:"database_password"`
+	ForceDestroy         types.Bool     `tfsdk:"force_destroy"`
 	Region               types.String   `tfsdk:"region"`
 	InstanceSize         types.String   `tfsdk:"instance_size"`
 	Id                   types.String   `tfsdk:"id"`
@@ -78,6 +80,12 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Required:            true,
 				Sensitive:           true,
 				Validators:          []validator.String{stringvalidator.LengthAtLeast(4)},
+			},
+			"force_destroy": schema.BoolAttribute{
+				MarkdownDescription: "Force destroy the project",
+				Optional:            true,
+				Computed:            true,
+				Default:             booldefault.StaticBool(false),
 			},
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Region where the project is located",
@@ -405,6 +413,15 @@ func deleteProject(ctx context.Context, data *ProjectResourceModel, client *api.
 	}
 
 	if httpResp.JSON200 == nil {
+		if httpResp.StatusCode() == http.StatusBadRequest {
+			return &errs.BadRequestErr{
+				Resource:   "project",
+				ID:         data.Id.ValueString(),
+				Message:    string(httpResp.Body),
+				StatusCode: httpResp.StatusCode(),
+			}
+		}
+
 		return fmt.Errorf("unable to delete project, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
