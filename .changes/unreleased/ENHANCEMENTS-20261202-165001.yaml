@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: 'provider: Retry any request that gets a 429 from the Management API for up to 2 minutes, following `Retry-After`, instead of failing writes straight away'
+time: 2026-12-02T16:50:01.000000-05:00
+custom:
+    PR: "453"
