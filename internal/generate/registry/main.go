@@ -18,7 +18,12 @@ import (
 	"strings"
 )
 
-const outputFile = "registry_gen.go"
+const (
+	outputFile = "registry_gen.go"
+
+	resourceImportPath   = "github.com/hashicorp/terraform-plugin-framework/resource"
+	datasourceImportPath = "github.com/hashicorp/terraform-plugin-framework/datasource"
+)
 
 func main() {
 	dir := flag.String("dir", ".", "directory of the provider package")
@@ -51,12 +56,16 @@ func generate(dir string) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", name, err)
 		}
+		pkgs := frameworkPackages{
+			resource:   localName(file, resourceImportPath, "resource"),
+			datasource: localName(file, datasourceImportPath, "datasource"),
+		}
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok {
 				continue
 			}
-			switch constructorKind(fn) {
+			switch constructorKind(fn, pkgs) {
 			case "resource":
 				resources = append(resources, fn.Name.Name)
 			case "datasource":
@@ -89,9 +98,35 @@ func writeList(buf *bytes.Buffer, name, typ string, constructors []string) {
 	buf.WriteString("\t}\n}\n")
 }
 
+// frameworkPackages holds the names a file uses for the framework's resource
+// and datasource packages. A name is empty when the file doesn't import it.
+type frameworkPackages struct {
+	resource   string
+	datasource string
+}
+
+// localName returns the name file uses for the package at path, honoring an
+// import alias. It returns "" when the file doesn't import the package. Blank
+// and dot imports can't qualify a type, so they count as not imported.
+func localName(file *ast.File, path, defaultName string) string {
+	for _, imp := range file.Imports {
+		if strings.Trim(imp.Path.Value, "\"`") != path {
+			continue
+		}
+		if imp.Name == nil {
+			return defaultName
+		}
+		if imp.Name.Name == "_" || imp.Name.Name == "." {
+			return ""
+		}
+		return imp.Name.Name
+	}
+	return ""
+}
+
 // constructorKind reports "resource" or "datasource" when fn is a top-level
 // New* function with no parameters returning that interface, otherwise "".
-func constructorKind(fn *ast.FuncDecl) string {
+func constructorKind(fn *ast.FuncDecl, pkgs frameworkPackages) string {
 	if fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "New") {
 		return ""
 	}
@@ -108,9 +143,9 @@ func constructorKind(fn *ast.FuncDecl) string {
 		return ""
 	}
 	switch {
-	case pkg.Name == "resource" && sel.Sel.Name == "Resource":
+	case pkgs.resource != "" && pkg.Name == pkgs.resource && sel.Sel.Name == "Resource":
 		return "resource"
-	case pkg.Name == "datasource" && sel.Sel.Name == "DataSource":
+	case pkgs.datasource != "" && pkg.Name == pkgs.datasource && sel.Sel.Name == "DataSource":
 		return "datasource"
 	}
 	return ""

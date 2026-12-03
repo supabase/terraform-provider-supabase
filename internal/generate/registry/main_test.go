@@ -16,6 +16,9 @@ func TestGenerate(t *testing.T) {
 		}
 	}
 	write("a_resource.go", `package provider
+import (
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+)
 func NewBResource() resource.Resource { return nil }
 func NewAResource() resource.Resource { return nil }
 func NewWithArg(x int) resource.Resource { return nil }
@@ -23,10 +26,27 @@ func newPrivate() resource.Resource { return nil }
 func (p *P) NewMethod() resource.Resource { return nil }
 `)
 	write("a_data_source.go", `package provider
+import (
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+)
 func NewADataSource() datasource.DataSource { return nil }
 func New(version string) func() provider.Provider { return nil }
 `)
+	write("a_aliased.go", `package provider
+import (
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	fwdatasource "github.com/hashicorp/terraform-plugin-framework/datasource"
+)
+func NewAliasedResource() fwresource.Resource { return nil }
+func NewAliasedDataSource() fwdatasource.DataSource { return nil }
+`)
+	write("a_unimported.go", `package provider
+func NewUnimportedResource() resource.Resource { return nil }
+`)
 	write("a_resource_test.go", `package provider
+import (
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+)
 func NewTestOnlyResource() resource.Resource { return nil }
 `)
 
@@ -36,12 +56,12 @@ func NewTestOnlyResource() resource.Resource { return nil }
 	}
 	got := string(src)
 
-	for _, want := range []string{"type generatedRegistry struct{}", "var _ Registry = generatedRegistry{}", "NewAResource,", "NewBResource,", "NewADataSource,"} {
+	for _, want := range []string{"type generatedRegistry struct{}", "var _ Registry = generatedRegistry{}", "NewAResource,", "NewBResource,", "NewADataSource,", "NewAliasedResource,", "NewAliasedDataSource,"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	for _, unwanted := range []string{"NewWithArg", "newPrivate", "NewMethod", "NewTestOnly", "New,"} {
+	for _, unwanted := range []string{"NewWithArg", "newPrivate", "NewMethod", "NewTestOnly", "NewUnimported", "New,"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("unexpected %q in:\n%s", unwanted, got)
 		}
