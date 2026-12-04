@@ -28,18 +28,18 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &APIKeyResource{}
-	_ resource.ResourceWithImportState = &APIKeyResource{}
+	_ resource.Resource                = &apiKeyResource{}
+	_ resource.ResourceWithImportState = &apiKeyResource{}
 )
 
 func NewApiKeyResource() resource.Resource {
-	r := APIKeyResource{}
+	r := apiKeyResource{}
 	r.SetName("apikey")
 	return &r
 }
 
 // APIKeysDataSource defines the data source implementation.
-type APIKeyResource struct {
+type apiKeyResource struct {
 	framework.ResourceWithConfigure
 }
 
@@ -74,7 +74,7 @@ type ApiKeyResourceModel struct {
 	Id                types.String `tfsdk:"id"`
 }
 
-func (d *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "API Key resource",
 
@@ -145,7 +145,7 @@ func (d *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	}
 }
 
-func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *apiKeyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data ApiKeyResourceModel
 
 	// Read Terraform plan data into the model
@@ -167,7 +167,7 @@ func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *apiKeyResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data ApiKeyResourceModel
 
 	// Read Terraform configuration data into the model
@@ -192,7 +192,7 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *APIKeyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *apiKeyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data ApiKeyResourceModel
 
 	// Read Terraform plan data into the model
@@ -210,7 +210,7 @@ func (r *APIKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *APIKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *apiKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	projectRef, apiKeyID, diag := resolveAPIKeyImportID(ctx, r.Client(), req.ID)
 	if diag != nil {
 		resp.Diagnostics.Append(diag)
@@ -372,7 +372,7 @@ func importAPIKeyByNameAndType(ctx context.Context, client *api.ClientWithRespon
 	return "", diag.NewErrorDiagnostic("Import Error", "Specified API key wasn't found in the project.")
 }
 
-func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *apiKeyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data ApiKeyResourceModel
 
 	// Read Terraform prior state data into the model
