@@ -23,6 +23,7 @@ import (
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -32,12 +33,14 @@ var (
 )
 
 func NewApiKeyResource() resource.Resource {
-	return &APIKeyResource{}
+	r := APIKeyResource{}
+	r.SetName("apikey")
+	return &r
 }
 
 // APIKeysDataSource defines the data source implementation.
 type APIKeyResource struct {
-	client *api.ClientWithResponses
+	framework.ResourceWithConfigure
 }
 
 var secretJwtTemplateAttrTypes = map[string]attr.Type{
@@ -69,10 +72,6 @@ type ApiKeyResourceModel struct {
 	ApiKey            types.String `tfsdk:"api_key"`
 	SecretJwtTemplate types.Object `tfsdk:"secret_jwt_template"`
 	Id                types.String `tfsdk:"id"`
-}
-
-func (d *APIKeyResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_apikey"
 }
 
 func (d *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -146,12 +145,6 @@ func (d *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	}
 }
 
-func (d *APIKeyResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		d.client = client
-	}
-}
-
 func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data ApiKeyResourceModel
 
@@ -161,7 +154,7 @@ func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(createApiKey(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(createApiKey(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -183,7 +176,7 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	err := readApiKeyDatabase(ctx, &data, r.client)
+	err := readApiKeyDatabase(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "api key not found. Removing from state.")
 		resp.State.RemoveResource(ctx)
@@ -208,7 +201,7 @@ func (r *APIKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(updateApiKey(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(updateApiKey(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -218,7 +211,7 @@ func (r *APIKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 }
 
 func (r *APIKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	projectRef, apiKeyID, diag := resolveAPIKeyImportID(ctx, r.client, req.ID)
+	projectRef, apiKeyID, diag := resolveAPIKeyImportID(ctx, r.Client(), req.ID)
 	if diag != nil {
 		resp.Diagnostics.Append(diag)
 		return
@@ -388,7 +381,7 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	err := deleteApiKey(ctx, &data, r.client)
+	err := deleteApiKey(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		return
 	}
