@@ -23,21 +23,24 @@ import (
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &APIKeyResource{}
-	_ resource.ResourceWithImportState = &APIKeyResource{}
+	_ resource.Resource                = &apiKeyResource{}
+	_ resource.ResourceWithImportState = &apiKeyResource{}
 )
 
 func NewApiKeyResource() resource.Resource {
-	return &APIKeyResource{}
+	r := apiKeyResource{}
+	r.SetName("apikey")
+	return &r
 }
 
 // APIKeysDataSource defines the data source implementation.
-type APIKeyResource struct {
-	client *api.ClientWithResponses
+type apiKeyResource struct {
+	framework.ResourceWithConfigure
 }
 
 var secretJwtTemplateAttrTypes = map[string]attr.Type{
@@ -71,11 +74,7 @@ type ApiKeyResourceModel struct {
 	Id                types.String `tfsdk:"id"`
 }
 
-func (d *APIKeyResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_apikey"
-}
-
-func (d *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "API Key resource",
 
@@ -146,13 +145,7 @@ func (d *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	}
 }
 
-func (d *APIKeyResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		d.client = client
-	}
-}
-
-func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *apiKeyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data ApiKeyResourceModel
 
 	// Read Terraform plan data into the model
@@ -161,7 +154,7 @@ func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(createApiKey(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(createApiKey(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -174,7 +167,7 @@ func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *apiKeyResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data ApiKeyResourceModel
 
 	// Read Terraform configuration data into the model
@@ -183,7 +176,7 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	err := readApiKeyDatabase(ctx, &data, r.client)
+	err := readApiKeyDatabase(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "api key not found. Removing from state.")
 		resp.State.RemoveResource(ctx)
@@ -199,7 +192,7 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *APIKeyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *apiKeyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data ApiKeyResourceModel
 
 	// Read Terraform plan data into the model
@@ -208,7 +201,7 @@ func (r *APIKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(updateApiKey(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(updateApiKey(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -217,8 +210,8 @@ func (r *APIKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *APIKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	projectRef, apiKeyID, diag := resolveAPIKeyImportID(ctx, r.client, req.ID)
+func (r *apiKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	projectRef, apiKeyID, diag := resolveAPIKeyImportID(ctx, r.Client(), req.ID)
 	if diag != nil {
 		resp.Diagnostics.Append(diag)
 		return
@@ -379,7 +372,7 @@ func importAPIKeyByNameAndType(ctx context.Context, client *api.ClientWithRespon
 	return "", diag.NewErrorDiagnostic("Import Error", "Specified API key wasn't found in the project.")
 }
 
-func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *apiKeyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data ApiKeyResourceModel
 
 	// Read Terraform prior state data into the model
@@ -388,7 +381,7 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	err := deleteApiKey(ctx, &data, r.client)
+	err := deleteApiKey(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		return
 	}
