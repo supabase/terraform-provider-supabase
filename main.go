@@ -1,6 +1,3 @@
-// Copyright (c) HashiCorp, Inc.
-// SPDX-License-Identifier: MPL-2.0
-
 package main
 
 import (
@@ -18,9 +15,13 @@ import (
 // ensure the documentation is formatted properly.
 //go:generate terraform fmt -recursive ./examples/
 
+// Generate the list of resources and data sources. This must run before the docs
+// generation below, which builds the provider.
+//go:generate go run ./internal/generate/registry -dir internal/provider
+
 // Run the docs generation tool, check its repository for more information on how it works and how docs
 // can be customized.
-//go:generate go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs
+//go:generate go tool -modfile=tools/go.mod tfplugindocs
 
 var (
 	// these will be set by the goreleaser configuration

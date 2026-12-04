@@ -1,23 +1,23 @@
-// Copyright (c) HashiCorp, Inc.
-// SPDX-License-Identifier: MPL-2.0
-
 package provider
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"gopkg.in/h2non/gock.v1"
 )
 
 // newWithBaseClient injects a base HTTP client into the provider for acceptance
-// tests that rely on gock to intercept GET requests through the retrying transport.
+// tests that rely on gock to intercept requests through the retrying transport.
 func newWithBaseClient(version string, base *http.Client) func() provider.Provider {
 	return func() provider.Provider {
 		return &SupabaseProvider{version: version, baseHTTPClient: base}
@@ -31,6 +31,22 @@ func newWithBaseClient(version string, base *http.Client) func() provider.Provid
 var testAccProtoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServer, error){
 	"supabase": providerserver.NewProtocol6WithError(newWithBaseClient("test", http.DefaultClient)()),
 }
+
+var testAccProtoV6ProviderFactoriesActual = map[string]func() (tfprotov6.ProviderServer, error){
+	"supabase": providerserver.NewProtocol6WithError(New("test")()),
+}
+
+// offlineProviderConfig configures the provider in HCL instead of environment
+// variables, so tests that never reach the API can use resource.ParallelTest.
+// testAccPreCheck sets environment variables, which Go forbids in parallel tests.
+// The endpoint is a closed local port, so an accidental API call fails at once
+// and never reaches a real Supabase API with the fake token.
+const offlineProviderConfig = `
+provider "supabase" {
+  access_token = "test"
+  endpoint     = "http://127.0.0.1:1"
+}
+`
 
 func testAccPreCheck(t *testing.T) {
 	// You can add code here to run prior to any test case execution, for example assertions
@@ -389,4 +405,29 @@ data "supabase_branch" "test" {
 			},
 		},
 	})
+}
+
+type fakeRegistry struct{}
+
+func (fakeRegistry) Resources() []func() fwresource.Resource {
+	return []func() fwresource.Resource{NewProjectResource}
+}
+
+func (fakeRegistry) DataSources() []func() datasource.DataSource {
+	return []func() datasource.DataSource{NewPoolerDataSource}
+}
+
+func TestProviderUsesInjectedRegistry(t *testing.T) {
+	p := &SupabaseProvider{registry: fakeRegistry{}}
+	if got := len(p.Resources(context.Background())); got != 1 {
+		t.Errorf("expected 1 resource, got %d", got)
+	}
+	if got := len(p.DataSources(context.Background())); got != 1 {
+		t.Errorf("expected 1 data source, got %d", got)
+	}
+
+	def := &SupabaseProvider{}
+	if got := len(def.Resources(context.Background())); got != len(generatedRegistry{}.Resources()) {
+		t.Errorf("nil registry should default to the generated one, got %d resources", got)
+	}
 }

@@ -1,6 +1,3 @@
-// Copyright (c) HashiCorp, Inc.
-// SPDX-License-Identifier: MPL-2.0
-
 package provider
 
 import (
@@ -25,6 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -94,24 +92,36 @@ func (d *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Required:            true,
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Name of the API key",
-				Required:            true,
+				MarkdownDescription: "Name of the API key: 4 to 64 characters, made of lowercase letters, digits " +
+					"and underscores, starting with a letter or an underscore. " +
+					"`anon` and `service_role` are reserved for the legacy keys.",
+				Required: true,
 				Validators: []validator.String{
+					stringvalidator.LengthBetween(4, 64),
 					stringvalidator.RegexMatches(
-						regexp.MustCompile(`^[a-z_][a-z0-9_]*$`),
+						regexp.MustCompile(`^[a-z_][a-z0-9_]+$`),
 						"Name must start with a lowercase letter or an underscore, followed only by lowercase alphanumeric characters or underscore",
 					),
+					stringvalidator.NoneOf("anon", "service_role"),
 				},
 			},
 			"description": schema.StringAttribute{
-				MarkdownDescription: "Description of the API key",
+				MarkdownDescription: "Description of the API key.",
 				Optional:            true,
 			},
 			"type": schema.StringAttribute{
-				MarkdownDescription: "Type of the API key",
-				Computed:            true,
+				MarkdownDescription: "Type of the API key: `secret` for server-side use, or `publishable` " +
+					"for use in browsers and apps. New keys are `secret` when `type` is not set. " +
+					"Changing `type` replaces the key; removing it from the configuration keeps the current type.",
+				Optional: true,
+				Computed: true,
+				Validators: []validator.String{
+					stringvalidator.OneOf(string(api.CreateApiKeyBodyTypeSecret), string(api.CreateApiKeyBodyTypePublishable)),
+				},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
+					// Only a configured type replaces the key, so removing `type` from the config keeps the key.
+					stringplanmodifier.RequiresReplaceIfConfigured(),
 				},
 			},
 			"api_key": schema.StringAttribute{
@@ -173,8 +183,15 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	resp.Diagnostics.Append(readApiKey(ctx, &data, r.client)...)
-	if resp.Diagnostics.HasError() {
+	err := readApiKeyDatabase(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		tflog.Info(ctx, "api key not found. Removing from state.")
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
 
@@ -265,12 +282,18 @@ Example: myprojectref/00000000-0000-0000-0000-000000000000`,
 	}
 
 	foundKeyID := ""
+	foundLegacy := false
 	keyRef = strings.ToLower(keyRef)
 	for _, val := range *httpResp.JSON200 {
 		if !val.Id.IsSpecified() || val.Id.IsNull() {
 			continue
 		}
 		if keyRef != val.Name {
+			continue
+		}
+		// Legacy keys can't be managed by this resource, so they never match.
+		if val.Type.IsSpecified() && !val.Type.IsNull() && val.Type.MustGet() == api.ApiKeyResponseTypeLegacy {
+			foundLegacy = true
 			continue
 		}
 
@@ -283,6 +306,14 @@ Please use a more specific identifier like myprojectref/mykeyname/type or myproj
 		}
 
 		foundKeyID = val.Id.MustGet()
+	}
+
+	if foundKeyID == "" && foundLegacy {
+		return "", diag.NewErrorDiagnostic(
+			"Legacy API Key",
+			"The `anon` and `service_role` legacy API keys can't be managed with supabase_apikey. "+
+				"Use legacy_api_keys_enabled on supabase_project to turn them on or off, and the supabase_apikeys data source to read them.",
+		)
 	}
 
 	if foundKeyID == "" {
@@ -357,22 +388,28 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(deleteApiKey(ctx, &data, r.client)...)
-}
+	err := deleteApiKey(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		return
+	}
 
-func readApiKey(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	return readApiKeyDatabase(ctx, state, client)
-}
-
-func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1GetProjectApiKeyParams{Reveal: Ptr(true)})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read apiKey database, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		resp.Diagnostics.AddError("Client Error", err.Error())
+		return
+	}
+}
+
+// readApiKeyDatabase refreshes state from the API. It returns an errs.NotFoundErr when the key no longer exists.
+func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) error {
+	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1GetProjectApiKeyParams{Reveal: new(true)})
+	if err != nil {
+		return fmt.Errorf("unable to read api key, got error: %w", err)
+	}
+	if httpResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("api key", state.Id.ValueString())
 	}
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read apiKey database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read api key, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
 	idValue := NullableToString(httpResp.JSON200.Id)
@@ -399,7 +436,7 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 			"role": types.StringValue(roleValue),
 		})
 		if diags.HasError() {
-			return diags
+			return fmt.Errorf("unable to read api key, got error: %v", diags)
 		}
 		secretJwtTemplate = obj
 	} else {
@@ -407,7 +444,7 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 			"role": types.StringNull(),
 		})
 		if diags.HasError() {
-			return diags
+			return fmt.Errorf("unable to read api key, got error: %v", diags)
 		}
 		secretJwtTemplate = obj
 	}
@@ -423,52 +460,16 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 }
 
 func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	reveal := Ptr(true)
-	resp, err := client.V1GetProjectApiKeysWithResponse(ctx, plan.ProjectRef.ValueString(), &api.V1GetProjectApiKeysParams{Reveal: reveal})
-	if err != nil {
-		msg := fmt.Sprintf("Unable to read apiKeys, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+	keyType := api.CreateApiKeyBodyTypeSecret
+	if plan.Type.ValueString() == string(api.CreateApiKeyBodyTypePublishable) {
+		keyType = api.CreateApiKeyBodyTypePublishable
 	}
 
-	// 1. Check if default publishable key exist, create it if it doesn't
-	hasDefaultPublishable := false
-
-	if resp.JSON200 != nil {
-		for _, key := range *resp.JSON200 {
-			if key.Name == "default" {
-				if key.Type.IsSpecified() && !key.Type.IsNull() {
-					keyType := key.Type.MustGet()
-					if keyType == api.ApiKeyResponseTypePublishable {
-						hasDefaultPublishable = true
-					}
-				}
-			}
-		}
-	}
-
-	if !hasDefaultPublishable {
-		httpRespDefaultPublishable, errDefaultPublishable := client.V1CreateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), &api.V1CreateProjectApiKeyParams{Reveal: reveal}, api.CreateApiKeyBody{
-			Name:              "default",
-			Type:              api.CreateApiKeyBodyTypePublishable,
-			Description:       nullable.Nullable[string]{},
-			SecretJwtTemplate: nullable.Nullable[map[string]interface{}]{},
-		})
-		if errDefaultPublishable != nil {
-			msg := fmt.Sprintf("Unable to create default publishable apiKey, got error: %s", errDefaultPublishable)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-		}
-		if httpRespDefaultPublishable.JSON201 == nil {
-			msg := fmt.Sprintf("Unable to create default publishable apiKey, got status %d: %s", httpRespDefaultPublishable.StatusCode(), httpRespDefaultPublishable.Body)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-		}
-	}
-
-	// 2. Create apiKey
-	httpResp, err := client.V1CreateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), &api.V1CreateProjectApiKeyParams{Reveal: reveal}, api.CreateApiKeyBody{
+	httpResp, err := client.V1CreateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), &api.V1CreateProjectApiKeyParams{Reveal: new(true)}, api.CreateApiKeyBody{
 		Name:              plan.Name.ValueString(),
-		Type:              api.CreateApiKeyBodyTypeSecret,
+		Type:              keyType,
 		Description:       nullableDescription(plan.Description),
-		SecretJwtTemplate: nullable.NewNullableWithValue(map[string]interface{}{"role": "service_role"}),
+		SecretJwtTemplate: secretJwtTemplateFor(string(keyType)),
 	})
 	if err != nil {
 		msg := fmt.Sprintf("Unable to create apiKey, got error: %s", err)
@@ -479,34 +480,27 @@ func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	// Update computed fields from creation response
+	// Read the key back to fill in every computed attribute.
 	plan.Id = NullableToString(httpResp.JSON201.Id)
-	plan.ApiKey = NullableToString(httpResp.JSON201.ApiKey)
-	plan.Type = NullableToString(httpResp.JSON201.Type)
-
-	obj, diags := types.ObjectValue(secretJwtTemplateAttrTypes, map[string]attr.Value{
-		"role": types.StringValue("service_role"),
-	})
-	if diags.HasError() {
-		return diags
+	if err := readApiKeyDatabase(ctx, plan, client); err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
 	}
-	plan.SecretJwtTemplate = obj
+	return nil
+}
 
-	return readApiKeyDatabase(ctx, plan, client)
+// secretJwtTemplateFor returns the JWT template to send for a key of the given type. Only secret keys have one.
+func secretJwtTemplateFor(keyType string) nullable.Nullable[map[string]any] {
+	if keyType == string(api.CreateApiKeyBodyTypeSecret) {
+		return nullable.NewNullableWithValue(map[string]any{"role": "service_role"})
+	}
+	return nullable.Nullable[map[string]any]{}
 }
 
 func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	var secretJwtTemplate nullable.Nullable[map[string]interface{}]
-	if plan.Type.ValueString() == string(api.ApiKeyResponseTypeSecret) {
-		secretJwtTemplate = nullable.NewNullableWithValue(map[string]interface{}{"role": "service_role"})
-	} else {
-		secretJwtTemplate = nullable.Nullable[map[string]interface{}]{}
-	}
-
-	httpResp, err := client.V1UpdateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), uuid.MustParse(plan.Id.ValueString()), &api.V1UpdateProjectApiKeyParams{Reveal: Ptr(true)}, api.UpdateApiKeyBody{
+	httpResp, err := client.V1UpdateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), uuid.MustParse(plan.Id.ValueString()), &api.V1UpdateProjectApiKeyParams{Reveal: new(true)}, api.UpdateApiKeyBody{
 		Name:              plan.Name.ValueStringPointer(),
 		Description:       nullableDescription(plan.Description),
-		SecretJwtTemplate: secretJwtTemplate,
+		SecretJwtTemplate: secretJwtTemplateFor(plan.Type.ValueString()),
 	})
 	if err != nil {
 		msg := fmt.Sprintf("Unable to update apiKey, got error: %s", err)
@@ -519,25 +513,33 @@ func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 
 	plan.Description = NullableToString(httpResp.JSON200.Description)
 
-	return readApiKeyDatabase(ctx, plan, client)
+	if err := readApiKeyDatabase(ctx, plan, client); err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	}
+	return nil
 }
 
+// nullableDescription sends a missing description as null: the API keeps a description that's left out of an update.
 func nullableDescription(description types.String) nullable.Nullable[string] {
 	if description.IsNull() || description.IsUnknown() {
-		return nullable.Nullable[string]{}
+		return nullable.NewNullNullable[string]()
 	}
 	return nullable.NewNullableWithValue(description.ValueString())
 }
 
-func deleteApiKey(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	httpResp, err := client.V1DeleteProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1DeleteProjectApiKeyParams{Reveal: Ptr(true)})
+func deleteApiKey(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) error {
+	httpResp, err := client.V1DeleteProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1DeleteProjectApiKeyParams{Reveal: new(true)})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to delete apiKey, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete apiKey, got error: %w", err)
 	}
+
+	if httpResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("apikey", fmt.Sprintf("%s/%s", state.ProjectRef.ValueString(), state.Id.ValueString()))
+	}
+
 	if httpResp.StatusCode() != http.StatusOK {
-		msg := fmt.Sprintf("Unable to delete apiKey, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete apiKey, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
+
 	return nil
 }

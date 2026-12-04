@@ -1,10 +1,8 @@
-// Copyright (c) HashiCorp, Inc.
-// SPDX-License-Identifier: MPL-2.0
-
 package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -17,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -25,6 +24,15 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
+)
+
+const (
+	// projectNotReadyForDeletionMessage is the API error text, in all its variants, returned when a project can't be deleted yet.
+	projectNotReadyForDeletionMessage = "not ready for deletion"
+
+	// defaultDeleteRetryInterval is how long force_destroy waits between delete attempts.
+	defaultDeleteRetryInterval = 5 * time.Second
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -40,6 +48,9 @@ func NewProjectResource() resource.Resource {
 // ProjectResource defines the resource implementation.
 type ProjectResource struct {
 	client *api.ClientWithResponses
+
+	// deleteRetryInterval overrides defaultDeleteRetryInterval. It is only set by tests.
+	deleteRetryInterval time.Duration
 }
 
 // ProjectResourceModel describes the resource data model.
@@ -49,6 +60,7 @@ type ProjectResourceModel struct {
 	DatabasePassword          types.String   `tfsdk:"database_password"`
 	DatabasePasswordWo        types.String   `tfsdk:"database_password_wo"`
 	DatabasePasswordWoVersion types.Int64    `tfsdk:"database_password_wo_version"`
+	ForceDestroy              types.Bool     `tfsdk:"force_destroy"`
 	Region                    types.String   `tfsdk:"region"`
 	InstanceSize              types.String   `tfsdk:"instance_size"`
 	Id                        types.String   `tfsdk:"id"`
@@ -68,6 +80,7 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
 				Create: true,
 				Update: true,
+				Delete: true,
 			}),
 		},
 		Attributes: map[string]schema.Attribute{
@@ -113,6 +126,14 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Validators: []validator.Int64{
 					int64validator.AlsoRequires(path.MatchRoot("database_password_wo")),
 				},
+			},
+			"force_destroy": schema.BoolAttribute{
+				MarkdownDescription: "When `true`, destroying a project that was recently created, restored, restarted or paused " +
+					"makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). " +
+					"Defaults to `false`, in which case destroy fails until the project is ready.",
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
 			},
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Region where the project is located",
@@ -199,7 +220,16 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 
 	tflog.Trace(ctx, "create project")
-	resp.Diagnostics.Append(createProject(ctx, &data, r.client, createTimeout, dbPass)...)
+	resp.Diagnostics.Append(createProject(ctx, &data, r.client, dbPass)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// set so resource is properly tainted if next steps fail
+	resp.State.SetAttribute(ctx, path.Root("id"), data.Id.ValueString())
+
+	// Wait for project to be fully provisioned
+	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.client, createTimeout)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -212,8 +242,8 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 
 	tflog.Trace(ctx, "read up to date project")
-	resp.Diagnostics.Append(readProject(ctx, &data, r.client)...)
-	if resp.Diagnostics.HasError() {
+	if err := readProject(ctx, &data, r.client); err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
 
@@ -232,8 +262,15 @@ func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, re
 
 	tflog.Trace(ctx, "read project")
 
-	resp.Diagnostics.Append(readProject(ctx, &data, r.client)...)
-	if resp.Diagnostics.HasError() {
+	err := readProject(ctx, &data, r.client)
+	if errs.NotFound(err) {
+		tflog.Info(ctx, "project not found. Removing from state.")
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
 
@@ -300,22 +337,45 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 
-	resp.Diagnostics.Append(deleteProject(ctx, &data, r.client)...)
-	if resp.Diagnostics.HasError() {
+	var err error
+	if data.ForceDestroy.ValueBool() {
+		deleteTimeout, diags := data.Timeouts.Delete(ctx, defaultWaitTimeout)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
+		err = deleteProjectWhenReady(ctx, &data, r.client, deleteTimeout, r.retryInterval())
+	} else {
+		err = deleteProject(ctx, &data, r.client)
+	}
+
+	if errs.NotFound(err) {
+		tflog.Trace(ctx, fmt.Sprintf("project not found: %s", data.Id.ValueString()))
+		return
+	}
+
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
 
 	tflog.Trace(ctx, "delete project")
+}
 
-	// Save data into Terraform state
-	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+func (r *ProjectResource) retryInterval() time.Duration {
+	if r.deleteRetryInterval > 0 {
+		return r.deleteRetryInterval
+	}
+	return defaultDeleteRetryInterval
 }
 
 func (r *ProjectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-func createProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses, timeout time.Duration, dbPass string) diag.Diagnostics {
+func createProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses, dbPass string) diag.Diagnostics {
 	regionSelection := api.V1CreateProjectBodyRegionSelection0{
 		Type: api.Specific,
 		Code: api.V1CreateProjectBodyRegionSelection0Code(data.Region.ValueString()),
@@ -335,7 +395,7 @@ func createProject(ctx context.Context, data *ProjectResourceModel, client *api.
 		RegionSelection:  &region,
 	}
 	if !data.InstanceSize.IsUnknown() && !data.InstanceSize.IsNull() {
-		body.DesiredInstanceSize = Ptr(api.V1CreateProjectBodyDesiredInstanceSize(data.InstanceSize.ValueString()))
+		body.DesiredInstanceSize = new(api.V1CreateProjectBodyDesiredInstanceSize(data.InstanceSize.ValueString()))
 	}
 
 	httpResp, err := client.V1CreateAProjectWithResponse(ctx, body)
@@ -351,47 +411,41 @@ func createProject(ctx context.Context, data *ProjectResourceModel, client *api.
 
 	data.Id = types.StringValue(httpResp.JSON201.Id)
 
-	// Wait for project to be fully provisioned
-	if diags := waitForProjectActive(ctx, data.Id.ValueString(), client, timeout); diags.HasError() {
-		return diags
-	}
-
 	return nil
 }
 
-func readProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+// readProject refreshes data from the API. It returns an errs.NotFoundErr when the project no longer exists.
+func readProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses) error {
 	projectResp, err := client.V1GetProjectWithResponse(ctx, data.Id.ValueString())
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read project, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read project, got error: %w", err)
 	}
 
 	if projectResp.StatusCode() == http.StatusNotFound {
-		return nil
+		return errs.NewNotFoundErr("project", data.Id.ValueString())
 	}
 
 	if projectResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read project, got status %d: %s", projectResp.StatusCode(), projectResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read project, got status %d: %s", projectResp.StatusCode(), projectResp.Body)
 	}
 
 	project := projectResp.JSON200
 	data.OrganizationId = types.StringValue(project.OrganizationId)
 	data.Name = types.StringValue(project.Name)
 	data.Region = types.StringValue(project.Region)
-	data.InstanceSize = types.StringNull()
+	// Nano is the base compute size and has no addon, so it is the default
+	// when no compute_instance addon is selected.
+	data.InstanceSize = types.StringValue(string(api.V1CreateProjectBodyDesiredInstanceSizeNano))
 
 	legacyKeysResp, err := client.V1GetProjectLegacyApiKeysWithResponse(ctx, project.Id)
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read project legacy api keys state, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read project legacy api keys state, got error: %w", err)
 	}
 
 	if legacyKeysResp.JSON200 == nil {
 		// This API endpoint will be removed in the future, so explicitly check for HTTP 404 Not Found.
 		if legacyKeysResp.StatusCode() != http.StatusNotFound {
-			msg := fmt.Sprintf("Unable to read project legacy api keys, got status %d: %s", legacyKeysResp.StatusCode(), legacyKeysResp.Body)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+			return fmt.Errorf("unable to read project legacy api keys, got status %d: %s", legacyKeysResp.StatusCode(), legacyKeysResp.Body)
 		}
 
 		data.LegacyApiKeysEnabled = types.BoolValue(false)
@@ -401,13 +455,11 @@ func readProject(ctx context.Context, data *ProjectResourceModel, client *api.Cl
 
 	addonsResp, err := client.V1ListProjectAddonsWithResponse(ctx, project.Id)
 	if err != nil {
-		msg := fmt.Sprintf("Unable to read project addons, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read project addons, got error: %w", err)
 	}
 
 	if addonsResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to read project addons, got error: %s", string(addonsResp.Body))
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to read project addons, got status %d: %s", addonsResp.StatusCode(), addonsResp.Body)
 	}
 
 	for _, addon := range addonsResp.JSON200.SelectedAddons {
@@ -417,8 +469,7 @@ func readProject(ctx context.Context, data *ProjectResourceModel, client *api.Cl
 
 		val, err := addon.Variant.Id.AsListProjectAddonsResponseSelectedAddonsVariantId0()
 		if err != nil {
-			msg := fmt.Sprintf("Unable to read compute instance addon, got error: %s", err)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+			return fmt.Errorf("unable to read compute instance addon, got error: %w", err)
 		}
 
 		data.InstanceSize = types.StringValue(strings.TrimPrefix(string(val), "ci_"))
@@ -428,24 +479,56 @@ func readProject(ctx context.Context, data *ProjectResourceModel, client *api.Cl
 	return nil
 }
 
-func deleteProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+// deleteProject deletes the project. It returns an errs.NotFoundErr when the project no longer exists.
+func deleteProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1DeleteAProjectWithResponse(ctx, data.Id.ValueString())
 	if err != nil {
-		msg := fmt.Sprintf("Unable to delete project, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to delete project, got error: %w", err)
 	}
 
 	if httpResp.StatusCode() == http.StatusNotFound {
-		tflog.Trace(ctx, fmt.Sprintf("project not found: %s", data.Id.ValueString()))
-		return nil
+		return errs.NewNotFoundErr("project", data.Id.ValueString())
 	}
 
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to delete project, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		if httpResp.StatusCode() == http.StatusBadRequest {
+			return fmt.Errorf("unable to delete project: %w", &errs.BadRequestErr{
+				Resource:   "project",
+				ID:         data.Id.ValueString(),
+				Message:    string(httpResp.Body),
+				StatusCode: httpResp.StatusCode(),
+			})
+		}
+
+		return fmt.Errorf("unable to delete project, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
 	return nil
+}
+
+// deleteProjectWhenReady deletes the project, re-issuing the request while the API reports that the project is not
+// ready for deletion. It gives up when the timeout expires or ctx is cancelled and returns the last error.
+func deleteProjectWhenReady(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses, timeout, interval time.Duration) error {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+
+	for {
+		err := deleteProject(ctx, data, client)
+		if e, ok := errors.AsType[*errs.BadRequestErr](err); !ok || !strings.Contains(e.Message, projectNotReadyForDeletionMessage) {
+			return err
+		}
+
+		wait := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return fmt.Errorf("gave up waiting for project to become deletable: %w", ctx.Err())
+		case <-deadline.C:
+			wait.Stop()
+			return fmt.Errorf("project still not ready for deletion after %s: %w", timeout, err)
+		case <-wait.C:
+		}
+	}
 }
 
 func updateInstanceSize(ctx context.Context, plan *ProjectResourceModel, client *api.ClientWithResponses, timeout time.Duration) diag.Diagnostics {

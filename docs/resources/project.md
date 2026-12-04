@@ -39,6 +39,7 @@ resource "supabase_project" "test" {
 - `database_password` (String, Sensitive) Password for the project database. Exactly one of `database_password` or `database_password_wo` must be set. This value is persisted in Terraform state in plaintext; prefer `database_password_wo` to keep it out of state.
 - `database_password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only password for the project database. Use a stable, retrievable secret source, such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, which is what triggers a rotation.
 - `database_password_wo_version` (Number) Version counter for `database_password_wo`. Increment it to rotate the database password. A write-only value is absent from state, so this counter is what the provider compares to detect a rotation. Switching from `database_password` or applying write-only configuration after import sends the configured password to the API on the next apply. Use the existing password to avoid disrupting clients.
+- `force_destroy` (Boolean) When `true`, destroying a project that was recently created, restored, restarted or paused makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). Defaults to `false`, in which case destroy fails until the project is ready.
 - `instance_size` (String) Desired instance size of the project
 - `legacy_api_keys_enabled` (Boolean, Deprecated) Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
@@ -53,6 +54,7 @@ resource "supabase_project" "test" {
 Optional:
 
 - `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+- `delete` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 - `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
 ## Import

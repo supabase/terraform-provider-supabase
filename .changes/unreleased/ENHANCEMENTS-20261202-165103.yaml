@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: 'resource/supabase_apikey: Check at plan time that `name` has 4 to 64 lowercase letters, digits and underscores, and is not `anon` or `service_role`'
+time: 2026-12-02T16:51:03.000000-05:00
+custom:
+    PR: "454"

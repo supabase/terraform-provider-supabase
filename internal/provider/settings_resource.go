@@ -1,6 +1,3 @@
-// Copyright (c) HashiCorp, Inc.
-// SPDX-License-Identifier: MPL-2.0
-
 package provider
 
 import (
@@ -10,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -31,6 +31,7 @@ import (
 var (
 	_ resource.Resource                = &SettingsResource{}
 	_ resource.ResourceWithImportState = &SettingsResource{}
+	_ resource.ResourceWithModifyPlan  = &SettingsResource{}
 )
 
 // Backend returns this 400 body fragment for unsupported projects.
@@ -105,9 +106,10 @@ func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaReques
 				Optional:            true,
 			},
 			"storage": schema.StringAttribute{
-				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "Storage settings as serialised JSON",
-				Optional:            true,
+				CustomType: jsontypes.NormalizedType{},
+				MarkdownDescription: "Storage settings as serialised JSON.\n\n" +
+					"~> `migrationVersion`, `capabilities` and `databasePoolMode` are read-only and managed by Supabase. They are never written to state and setting them has no effect.",
+				Optional: true,
 			},
 			"auth": schema.StringAttribute{
 				CustomType: jsontypes.NormalizedType{},
@@ -117,8 +119,8 @@ func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaReques
 					"`security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, " +
 					"`external_figma_secret`, `external_github_secret`, `external_gitlab_secret`, `external_google_secret`, `external_kakao_secret`, `external_keycloak_secret`, " +
 					"`external_linkedin_oidc_secret`, `external_notion_secret`, `external_slack_oidc_secret`, `external_slack_secret`, `external_spotify_secret`, `external_twitch_secret`, " +
-					"`external_twitter_secret`, `external_workos_secret`, `external_x_secret`, `external_zoom_secret`, `hook_custom_access_token_secrets`, `hook_mfa_verification_attempt_secrets`, " +
-					"`hook_password_verification_attempt_secrets`, `hook_send_email_secrets`, `hook_send_sms_secrets`.",
+					"`external_twitter_secret`, `external_workos_secret`, `external_x_secret`, `external_zoom_secret`, `hook_after_user_created_secrets`, `hook_before_user_created_secrets`, " +
+					"`hook_custom_access_token_secrets`, `hook_mfa_verification_attempt_secrets`, `hook_password_verification_attempt_secrets`, `hook_send_email_secrets`, `hook_send_sms_secrets`, `nimbus_oauth_client_secret`.",
 				Optional: true,
 			},
 			"api": schema.StringAttribute{
@@ -138,6 +140,21 @@ func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaReques
 				},
 			},
 		},
+	}
+}
+
+// ModifyPlan warns when read-only storage keys are set in configuration, since
+// they are managed by Supabase and cannot be changed through this resource.
+func (r *SettingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var storage jsontypes.Normalized
+	if diags := req.Plan.GetAttribute(ctx, path.Root("storage"), &storage); diags.HasError() {
+		return
+	}
+	if warning := readOnlyStorageWarning(storage); warning != nil {
+		resp.Diagnostics.AddAttributeWarning(path.Root("storage"), warning.Summary(), warning.Detail())
 	}
 }
 
@@ -162,12 +179,10 @@ func (r *SettingsResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	resp.Diagnostics.Append(waitForProjectActive(ctx, data.ProjectRef.ValueString(), r.client, createTimeout)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	resp.Diagnostics.Append(waitForServicesActive(ctx, data.ProjectRef.ValueString(), r.client, createTimeout)...)
+	// All waits share the configured timeout instead of each getting the full duration.
+	deadline := time.Now().Add(createTimeout)
+	services := servicesForSettings(data, nil)
+	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.client, services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -190,7 +205,7 @@ func (r *SettingsResource) Create(ctx context.Context, req resource.CreateReques
 		resp.Diagnostics.Append(updateStorageConfig(ctx, &data, r.client)...)
 	}
 	if !data.SslEnforcement.IsNull() && !data.SslEnforcement.IsUnknown() {
-		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &data, r.client, createTimeout)...)
+		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &data, r.client, services, deadline)...)
 	}
 	// TODO: update all settings above concurrently
 	if resp.Diagnostics.HasError() {
@@ -205,6 +220,35 @@ func (r *SettingsResource) Create(ctx context.Context, req resource.CreateReques
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// settingsServices maps each writable settings block to the service that must be healthy before it is written.
+var settingsServices = []struct {
+	block   func(SettingsResourceModel) attr.Value
+	service api.V1GetServicesHealthParamsServices
+}{
+	{func(m SettingsResourceModel) attr.Value { return m.Database }, api.V1GetServicesHealthParamsServicesDb},
+	{func(m SettingsResourceModel) attr.Value { return m.Network }, api.V1GetServicesHealthParamsServicesDb},
+	{func(m SettingsResourceModel) attr.Value { return m.Api }, api.V1GetServicesHealthParamsServicesRest},
+	{func(m SettingsResourceModel) attr.Value { return m.Auth }, api.V1GetServicesHealthParamsServicesAuth},
+	{func(m SettingsResourceModel) attr.Value { return m.Storage }, api.V1GetServicesHealthParamsServicesStorage},
+	{func(m SettingsResourceModel) attr.Value { return m.SslEnforcement }, api.V1GetServicesHealthParamsServicesDb},
+}
+
+// servicesForSettings returns the services that must be healthy before the planned settings are written.
+// With a prior state, only blocks that differ from it count, matching what Update writes.
+func servicesForSettings(plan SettingsResourceModel, state *SettingsResourceModel) []api.V1GetServicesHealthParamsServices {
+	var services []api.V1GetServicesHealthParamsServices
+	for _, s := range settingsServices {
+		value := s.block(plan)
+		if value.IsNull() || (state != nil && value.Equal(s.block(*state))) {
+			continue
+		}
+		if !slices.Contains(services, s.service) {
+			services = append(services, s.service)
+		}
+	}
+	return services
 }
 
 func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -268,12 +312,10 @@ func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
-	resp.Diagnostics.Append(waitForProjectActive(ctx, planData.ProjectRef.ValueString(), r.client, updateTimeout)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	resp.Diagnostics.Append(waitForServicesActive(ctx, planData.ProjectRef.ValueString(), r.client, updateTimeout)...)
+	// All waits share the configured timeout instead of each getting the full duration.
+	deadline := time.Now().Add(updateTimeout)
+	services := servicesForSettings(planData, &stateData)
+	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.client, services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -296,7 +338,7 @@ func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateReques
 		resp.Diagnostics.Append(updateStorageConfig(ctx, &planData, r.client)...)
 	}
 	if !planData.SslEnforcement.IsNull() && !planData.SslEnforcement.IsUnknown() && !planData.SslEnforcement.Equal(stateData.SslEnforcement) {
-		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &planData, r.client, updateTimeout)...)
+		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &planData, r.client, services, deadline)...)
 	}
 	// TODO: update all settings above concurrently
 	if resp.Diagnostics.HasError() {
@@ -554,7 +596,7 @@ func readSslEnforcementConfig(ctx context.Context, state *SettingsResourceModel,
 	return nil
 }
 
-func updateSslEnforcementConfig(ctx context.Context, plan *SettingsResourceModel, client *api.ClientWithResponses, timeout time.Duration) diag.Diagnostics {
+func updateSslEnforcementConfig(ctx context.Context, plan *SettingsResourceModel, client *api.ClientWithResponses, services []api.V1GetServicesHealthParamsServices, deadline time.Time) diag.Diagnostics {
 	desired := plan.SslEnforcement.ValueBool()
 	var body api.SslEnforcementRequest
 	body.RequestedConfig.Database = desired
@@ -584,7 +626,7 @@ func updateSslEnforcementConfig(ctx context.Context, plan *SettingsResourceModel
 	stateConf := &retry.StateChangeConf{
 		Pending: []string{sslEnforcementStatusPending},
 		Target:  []string{sslEnforcementStatusApplied},
-		Timeout: timeout,
+		Timeout: time.Until(deadline),
 		Refresh: func() (any, string, error) {
 			getResp, err := client.V1GetSslEnforcementConfigWithResponse(ctx, projectRef)
 			if err != nil {
@@ -610,8 +652,8 @@ func updateSslEnforcementConfig(ctx context.Context, plan *SettingsResourceModel
 			fmt.Sprintf("SSL enforcement did not converge for project %s: %s", projectRef, err))}
 	}
 	plan.SslEnforcement = types.BoolValue(desired)
-	// Wait for ancillary services after the database reboot.
-	return waitForServicesActive(ctx, projectRef, client, timeout)
+	// Wait for the services this apply writes to recover from the database reboot.
+	return waitForServicesActive(ctx, projectRef, client, services, time.Until(deadline))
 }
 
 func parseConfig(field jsontypes.Normalized, config any) (jsontypes.Normalized, error) {
@@ -633,6 +675,63 @@ func parseConfig(field jsontypes.Normalized, config any) (jsontypes.Normalized, 
 // the API, so they are preserved from the plan instead of being refreshed.
 var requestOnlyConfigKeys = map[string]bool{
 	"restart_database": true,
+}
+
+// readOnlyStorageKeys are returned by the storage config API but cannot be
+// updated. They are kept out of state, and any value the user configured is
+// preserved as planned so the read-back never differs from the plan.
+//
+// databasePoolMode is a legacy internal Storage flag. It is absent from the
+// public OpenAPI spec and recent responses omit it. However, the API client
+// used here (github.com/supabase/cli/pkg/api, generated from the Management API
+// spec in the supabase/cli repo, not in this repository) is pinned to a version
+// whose StorageConfigResponse still has a plain string DatabasePoolMode field.
+// A missing or null value therefore decodes to "" and would leak into state on
+// import unless it is filtered.
+var readOnlyStorageKeys = []string{"migrationVersion", "capabilities", "databasePoolMode"}
+
+// restoreReadOnlyStorageKeys drops read-only keys from the refreshed value and
+// puts back whatever the user had in prev, if anything.
+func restoreReadOnlyStorageKeys(prev, refreshed jsontypes.Normalized) (jsontypes.Normalized, error) {
+	// Null or unknown values leave the maps empty; errors are deliberately ignored.
+	before, after := map[string]any{}, map[string]any{}
+	_ = prev.Unmarshal(&before)
+	_ = refreshed.Unmarshal(&after)
+	if after == nil {
+		after = map[string]any{}
+	}
+	for _, k := range readOnlyStorageKeys {
+		delete(after, k)
+		if v, ok := before[k]; ok {
+			after[k] = v
+		}
+	}
+	value, err := json.Marshal(after)
+	if err != nil {
+		return refreshed, fmt.Errorf("failed to parse config: %w", err)
+	}
+	return jsontypes.NewNormalizedValue(string(value)), nil
+}
+
+// readOnlyStorageWarning returns a warning if storage sets any read-only key.
+func readOnlyStorageWarning(storage jsontypes.Normalized) diag.Diagnostic {
+	config := map[string]any{}
+	_ = storage.Unmarshal(&config)
+	var found []string
+	for _, k := range readOnlyStorageKeys {
+		if _, ok := config[k]; ok {
+			found = append(found, k)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	sort.Strings(found)
+	return diag.NewWarningDiagnostic(
+		"Read-only Storage Settings",
+		fmt.Sprintf("The storage setting(s) %s are managed by Supabase. Setting them has no effect "+
+			"and the configured value is not applied. Remove them from `storage`.", strings.Join(found, ", ")),
+	)
 }
 
 func pickConfig(source any, target map[string]any) {
@@ -792,11 +891,15 @@ func copySensitiveFields(source api.UpdateAuthConfigBody, target *api.UpdateAuth
 	target.ExternalZoomSecret = source.ExternalZoomSecret
 	target.ExternalXSecret = source.ExternalXSecret
 	// Hook provider secrets
+	target.HookAfterUserCreatedSecrets = source.HookAfterUserCreatedSecrets
+	target.HookBeforeUserCreatedSecrets = source.HookBeforeUserCreatedSecrets
 	target.HookCustomAccessTokenSecrets = source.HookCustomAccessTokenSecrets
 	target.HookMfaVerificationAttemptSecrets = source.HookMfaVerificationAttemptSecrets
 	target.HookPasswordVerificationAttemptSecrets = source.HookPasswordVerificationAttemptSecrets
 	target.HookSendEmailSecrets = source.HookSendEmailSecrets
 	target.HookSendSmsSecrets = source.HookSendSmsSecrets
+	// Nimbus OAuth secret
+	target.NimbusOauthClientSecret = source.NimbusOauthClientSecret
 }
 
 func preserveAppleAdditionalClientIDs(source api.UpdateAuthConfigBody, target *api.UpdateAuthConfigBody) {
@@ -913,7 +1016,11 @@ func readStorageConfig(ctx context.Context, state *SettingsResourceModel, client
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	if state.Storage, err = parseConfig(state.Storage, *httpResp.JSON200); err != nil {
+	prev := state.Storage
+	if state.Storage, err = parseConfig(prev, *httpResp.JSON200); err == nil {
+		state.Storage, err = restoreReadOnlyStorageKeys(prev, state.Storage)
+	}
+	if err != nil {
 		msg := fmt.Sprintf("Unable to read storage settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
