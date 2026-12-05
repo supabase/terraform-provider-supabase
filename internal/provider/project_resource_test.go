@@ -28,6 +28,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
@@ -451,6 +452,28 @@ func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
 				ConfigVariables:   writeOnly("barbazwo3", 3),
 				ConfigPlanChecks:  expectAction(plancheck.ResourceActionUpdate),
 				ConfigStateChecks: expectPasswords(knownvalue.Null(), knownvalue.Int64Exact(3)),
+			},
+		},
+	})
+}
+
+// Plans the embedded documentation examples, so a broken example fails the tests
+// before it reaches the docs. Planning new resources makes no API calls.
+func TestAccProjectResource_example(t *testing.T) {
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		// The write-only example needs Terraform 1.11.
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_11_0),
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: offlineProviderConfig + examples.ProjectResourceConfig + "\n" + examples.ProjectResourceWriteOnlyConfig,
+				ConfigVariables: config.Variables{
+					"database_password": config.StringVariable("barbazwo"),
+				},
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})

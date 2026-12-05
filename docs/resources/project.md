@@ -12,6 +12,10 @@ Project resource
 
 ## Example Usage
 
+### Inline password
+
+Works with every Terraform version. Terraform stores `database_password` in state.
+
 ```terraform
 resource "supabase_project" "test" {
   organization_id         = "continued-brown-smelt"
@@ -20,6 +24,26 @@ resource "supabase_project" "test" {
   region                  = "us-east-1"
   instance_size           = "micro"
   legacy_api_keys_enabled = false
+}
+```
+
+### Write-only password
+
+Requires Terraform 1.11 or later. Terraform sends `database_password_wo` to the API but doesn't store it in state. To change the password, set the new value and increment `database_password_wo_version`.
+
+```terraform
+variable "database_password" {
+  type      = string
+  sensitive = true
+}
+
+resource "supabase_project" "production" {
+  organization_id              = "continued-brown-smelt"
+  name                         = "foo"
+  database_password_wo         = var.database_password
+  database_password_wo_version = 1
+  region                       = "us-east-1"
+  instance_size                = "micro"
 }
 ```
 

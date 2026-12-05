@@ -7,6 +7,8 @@ var (
 	SettingsResourceConfig string
 	//go:embed resources/supabase_project/resource.tf
 	ProjectResourceConfig string
+	//go:embed resources/supabase_project/write-only.tf
+	ProjectResourceWriteOnlyConfig string
 	//go:embed resources/supabase_branch/resource.tf
 	BranchResourceConfig string
 	//go:embed resources/supabase_edge_function/resource.tf
