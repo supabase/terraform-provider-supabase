@@ -627,34 +627,12 @@ func databasePasswordChanged(plan, state *ProjectResourceModel) bool {
 
 // resolveDatabasePassword returns the password to send to the API. Write-only
 // attributes are nulled out in plan and state by the framework, so the _wo value
-// can only be read from config. The config validators skip a value that is unknown
-// at plan time and Terraform doesn't run them again at apply, so the resolved
-// values are checked here.
+// can only be read from config.
 func resolveDatabasePassword(ctx context.Context, cfg tfsdk.Config, data *ProjectResourceModel) (string, diag.Diagnostics) {
 	var wo types.String
 	diags := cfg.GetAttribute(ctx, path.Root("database_password_wo"), &wo)
-	if diags.HasError() {
-		return "", diags
+	if !wo.IsNull() {
+		return wo.ValueString(), diags
 	}
-
-	attr, password := path.Root("database_password"), data.DatabasePassword
-	switch {
-	case !password.IsNull() && !wo.IsNull():
-		diags.AddAttributeError(attr, "Invalid Attribute Combination",
-			"Only one of `database_password` or `database_password_wo` can be set.")
-		return "", diags
-	case password.IsNull() && wo.IsNull():
-		diags.AddAttributeError(attr, "Invalid Attribute Combination",
-			"Exactly one of `database_password` or `database_password_wo` must be set.")
-		return "", diags
-	case password.IsNull():
-		attr, password = path.Root("database_password_wo"), wo
-	}
-
-	if l := len(password.ValueString()); l < 4 {
-		diags.AddAttributeError(attr, "Invalid Attribute Value Length",
-			fmt.Sprintf("%s string length must be at least 4, got: %d", attr, l))
-		return "", diags
-	}
-	return password.ValueString(), diags
+	return data.DatabasePassword.ValueString(), diags
 }

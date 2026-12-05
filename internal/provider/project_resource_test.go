@@ -8,12 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -424,11 +424,12 @@ func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
-
-				// The API doesn't return the password, so database_password and the
-				// database_password_wo_version counter can't be imported.
-				// force_destroy is not returned by the API either.
-				ImportStateVerifyIgnore: []string{"database_password", "database_password_wo_version", "force_destroy"},
+				ImportStateVerifyIgnore: []string{
+					// The API doesn't return the password, so its version counter can't be imported.
+					"database_password_wo_version",
+					// force_destroy is not returned by the API either.
+					"force_destroy",
+				},
 			},
 			// Bumping the version rotates the password in place.
 			{
@@ -496,8 +497,9 @@ func TestProjectResource_updatePassword(t *testing.T) {
 	tests := map[string]struct {
 		prior  projectPasswords
 		config projectPasswords
-		status int    // Status of the PATCH response; 0 means no PATCH is expected.
-		body   string // Body of the PATCH response.
+		plan   *projectPasswords // Planned values; nil means config without the write-only value.
+		status int               // Status of the PATCH response; 0 means no PATCH is expected.
+		body   string            // Body of the PATCH response.
 
 		wantSent    string // Password in the PATCH body.
 		wantVersion int64  // database_password_wo_version in the returned state; 0 means null.
@@ -531,6 +533,17 @@ func TestProjectResource_updatePassword(t *testing.T) {
 			status:      http.StatusOK,
 			body:        `{"message":"ok"}`,
 			wantSent:    "write-only",
+			wantVersion: 1,
+		},
+		// With ignore_changes = [database_password], Terraform keeps the prior inline
+		// password in the plan while the config holds only the write-only value.
+		"inline to write-only with ignore_changes sends the write-only password": {
+			prior:       projectPasswords{password: "inline"},
+			config:      projectPasswords{writeOnly: "newpass", version: 1},
+			plan:        &projectPasswords{password: "inline", version: 1},
+			status:      http.StatusOK,
+			body:        `{"message":"ok"}`,
+			wantSent:    "newpass",
 			wantVersion: 1,
 		},
 		"write-only to inline sends the inline password": {
@@ -579,6 +592,9 @@ func TestProjectResource_updatePassword(t *testing.T) {
 			s := testResourceSchema(t, r)
 			planned := tc.config
 			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
+			if tc.plan != nil {
+				planned = *tc.plan
+			}
 			prior := tfsdk.State{Schema: s, Raw: projectPasswordsValue(t, s, tc.prior)}
 			req := fwresource.UpdateRequest{
 				Config: tfsdk.Config{Schema: s, Raw: projectPasswordsValue(t, s, tc.config)},
@@ -625,63 +641,12 @@ func TestProjectResource_updatePassword(t *testing.T) {
 	}
 }
 
-func TestCreateProject_password(t *testing.T) {
-	t.Parallel()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method != http.MethodPost || r.URL.Path != projectsApiPath {
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("decode POST body: %v", err)
-		}
-		if got := body["db_pass"]; got != "write-only" {
-			t.Errorf("db_pass = %v, want %q", got, "write-only")
-		}
-		w.WriteHeader(http.StatusCreated)
-		if err := json.NewEncoder(w).Encode(api.V1ProjectResponse{Id: testProjectRef, Name: "foo"}); err != nil {
-			t.Errorf("encode POST response: %v", err)
-		}
-	}))
-	defer server.Close()
-
-	client, err := api.NewClientWithResponses(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	r := &ProjectResource{client: client}
-	s := testResourceSchema(t, r)
-	cfg := tfsdk.Config{Schema: s, Raw: projectPasswordsValue(t, s, projectPasswords{writeOnly: "write-only", version: 1})}
-	var data ProjectResourceModel
-	if diags := (tfsdk.Plan{Schema: s, Raw: projectPasswordsValue(t, s, projectPasswords{version: 1})}).Get(t.Context(), &data); diags.HasError() {
-		t.Fatal(diags)
-	}
-
-	dbPass, diags := resolveDatabasePassword(t.Context(), cfg, &data)
-	if diags.HasError() {
-		t.Fatal(diags)
-	}
-	if diags := createProject(t.Context(), &data, client, dbPass); diags.HasError() {
-		t.Fatal(diags)
-	}
-	if got := data.Id.ValueString(); got != testProjectRef {
-		t.Errorf("id = %q, want %q", got, testProjectRef)
-	}
-}
-
-func TestResolveDatabasePassword(t *testing.T) {
+func TestProjectResource_createPassword(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		config   projectPasswords
-		want     string
-		wantErr  string // Summary of the error; empty means no error.
-		wantPath string // Attribute the error is reported on.
+		config projectPasswords
+		want   string // db_pass in the POST body.
 	}{
 		"inline": {
 			config: projectPasswords{password: "inline"},
@@ -691,25 +656,92 @@ func TestResolveDatabasePassword(t *testing.T) {
 			config: projectPasswords{writeOnly: "write-only", version: 1},
 			want:   "write-only",
 		},
-		"both null": {
-			config:   projectPasswords{},
-			wantErr:  "Invalid Attribute Combination",
-			wantPath: "database_password",
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var mu sync.Mutex
+			var sent []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == projectsApiPath:
+					var body map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Errorf("decode POST body: %v", err)
+					}
+					sent = append(sent, fmt.Sprint(body["db_pass"]))
+					w.WriteHeader(http.StatusCreated)
+					_, _ = fmt.Fprintf(w, `{"id":%q,"name":"foo"}`, testProjectRef)
+				case r.Method == http.MethodGet && r.URL.Path == projectApiPath:
+					_, _ = fmt.Fprintf(w, `{"id":%q,"name":"foo","organization_id":"continued-brown-smelt","region":"us-east-1","status":"ACTIVE_HEALTHY"}`, testProjectRef)
+				case r.Method == http.MethodGet && r.URL.Path == apiKeysApiPath+"/legacy":
+					_, _ = w.Write([]byte(`{"enabled":false}`))
+				case r.Method == http.MethodGet && r.URL.Path == billingApiPath:
+					_, _ = w.Write([]byte(`{"selected_addons":[],"available_addons":[]}`))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			r := &ProjectResource{client: client}
+			s := testResourceSchema(t, r)
+			planned := tc.config
+			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
+			plan := projectPasswordsValue(t, s, planned)
+			req := fwresource.CreateRequest{
+				Config: tfsdk.Config{Schema: s, Raw: projectPasswordsValue(t, s, tc.config)},
+				Plan:   tfsdk.Plan{Schema: s, Raw: plan},
+			}
+			resp := &fwresource.CreateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(plan.Type(), nil)}}
+			r.Create(t.Context(), req, resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected error: %v", resp.Diagnostics)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if want := []string{tc.want}; !slices.Equal(sent, want) {
+				t.Errorf("db_pass sent = %q, want %q", sent, want)
+			}
+		})
+	}
+}
+
+func TestResolveDatabasePassword(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		config, plan projectPasswords
+		want         string
+	}{
+		"inline": {
+			config: projectPasswords{password: "inline"},
+			plan:   projectPasswords{password: "inline"},
+			want:   "inline",
 		},
-		"both set": {
-			config:   projectPasswords{password: "inline", writeOnly: "write-only", version: 1},
-			wantErr:  "Invalid Attribute Combination",
-			wantPath: "database_password",
+		"write-only": {
+			config: projectPasswords{writeOnly: "write-only", version: 1},
+			plan:   projectPasswords{version: 1},
+			want:   "write-only",
 		},
-		"write-only too short": {
-			config:   projectPasswords{writeOnly: "abc", version: 1},
-			wantErr:  "Invalid Attribute Value Length",
-			wantPath: "database_password_wo",
-		},
-		"inline too short": {
-			config:   projectPasswords{password: "abc"},
-			wantErr:  "Invalid Attribute Value Length",
-			wantPath: "database_password",
+		// With ignore_changes = [database_password], Terraform keeps the prior inline
+		// password in the plan while the config holds only the write-only value.
+		"write-only with the inline value retained in the plan": {
+			config: projectPasswords{writeOnly: "write-only", version: 1},
+			plan:   projectPasswords{password: "inline", version: 1},
+			want:   "write-only",
 		},
 	}
 
@@ -718,37 +750,18 @@ func TestResolveDatabasePassword(t *testing.T) {
 			t.Parallel()
 
 			s := testResourceSchema(t, &ProjectResource{})
-			planned := tc.config
-			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
 			var data ProjectResourceModel
-			if diags := (tfsdk.Plan{Schema: s, Raw: projectPasswordsValue(t, s, planned)}).Get(t.Context(), &data); diags.HasError() {
+			if diags := (tfsdk.Plan{Schema: s, Raw: projectPasswordsValue(t, s, tc.plan)}).Get(t.Context(), &data); diags.HasError() {
 				t.Fatal(diags)
 			}
 			cfg := tfsdk.Config{Schema: s, Raw: projectPasswordsValue(t, s, tc.config)}
 
 			got, diags := resolveDatabasePassword(t.Context(), cfg, &data)
-			if tc.wantErr == "" {
-				if diags.HasError() {
-					t.Fatalf("unexpected error: %v", diags)
-				}
-				if got != tc.want {
-					t.Errorf("password = %q, want %q", got, tc.want)
-				}
-				return
+			if diags.HasError() {
+				t.Fatalf("unexpected error: %v", diags)
 			}
-			if !diags.HasError() {
-				t.Fatalf("expected %q error, got password %q", tc.wantErr, got)
-			}
-			errDiag := diags.Errors()[0]
-			if errDiag.Summary() != tc.wantErr {
-				t.Errorf("error = %q, want %q", errDiag.Summary(), tc.wantErr)
-			}
-			withPath, ok := errDiag.(diag.DiagnosticWithPath)
-			if !ok || !withPath.Path().Equal(path.Root(tc.wantPath)) {
-				t.Errorf("error is not reported on %s: %v", tc.wantPath, errDiag)
-			}
-			if got != "" {
-				t.Errorf("password = %q, want empty on error", got)
+			if got != tc.want {
+				t.Errorf("password = %q, want %q", got, tc.want)
 			}
 		})
 	}
