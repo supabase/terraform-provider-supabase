@@ -53,7 +53,7 @@ resource "supabase_project" "production" {
 ### Required
 
 - `name` (String) Name of the project
-- `organization_id` (String) Organization slug (found in the Supabase dashboard URL or organization settings)
+- `organization_id` (String) Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings)
 - `region` (String) Region where the project is located
 
 ### Optional

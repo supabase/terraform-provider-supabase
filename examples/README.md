@@ -9,6 +9,7 @@ The docs generator, [tfplugindocs](https://github.com/hashicorp/terraform-plugin
 - `provider/provider.tf` becomes the example on the provider's index page.
 - `resources/<resource name>/resource.tf` becomes the example on that resource's page, and the `import.sh` next to it becomes the page's import section.
 - `data-sources/<data source name>/data-source.tf` becomes the example on that data source's page.
+- `guides/<guide name>/*.tf` aren't read by the generator itself. The guide templates in `templates/guides/` embed them with `{{tffile "examples/guides/<guide name>/<file>.tf"}}`, and tests plan them, so the code in a guide is the code that's tested.
 
 The generator ignores any other `.tf` file, so you can keep extra configurations here without them showing up in the docs.
 
