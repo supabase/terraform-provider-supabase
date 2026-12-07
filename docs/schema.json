@@ -393,7 +393,7 @@
               },
               "organization_id": {
                 "type": "string",
-                "description": "Organization slug (found in the Supabase dashboard URL or organization settings)",
+                "description": "Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings)",
                 "description_kind": "markdown",
                 "required": true
               },

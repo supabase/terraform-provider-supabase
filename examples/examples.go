@@ -39,4 +39,16 @@ var (
 	APIKeysDataSourceConfig string
 	//go:embed data-sources/supabase_network_bans/data-source.tf
 	NetworkBansDataSourceConfig string
+	//go:embed guides/getting-started/provider.tf
+	GuideGettingStartedProviderConfig string
+	//go:embed guides/getting-started/main.tf
+	GuideGettingStartedMainConfig string
+	//go:embed guides/getting-started/variables.tf
+	GuideGettingStartedVariablesConfig string
+	//go:embed guides/getting-started/main-import.tf
+	GuideGettingStartedMainImportConfig string
+	//go:embed guides/getting-started/settings.tf
+	GuideGettingStartedSettingsConfig string
+	//go:embed guides/getting-started/branches.tf
+	GuideGettingStartedBranchesConfig string
 )

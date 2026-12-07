@@ -17,7 +17,7 @@ Instructions for AI coding agents working in this repository. It collects what m
 - `internal/provider/resource_test_helpers_test.go`: helpers for unit tests that call resource methods directly (`testResourceSchema`, `testObjectValue`).
 - `internal/provider/test-fixtures/`: Terraform configurations for the live acceptance tests.
 - `examples/`: Terraform snippets used in the docs, embedded by `examples/examples.go` for tests.
-- `templates/`: optional tfplugindocs templates.
+- `templates/`: optional tfplugindocs templates. Guides are `templates/guides/<name>.md.tmpl`, and their snippets are files in `examples/guides/<name>/`, embedded with `tffile`.
 - `docs/`: GENERATED. Never edit by hand.
 
 Reference implementation: `internal/provider/third_party_auth_resource.go` and its test. Read both before writing a new resource or changing CRUD logic.
@@ -145,7 +145,7 @@ Also:
 ## Docs
 
 - `MarkdownDescription` is user-facing docs. Write for a Terraform user who doesn't know the Management API: say where values come from in the Supabase dashboard, and give units for sizes and durations.
-- `README.md`, `docs/tutorial.md` and `docs/schema.json` are republished on supabase.com. Write them for Terraform users, not contributors.
+- A snippet in a guide is a file in `examples/guides/<name>/`, embedded in `examples/examples.go` and planned by a test in `internal/provider/guide_getting_started_test.go`. Inline a snippet only when no test covers it, and say so in a template comment.
 
 ## Commits and pull requests
 

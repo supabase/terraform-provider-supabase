@@ -85,7 +85,7 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 		},
 		Attributes: map[string]schema.Attribute{
 			"organization_id": schema.StringAttribute{
-				MarkdownDescription: "Organization slug (found in the Supabase dashboard URL or organization settings)",
+				MarkdownDescription: "Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings)",
 				Required:            true,
 			},
 			"name": schema.StringAttribute{
