@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -373,20 +374,20 @@ func TestUpdateApiKey(t *testing.T) {
 			Description: description,
 		}
 	}
-	secretJwtTemplate := map[string]any{"role": "service_role"}
-
 	tests := map[string]struct {
 		keyType     api.ApiKeyResponseType
 		description types.String
 		requests    []apiKeyRequest
 	}{
-		"secret key is updated with the service_role JWT template": {
+		// The API keeps a JWT template that's left out of the request. Sending one would replace the key's
+		// role, for example rebinding a key with a custom role to service_role.
+		"secret key is updated without the JWT template": {
 			keyType:     api.ApiKeyResponseTypeSecret,
 			description: types.StringValue(description),
 			requests: []apiKeyRequest{
 				{
 					method: http.MethodPatch, path: apiKeyApiPath,
-					body:   map[string]any{"name": keyName, "description": description, "secret_jwt_template": secretJwtTemplate},
+					body:   map[string]any{"name": keyName, "description": description},
 					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(description)),
 				},
 				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(description))},
@@ -399,7 +400,7 @@ func TestUpdateApiKey(t *testing.T) {
 			requests: []apiKeyRequest{
 				{
 					method: http.MethodPatch, path: apiKeyApiPath,
-					body:   map[string]any{"name": keyName, "description": nil, "secret_jwt_template": secretJwtTemplate},
+					body:   map[string]any{"name": keyName, "description": nil},
 					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullNullable[string]()),
 				},
 				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullNullable[string]())},
@@ -426,6 +427,61 @@ func TestUpdateApiKey(t *testing.T) {
 			}
 			if !plan.Description.Equal(tt.description) {
 				t.Errorf("expected description %s, got %s", tt.description, plan.Description)
+			}
+		})
+	}
+}
+
+func TestReadApiKeyDatabase(t *testing.T) {
+	t.Parallel()
+
+	keyReply := func(keyType api.ApiKeyResponseType, template nullable.Nullable[map[string]any]) api.ApiKeyResponse {
+		return api.ApiKeyResponse{
+			Id:                nullable.NewNullableWithValue(testApiKeyUUID),
+			Name:              "web_key",
+			Type:              nullable.NewNullableWithValue(keyType),
+			SecretJwtTemplate: template,
+		}
+	}
+	tests := map[string]struct {
+		reply    api.ApiKeyResponse
+		wantRole types.String
+	}{
+		// A key imported or changed outside Terraform can have a role other than service_role.
+		"custom role is read": {
+			reply:    keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(map[string]any{"role": "custom_role"})),
+			wantRole: types.StringValue("custom_role"),
+		},
+		"service role is read": {
+			reply:    keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(map[string]any{"role": "service_role"})),
+			wantRole: types.StringValue("service_role"),
+		},
+		"publishable key has no role": {
+			reply:    keyReply(api.ApiKeyResponseTypePublishable, nullable.NewNullNullable[map[string]any]()),
+			wantRole: types.StringNull(),
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newApiKeyTestClient(t, []apiKeyRequest{
+				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: tt.reply},
+			})
+			state := ApiKeyResourceModel{
+				ProjectRef: types.StringValue(testProjectRef),
+				Id:         types.StringValue(testApiKeyUUID),
+			}
+			if err := readApiKeyDatabase(t.Context(), &state, client); err != nil {
+				t.Fatalf("readApiKeyDatabase: %v", err)
+			}
+			want, diags := types.ObjectValue(secretJwtTemplateAttrTypes, map[string]attr.Value{"role": tt.wantRole})
+			if diags.HasError() {
+				t.Fatalf("building expected template: %v", diags)
+			}
+			if !state.SecretJwtTemplate.Equal(want) {
+				t.Errorf("expected secret_jwt_template %s, got %s", want, state.SecretJwtTemplate)
 			}
 		})
 	}
@@ -540,7 +596,7 @@ func TestAccApiKeyResource_basic(t *testing.T) {
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("secret")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("api_key"), knownvalue.NotNull()),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("secret_jwt_template"), knownvalue.ObjectExact(map[string]knownvalue.Check{
-						"role": knownvalue.Null(),
+						"role": knownvalue.StringExact("service_role"),
 					})),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.Null()),
 				},
