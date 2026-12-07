@@ -492,7 +492,7 @@ resource "supabase_project" "test" {
 	}
 	fixture := config.StaticDirectory("test-fixtures/Project/writeonly/")
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
 			tfversion.SkipBelow(tfversion.Version1_11_0),
 		},
