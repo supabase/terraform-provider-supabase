@@ -489,11 +489,12 @@ func secretJwtTemplateFor(keyType string) nullable.Nullable[map[string]any] {
 	return nullable.Nullable[map[string]any]{}
 }
 
+// updateApiKey leaves the JWT template out of the request, so the API keeps the key's current one. Sending a
+// template would replace it, for example rebinding a key with a custom role to service_role.
 func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
 	httpResp, err := client.V1UpdateProjectApiKeyWithResponse(ctx, plan.ProjectRef.ValueString(), uuid.MustParse(plan.Id.ValueString()), &api.V1UpdateProjectApiKeyParams{Reveal: new(true)}, api.UpdateApiKeyBody{
-		Name:              plan.Name.ValueStringPointer(),
-		Description:       nullableDescription(plan.Description),
-		SecretJwtTemplate: secretJwtTemplateFor(plan.Type.ValueString()),
+		Name:        plan.Name.ValueStringPointer(),
+		Description: nullableDescription(plan.Description),
 	})
 	if err != nil {
 		msg := fmt.Sprintf("Unable to update apiKey, got error: %s", err)

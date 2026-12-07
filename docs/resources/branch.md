@@ -3,12 +3,15 @@
 page_title: "supabase_branch Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Branch database resource
+  Branch database resource.
+  -> Plan requirements: Branching is available on the Pro plan and above. See Supabase pricing https://supabase.com/pricing for details.
 ---
 
 # supabase_branch (Resource)
 
-Branch database resource
+Branch database resource.
+
+-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.
 
 ## Example Usage
 
