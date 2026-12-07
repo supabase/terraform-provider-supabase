@@ -1,5 +1,9 @@
 # Supabase Terraform Provider
 
+**The Supabase provider is currently under active development and is considered Beta quality.**
+
+_During this period of active development contributions may be slower to be reviewed, and all breaking changes are being held for the next major release._
+
 The [Supabase Provider](https://registry.terraform.io/providers/supabase/supabase/latest/docs) allows Terraform to manage resources hosted on the [Supabase](https://supabase.com/) platform.
 
 You can use this provider to:
