@@ -1,5 +1,9 @@
 # Supabase Terraform Provider
 
+**The Supabase provider is currently under active development and is considered Beta quality.**
+
+_During this period of active development contributions may be slower to be reviewed, and all breaking changes are being held for the next major release._
+
 The [Supabase Provider](https://registry.terraform.io/providers/supabase/supabase/latest/docs) allows Terraform to manage resources hosted on the [Supabase](https://supabase.com/) platform.
 
 You can use this provider to:
@@ -9,7 +13,7 @@ You can use this provider to:
 
 ## Resources and examples
 
-- [Step-by-step tutorial](docs/tutorial.md)
+- [Step-by-step tutorial](docs/guides/tutorial.md)
 - [CI/CD example](https://github.com/supabase/supabase-action-example/tree/main/supabase/remotes)
 - [Contributing guide](CONTRIBUTING.md)
 
@@ -44,7 +48,7 @@ import {
 }
 
 resource "supabase_project" "production" {
-  # organization_id is your organization's slug (it can be found in the Supabase Dashboard under Organization Settings > Organization Details > Organization slug)
+  # organization_id is your organization's ID (it can be found in the Supabase Dashboard URL, and under Organization Settings > Organization Details, where it is labeled "Organization slug")
   organization_id   = "nknnyrtlhxudbsbuazsu"
   name              = "tf-project"
   database_password = "tf-example"
