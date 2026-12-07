@@ -183,7 +183,7 @@
                 "optional": true
               }
             },
-            "description": "Branch database resource",
+            "description": "Branch database resource.\n\n-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.",
             "description_kind": "markdown"
           }
         },
@@ -371,7 +371,7 @@
               },
               "instance_size": {
                 "type": "string",
-                "description": "Desired instance size of the project",
+                "description": "Desired instance size of the project.\n\n-> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).",
                 "description_kind": "markdown",
                 "optional": true,
                 "computed": true
@@ -517,7 +517,7 @@
                 }
               }
             },
-            "description": "Settings resource",
+            "description": "Settings resource.\n\n-> **Plan requirements:** Some settings are only available on certain plans or incur additional cost, and the API may reject them on a plan that doesn't include them. See [Supabase pricing](https://supabase.com/pricing) for what each plan includes.",
             "description_kind": "markdown"
           }
         },
@@ -709,7 +709,7 @@
                 "required": true
               }
             },
-            "description": "Branch data source",
+            "description": "Branch data source.\n\n-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.",
             "description_kind": "markdown"
           }
         },

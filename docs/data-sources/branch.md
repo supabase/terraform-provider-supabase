@@ -3,12 +3,15 @@
 page_title: "supabase_branch Data Source - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Branch data source
+  Branch data source.
+  -> Plan requirements: Branching is available on the Pro plan and above. See Supabase pricing https://supabase.com/pricing for details.
 ---
 
 # supabase_branch (Data Source)
 
-Branch data source
+Branch data source.
+
+-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.
 
 ## Example Usage
 
