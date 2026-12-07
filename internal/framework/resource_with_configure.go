@@ -6,7 +6,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/supabase/cli/pkg/api"
-	client "github.com/supabase/terraform-provider-supabase/internal/client"
+	"github.com/supabase/terraform-provider-supabase/internal/client"
 )
 
 type ResourceWithConfigure struct {
