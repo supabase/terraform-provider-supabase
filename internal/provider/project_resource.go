@@ -107,9 +107,10 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Required:            true,
 			},
 			"instance_size": schema.StringAttribute{
-				MarkdownDescription: "Desired instance size of the project",
-				Optional:            true,
-				Computed:            true,
+				MarkdownDescription: "Desired instance size of the project.\n\n" +
+					"-> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).",
+				Optional: true,
+				Computed: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},

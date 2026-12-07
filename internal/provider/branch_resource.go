@@ -76,7 +76,8 @@ func (r *BranchResource) Metadata(ctx context.Context, req resource.MetadataRequ
 func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
-		MarkdownDescription: "Branch database resource",
+		MarkdownDescription: "Branch database resource.\n\n" +
+			"-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.",
 
 		Attributes: map[string]schema.Attribute{
 			"git_branch": schema.StringAttribute{

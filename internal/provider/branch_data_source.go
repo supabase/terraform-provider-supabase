@@ -39,7 +39,8 @@ func (d *BranchDataSource) Metadata(ctx context.Context, req datasource.Metadata
 func (d *BranchDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
-		MarkdownDescription: "Branch data source",
+		MarkdownDescription: "Branch data source.\n\n" +
+			"-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.",
 
 		Attributes: map[string]schema.Attribute{
 			"parent_project_ref": schema.StringAttribute{
