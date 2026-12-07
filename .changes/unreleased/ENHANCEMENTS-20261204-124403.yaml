@@ -1,5 +1,0 @@
-kind: ENHANCEMENTS
-body: 'resource/supabase_project: Add write-only `database_password_wo` and `database_password_wo_version` to keep the database password out of state'
-time: 2026-12-04T12:44:03.000000+05:00
-custom:
-    PR: "364"
