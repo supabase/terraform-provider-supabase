@@ -1,4 +1,4 @@
-## v1.12.0 (December 7, 2026)
+## 1.12.0 (December 7, 2026)
 
 NOTES:
 
@@ -29,6 +29,7 @@ BUG FIXES:
 * resource/supabase_project: Fix creating, refreshing and importing a project with `instance_size = "nano"`. A project with no compute add-on now reads as `nano` ([#460](https://github.com/supabase/terraform-provider-supabase/pull/460))
 * resource/supabase_settings: Keep the configured `hook_before_user_created_secrets`, `hook_after_user_created_secrets` and `nimbus_oauth_client_secret` in `auth` instead of failing the apply with an inconsistent result ([#461](https://github.com/supabase/terraform-provider-supabase/pull/461))
 * resource/supabase_apikey: Keep a secret key's role on update instead of resetting `secret_jwt_template.role` to `service_role` ([#463](https://github.com/supabase/terraform-provider-supabase/pull/463))
+
 
 ## 1.11.1 (November 6, 2026)
 
