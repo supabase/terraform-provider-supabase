@@ -3,12 +3,15 @@
 page_title: "supabase_settings Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Settings resource
+  Settings resource.
+  -> Plan requirements: Some settings are only available on certain plans or incur additional cost, and the API may reject them on a plan that doesn't include them. See Supabase pricing https://supabase.com/pricing for what each plan includes.
 ---
 
 # supabase_settings (Resource)
 
-Settings resource
+Settings resource.
+
+-> **Plan requirements:** Some settings are only available on certain plans or incur additional cost, and the API may reject them on a plan that doesn't include them. See [Supabase pricing](https://supabase.com/pricing) for what each plan includes.
 
 ## Example Usage
 

@@ -36,7 +36,9 @@ resource "supabase_project" "test" {
 ### Optional
 
 - `force_destroy` (Boolean) When `true`, destroying a project that was recently created, restored, restarted or paused makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). Defaults to `false`, in which case destroy fails until the project is ready.
-- `instance_size` (String) Desired instance size of the project
+- `instance_size` (String) Desired instance size of the project.
+
+-> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).
 - `legacy_api_keys_enabled` (Boolean, Deprecated) Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
