@@ -439,6 +439,15 @@ func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
 				ConfigPlanChecks:  expectAction(plancheck.ResourceActionUpdate),
 				ConfigStateChecks: expectPasswords(knownvalue.Null(), knownvalue.Int64Exact(2)),
 			},
+			{
+				// Changing the write-only value without bumping the version must not rotate.
+				ConfigDirectory: fixture,
+				ConfigVariables: writeOnly("barbazwo-changed", 2),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				ConfigStateChecks: expectPasswords(knownvalue.Null(), knownvalue.Int64Exact(2)),
+			},
 			// Write-only to inline.
 			{
 				ConfigDirectory:   fixture,
@@ -452,6 +461,72 @@ func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
 				ConfigVariables:   writeOnly("barbazwo3", 3),
 				ConfigPlanChecks:  expectAction(plancheck.ResourceActionUpdate),
 				ConfigStateChecks: expectPasswords(knownvalue.Null(), knownvalue.Int64Exact(3)),
+			},
+		},
+	})
+}
+
+func TestAccProjectResource_upgradeToWriteOnly(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	resourceName := "supabase_project.test"
+	rName := acctest.RandomName()
+	// v1.11.1 has no write-only attributes, so this configuration is inline-only.
+	released := fmt.Sprintf(`
+resource "supabase_project" "test" {
+  organization_id   = %q
+  name              = %q
+  database_password = "foo-bar-baz"
+  region            = "us-east-1"
+  instance_size     = "micro"
+}
+`, organizationID, rName)
+	writeOnly := config.Variables{
+		"name":                         config.StringVariable(rName),
+		"organization_id":              config.StringVariable(organizationID),
+		"database_password_wo":         config.StringVariable("barbazwo"),
+		"database_password_wo_version": config.IntegerVariable(1),
+	}
+	fixture := config.StaticDirectory("test-fixtures/Project/writeonly/")
+
+	resource.Test(t, resource.TestCase{
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_11_0),
+		},
+		Steps: []resource.TestStep{
+			{
+				// The latest release before write-only support. Update the pin only if a
+				// newer release still lacks `database_password_wo`.
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"supabase": {Source: "supabase/supabase", VersionConstraint: "1.11.1"},
+				},
+				Config: released,
+			},
+			{
+				// State written by the release must load and move to write-only in place.
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+				ConfigDirectory:          fixture,
+				ConfigVariables:          writeOnly,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("database_password"), knownvalue.Null()),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("database_password_wo_version"), knownvalue.Int64Exact(1)),
+				},
+			},
+			{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+				ConfigDirectory:          fixture,
+				ConfigVariables:          writeOnly,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
 			},
 		},
 	})
