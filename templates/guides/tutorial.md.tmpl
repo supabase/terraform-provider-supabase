@@ -112,11 +112,11 @@ Decide, for each project and setting, whether Terraform manages it. Anything Ter
 
 If a plan shows a change you didn't make, find out where it came from before you apply it. Either someone changed the project outside Terraform, or a value in your configuration changed. If the outside change was intended, copy it into your `.tf` files so the configuration matches, and the plan will show no changes.
 
-To stop managing something, remove it from Terraform state without deleting it by running `terraform state rm`, for example `terraform state rm supabase_project.production`, then delete it from your configuration. Settings you don't declare in `supabase_settings` aren't managed, so you can change those in the dashboard without conflict.
+To stop managing something without deleting it, replace its resource block with a [`removed` block](https://developer.hashicorp.com/terraform/language/block/removed) that sets `destroy = false`. Settings you don't declare in `supabase_settings` aren't managed, so you can change those in the dashboard without conflict.
 
 ## Cleaning up
 
-`terraform destroy` deletes every resource in your configuration. For `supabase_project`, that means **permanently deleting the project and its database**. Read the plan carefully before you confirm, and don't run it against a project you want to keep. To keep a project but stop managing it with Terraform, use `terraform state rm` as described above.
+`terraform destroy` deletes every resource in your configuration. For `supabase_project`, that means **permanently deleting the project and its database**. Read the plan carefully before you confirm, and don't run it against a project you want to keep. To keep a project but stop managing it with Terraform, use a `removed` block as described above.
 
 To protect a critical project from being deleted by accident, add a `lifecycle` block with `prevent_destroy = true` inside its `supabase_project` resource.
 
