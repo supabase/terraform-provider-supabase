@@ -95,8 +95,11 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Required:            true,
 			},
 			"parent_project_ref": schema.StringAttribute{
-				MarkdownDescription: "Parent project ref",
+				MarkdownDescription: "Parent project ref. Changing this forces a new resource to be created.",
 				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Database region",
@@ -279,7 +282,14 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (r *BranchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	projectRef, id, diags := parseProjectScopedImportID(req.ID, "branch_id")
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("parent_project_ref"), projectRef)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
 
 func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -311,10 +321,12 @@ func readBranch(ctx context.Context, state *BranchResourceModel, client *api.Cli
 	if err := readBranchDatabase(ctx, state, client); err != nil {
 		return err
 	}
-	return readBranchPersistent(ctx, state, client)
+	return readBranchFromList(ctx, state, client)
 }
 
-func readBranchPersistent(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
+// readBranchFromList refreshes git_branch and persistent from the parent project's branch list, the only response
+// that includes them.
+func readBranchFromList(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	if state.ParentProjectRef.IsNull() || state.Id.IsNull() {
 		return nil
 	}
@@ -327,6 +339,7 @@ func readBranchPersistent(ctx context.Context, state *BranchResourceModel, clien
 	}
 	for _, branch := range *httpResp.JSON200 {
 		if branch.Id.String() == state.Id.ValueString() {
+			state.GitBranch = types.StringPointerValue(branch.GitBranch)
 			state.Persistent = types.BoolValue(branch.Persistent)
 			return nil
 		}
