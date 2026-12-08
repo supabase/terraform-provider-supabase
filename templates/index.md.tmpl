@@ -1,0 +1,83 @@
+---
+page_title: "Provider: Supabase"
+subcategory: ""
+description: |-
+  Manage Supabase projects, settings, branches, Edge Functions and more with Terraform.
+---
+
+# Supabase Provider
+
+**The Supabase provider is currently under active development and is considered Beta quality.**
+
+_During this period of active development contributions may be slower to be reviewed, and all breaking changes are being held for the next major release._
+
+[Supabase](https://supabase.com/) is the Postgres development platform: an open source backend for building web and mobile applications. The Supabase provider allows Terraform to manage resources hosted on the platform, using the [Supabase Management API](https://supabase.com/docs/reference/api/introduction).
+
+You can use this provider to:
+
+- Version control your project settings in Git
+- Set up CI/CD pipelines for automatically provisioning projects and branches
+
+## Getting started
+
+- Follow the [step-by-step tutorial](https://registry.terraform.io/providers/supabase/supabase/latest/docs/guides/tutorial) to create or import a project, manage its settings and mirror them to branches.
+- See the [CI/CD example](https://github.com/supabase/supabase-action-example/tree/main/supabase/remotes) for a working pipeline.
+- Browse the resources and data sources in the navigation for the full list of what you can manage.
+
+## Authentication
+
+The provider authenticates with a Supabase personal access token. Create one in the [Supabase Dashboard](https://supabase.com/dashboard/account/tokens) under `Account preferences` > `Access Tokens`. For least privilege, create a scoped token limited to the organizations and projects Terraform manages.
+
+Set the token in the `SUPABASE_ACCESS_TOKEN` environment variable, which is also the variable the Supabase CLI reads:
+
+```shell
+export SUPABASE_ACCESS_TOKEN="<your-access-token>"
+```
+
+Alternatively, set `access_token` in the provider block. Avoid committing a literal token to version control. Read it from a file or a sensitive variable instead.
+
+In CI, store the token as a secret and expose it to the Terraform run as `SUPABASE_ACCESS_TOKEN`. For example, use a GitHub Actions secret or a sensitive variable in HCP Terraform.
+
+## Example Usage
+
+<!-- This snippet is inline because no test plans it. -->
+
+```terraform
+terraform {
+  required_providers {
+    supabase = {
+      source  = "supabase/supabase"
+      version = "~> 1.0"
+    }
+  }
+}
+
+# Reads the token from the SUPABASE_ACCESS_TOKEN environment variable.
+provider "supabase" {}
+
+# organization_id is shown in the Dashboard URL, and under
+# Organization Settings > Organization Details, where it is labeled
+# "Organization slug".
+resource "supabase_project" "example" {
+  organization_id = "<your-organization-id>"
+  name            = "my-project"
+  region          = "us-east-1"
+
+  # Write-only arguments need Terraform 1.11 or later.
+  database_password_wo         = var.database_password
+  database_password_wo_version = 1
+}
+```
+
+See the [`supabase_project`](resources/project) resource for all arguments.
+
+## Releases
+
+Release notes are in the [changelog](https://github.com/supabase/terraform-provider-supabase/blob/main/CHANGELOG.md). Pin a version in `required_providers` and review the changelog before upgrading.
+
+## Support
+
+- Report bugs and request features in the [GitHub issues](https://github.com/supabase/terraform-provider-supabase/issues).
+- To contribute, read the [contributing guide](https://github.com/supabase/terraform-provider-supabase/blob/main/CONTRIBUTING.md).
+
+{{ .SchemaMarkdown | trimspace }}
