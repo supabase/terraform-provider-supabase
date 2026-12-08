@@ -26,6 +26,9 @@ endef
 export MAINTF
 export TERRAFORMRC
 
+# Maximum number of tests to run at once. Override it with, for example, make testacc PARALLEL=7.
+PARALLEL ?= 3
+
 .PHONY: build
 build: ## Build the provider
 	go build .
@@ -34,22 +37,16 @@ build: ## Build the provider
 install: ## Install the provider into your Go bin directory, for Terraform dev_overrides
 	go install .
 
-# Every test mocks the Management API, so TF_ACC=1 is safe and runs the
-# acceptance tests that would otherwise be skipped.
-.PHONY: test
-test: ## Run all tests (pass extra flags with TESTARGS, e.g. TESTARGS="-run TestAccApiKeyResource -v")
-	TF_ACC=1 go test ./... $(TESTARGS)
-
-# Maximum number of tests to run at once. Override it with, for example, make testacc PARALLEL=7.
-PARALLEL ?= 3
-
 # TESTARGS is left unquoted so it can hold several flags, and so an empty
 # TESTARGS doesn't become an empty argument that stops go test reading the
 # flags after it, such as -timeout. Quote a -run pattern containing | inside
 # TESTARGS so the shell doesn't read it as a pipe, for example:
 #   make testacc TESTARGS='-run="TestAccBranchResource_|TestAccApiKeyResource_"'
+.PHONY: test
+test: ## Run all non-integration tests verbosely (set PARALLEL to change how many run at once, default 3)
+	TF_ACC=0 go test ./... -v -parallel $(PARALLEL) $(TESTARGS)
 .PHONY: testacc
-testacc: ## Run all tests verbosely (set PARALLEL to change how many run at once, default 3)
+testacc: ## Run all provider integration tests verbosely (set PARALLEL to change how many run at once, default 3)
 	TF_ACC=1 go test ./internal/provider/... -v -parallel $(PARALLEL) $(TESTARGS) -timeout 120m
 
 # Unlike the other test targets, this talks to the real Management API and
