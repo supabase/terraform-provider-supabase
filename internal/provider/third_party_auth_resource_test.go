@@ -383,7 +383,7 @@ func TestThirdPartyAuthResource_ConfigValidatorsRequireExactlyOneSource(t *testi
 			t.Parallel()
 			req := fwresource.ValidateConfigRequest{Config: tfsdk.Config{Schema: s, Raw: testObjectValue(t, s, tc.attrs)}}
 			resp := &fwresource.ValidateConfigResponse{}
-			for _, v := range (&ThirdPartyAuthResource{}).ConfigValidators(t.Context()) {
+			for _, v := range (&thirdPartyAuthResource{}).ConfigValidators(t.Context()) {
 				v.ValidateResource(t.Context(), req, resp)
 			}
 			if got := resp.Diagnostics.HasError(); got != tc.wantErr {
@@ -563,7 +563,7 @@ func TestThirdPartyAuthResource_UpdateOnlyAcceptsFormattingChanges(t *testing.T)
 			resp := &fwresource.UpdateResponse{State: tfsdk.State{Schema: s, Raw: stateRaw}}
 
 			// A nil client proves Update never calls the API.
-			(&ThirdPartyAuthResource{}).Update(t.Context(), req, resp)
+			(&thirdPartyAuthResource{}).Update(t.Context(), req, resp)
 
 			if tc.wantErr {
 				if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Update Not Supported" {

@@ -8,19 +8,21 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
-	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ datasource.DataSource = &NetworkBansDataSource{}
+var _ datasource.DataSource = &networkBansDataSource{}
 
 func NewNetworkBansDataSource() datasource.DataSource {
-	return &NetworkBansDataSource{}
+	d := networkBansDataSource{}
+	d.SetName("network_bans")
+	return &d
 }
 
 // Defines the data source implementation.
-type NetworkBansDataSource struct {
-	client *api.ClientWithResponses
+type networkBansDataSource struct {
+	framework.DataSourceWithConfigure
 }
 
 // Describes the data source data model.
@@ -29,11 +31,7 @@ type NetworkBansDataSourceModel struct {
 	BannedIpv4Addresses types.Set    `tfsdk:"banned_ipv4_addresses"`
 }
 
-func (d *NetworkBansDataSource) Metadata(ctx context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_network_bans"
-}
-
-func (d *NetworkBansDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+func (d *networkBansDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Network bans data source",
 
@@ -51,13 +49,7 @@ func (d *NetworkBansDataSource) Schema(ctx context.Context, req datasource.Schem
 	}
 }
 
-func (d *NetworkBansDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		d.client = client
-	}
-}
-
-func (d *NetworkBansDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+func (d *networkBansDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var data NetworkBansDataSourceModel
 
 	// Read Terraform configuration data into the model
@@ -66,7 +58,7 @@ func (d *NetworkBansDataSource) Read(ctx context.Context, req datasource.ReadReq
 		return
 	}
 
-	httpResp, err := d.client.V1ListAllNetworkBansWithResponse(ctx, data.ProjectRef.ValueString())
+	httpResp, err := d.Client().V1ListAllNetworkBansWithResponse(ctx, data.ProjectRef.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to read network bans, got error: %s", err))
 		return

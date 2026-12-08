@@ -25,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 const (
@@ -37,17 +38,19 @@ const (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &ProjectResource{}
-	_ resource.ResourceWithImportState = &ProjectResource{}
+	_ resource.Resource                = &projectResource{}
+	_ resource.ResourceWithImportState = &projectResource{}
 )
 
 func NewProjectResource() resource.Resource {
-	return &ProjectResource{}
+	r := projectResource{}
+	r.SetName("project")
+	return &r
 }
 
-// ProjectResource defines the resource implementation.
-type ProjectResource struct {
-	client *api.ClientWithResponses
+// projectResource defines the resource implementation.
+type projectResource struct {
+	framework.ResourceWithConfigure
 
 	// deleteRetryInterval overrides defaultDeleteRetryInterval. It is only set by tests.
 	deleteRetryInterval time.Duration
@@ -68,11 +71,7 @@ type ProjectResourceModel struct {
 	Timeouts                  timeouts.Value `tfsdk:"timeouts"`
 }
 
-func (r *ProjectResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_project"
-}
-
-func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Project resource",
 
@@ -194,13 +193,7 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 	}
 }
 
-func (r *ProjectResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
-func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform plan data into the model
@@ -222,7 +215,7 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 
 	tflog.Trace(ctx, "create project")
-	resp.Diagnostics.Append(createProject(ctx, &data, r.client, dbPass)...)
+	resp.Diagnostics.Append(createProject(ctx, &data, r.Client(), dbPass)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -231,20 +224,20 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.State.SetAttribute(ctx, path.Root("id"), data.Id.ValueString())
 
 	// Wait for project to be fully provisioned
-	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.client, createTimeout)...)
+	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	if !data.LegacyApiKeysEnabled.IsNull() && !data.LegacyApiKeysEnabled.IsUnknown() {
-		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &data, r.Client())...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
 	}
 
 	tflog.Trace(ctx, "read up to date project")
-	if err := readProject(ctx, &data, r.client); err != nil {
+	if err := readProject(ctx, &data, r.Client()); err != nil {
 		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
@@ -253,7 +246,7 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform prior state data into the model
@@ -264,7 +257,7 @@ func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, re
 
 	tflog.Trace(ctx, "read project")
 
-	err := readProject(ctx, &data, r.client)
+	err := readProject(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "project not found. Removing from state.")
 		resp.State.RemoveResource(ctx)
@@ -280,7 +273,7 @@ func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, re
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state ProjectResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -297,7 +290,7 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	// required attributes
 	if !plan.Name.Equal(state.Name) {
-		resp.Diagnostics.Append(updateName(ctx, &plan, r.client)...)
+		resp.Diagnostics.Append(updateName(ctx, &plan, r.Client())...)
 	}
 	if databasePasswordChanged(&plan, &state) {
 		dbPass, diags := resolveDatabasePassword(ctx, req.Config, &plan)
@@ -305,7 +298,7 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.client, dbPass)...)
+		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.Client(), dbPass)...)
 	}
 	if !plan.Region.Equal(state.Region) {
 		resp.Diagnostics.AddAttributeError(path.Root("region"), "Client Error", "Update is not supported for this attribute")
@@ -318,10 +311,10 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	// optional attributes
 	if !plan.InstanceSize.IsNull() && !plan.InstanceSize.Equal(state.InstanceSize) {
-		resp.Diagnostics.Append(updateInstanceSize(ctx, &plan, r.client, updateTimeout)...)
+		resp.Diagnostics.Append(updateInstanceSize(ctx, &plan, r.Client(), updateTimeout)...)
 	}
 	if !plan.LegacyApiKeysEnabled.IsNull() && !plan.LegacyApiKeysEnabled.Equal(state.LegacyApiKeysEnabled) {
-		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &plan, r.client)...)
+		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &plan, r.Client())...)
 	}
 
 	if resp.Diagnostics.HasError() {
@@ -330,7 +323,7 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform prior state data into the model
@@ -348,9 +341,9 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		}
 
 		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
-		err = deleteProjectWhenReady(ctx, &data, r.client, deleteTimeout, r.retryInterval())
+		err = deleteProjectWhenReady(ctx, &data, r.Client(), deleteTimeout, r.retryInterval())
 	} else {
-		err = deleteProject(ctx, &data, r.client)
+		err = deleteProject(ctx, &data, r.Client())
 	}
 
 	if errs.NotFound(err) {
@@ -366,14 +359,14 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	tflog.Trace(ctx, "delete project")
 }
 
-func (r *ProjectResource) retryInterval() time.Duration {
+func (r *projectResource) retryInterval() time.Duration {
 	if r.deleteRetryInterval > 0 {
 		return r.deleteRetryInterval
 	}
 	return defaultDeleteRetryInterval
 }
 
-func (r *ProjectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 

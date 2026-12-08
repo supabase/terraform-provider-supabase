@@ -314,7 +314,8 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := &ProjectResource{client: client, deleteRetryInterval: time.Millisecond}
+			r := new(projectResource{deleteRetryInterval: time.Millisecond})
+			r.SetClient(client)
 			s := testResourceSchema(t, r)
 			raw := testObjectValue(t, s, map[string]string{"id": testProjectRef})
 			vals := map[string]tftypes.Value{}
@@ -686,7 +687,8 @@ func TestProjectResource_updatePassword(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := &ProjectResource{client: client}
+			r := new(projectResource)
+			r.SetClient(client)
 			s := testResourceSchema(t, r)
 			planned := tc.config
 			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
@@ -793,7 +795,8 @@ func TestProjectResource_createPassword(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := &ProjectResource{client: client}
+			r := new(projectResource)
+			r.SetClient(client)
 			s := testResourceSchema(t, r)
 			planned := tc.config
 			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
@@ -847,7 +850,7 @@ func TestResolveDatabasePassword(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			s := testResourceSchema(t, &ProjectResource{})
+			s := testResourceSchema(t, new(projectResource))
 			var data ProjectResourceModel
 			if diags := (tfsdk.Plan{Schema: s, Raw: projectPasswordsValue(t, s, tc.plan)}).Get(t.Context(), &data); diags.HasError() {
 				t.Fatal(diags)

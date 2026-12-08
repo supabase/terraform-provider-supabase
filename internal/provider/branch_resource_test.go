@@ -312,7 +312,8 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := new(BranchResource{client: client})
+			r := new(branchResource)
+			r.SetClient(client)
 			s := testResourceSchema(t, r)
 			req := fwresource.CreateRequest{
 				Plan: tfsdk.Plan{Schema: s, Raw: testBranchPlanValue(t, s, tc.createTimeout)},
@@ -433,7 +434,8 @@ func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := new(BranchResource{client: client})
+	r := new(branchResource)
+	r.SetClient(client)
 	s := testResourceSchema(t, r)
 	prior := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{
 		"id":                 testBranchUUID,

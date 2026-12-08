@@ -26,13 +26,14 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &SettingsResource{}
-	_ resource.ResourceWithImportState = &SettingsResource{}
-	_ resource.ResourceWithModifyPlan  = &SettingsResource{}
+	_ resource.Resource                = &settingsResource{}
+	_ resource.ResourceWithImportState = &settingsResource{}
+	_ resource.ResourceWithModifyPlan  = &settingsResource{}
 )
 
 // Backend returns this 400 body fragment for unsupported projects.
@@ -48,12 +49,14 @@ func isSslEnforcementUnsupported(body []byte) bool {
 }
 
 func NewSettingsResource() resource.Resource {
-	return &SettingsResource{}
+	r := settingsResource{}
+	r.SetName("settings")
+	return &r
 }
 
-// SettingsResource defines the resource implementation.
-type SettingsResource struct {
-	client *api.ClientWithResponses
+// settingsResource defines the resource implementation.
+type settingsResource struct {
+	framework.ResourceWithConfigure
 }
 
 // SettingsResourceModel describes the resource data model.
@@ -70,11 +73,7 @@ type SettingsResourceModel struct {
 	Timeouts       timeouts.Value       `tfsdk:"timeouts"`
 }
 
-func (r *SettingsResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_settings"
-}
-
-func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
 		MarkdownDescription: "Settings resource.\n\n" +
@@ -150,7 +149,7 @@ func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaReques
 
 // ModifyPlan warns when read-only storage keys are set in configuration, since
 // they are managed by Supabase and cannot be changed through this resource.
-func (r *SettingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
 	}
@@ -163,13 +162,7 @@ func (r *SettingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	}
 }
 
-func (r *SettingsResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
-func (r *SettingsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *settingsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data SettingsResourceModel
 
 	// Read Terraform plan data into the model
@@ -187,7 +180,7 @@ func (r *SettingsResource) Create(ctx context.Context, req resource.CreateReques
 	// All waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(createTimeout)
 	services := servicesForSettings(data, nil)
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.client, services, deadline)...)
+	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -195,22 +188,22 @@ func (r *SettingsResource) Create(ctx context.Context, req resource.CreateReques
 	// Initial settings are always created together with the project resource.
 	// We can simply apply partial updates here based on the given TF plan.
 	if !data.Database.IsNull() {
-		resp.Diagnostics.Append(updateDatabaseConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateDatabaseConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Network.IsNull() {
-		resp.Diagnostics.Append(updateNetworkConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateNetworkConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Api.IsNull() {
-		resp.Diagnostics.Append(updateApiConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateApiConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Auth.IsNull() {
-		resp.Diagnostics.Append(updateAuthConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateAuthConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Storage.IsNull() {
-		resp.Diagnostics.Append(updateStorageConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateStorageConfig(ctx, &data, r.Client())...)
 	}
 	if !data.SslEnforcement.IsNull() && !data.SslEnforcement.IsUnknown() {
-		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &data, r.client, services, deadline)...)
+		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &data, r.Client(), services, deadline)...)
 	}
 	// TODO: update all settings above concurrently
 	if resp.Diagnostics.HasError() {
@@ -256,7 +249,7 @@ func servicesForSettings(plan SettingsResourceModel, state *SettingsResourceMode
 	return services
 }
 
-func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *settingsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data SettingsResourceModel
 
 	// Read Terraform prior state data into the model
@@ -274,7 +267,7 @@ func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 			continue
 		}
 		managed = true
-		diags.Append(s.read(ctx, &data, r.client)...)
+		diags.Append(s.read(ctx, &data, r.Client())...)
 	}
 	// TODO: read all settings above concurrently
 	diags, unavailable := splitUnavailableSettings(diags)
@@ -285,7 +278,7 @@ func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 	// extra calls. A deleted project takes all of its settings with it, so drop the
 	// resource and let Terraform plan to create it again.
 	if !managed || len(unavailable) > 0 {
-		err := checkProjectExists(ctx, data.Id.ValueString(), r.client)
+		err := checkProjectExists(ctx, data.Id.ValueString(), r.Client())
 		if errs.NotFound(err) {
 			tflog.Warn(ctx, "Project not found, removing settings from state", map[string]any{
 				"project_ref": data.Id.ValueString(),
@@ -309,7 +302,7 @@ func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *settingsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var planData, stateData SettingsResourceModel
 
 	// Read Terraform plan data into the model
@@ -333,7 +326,7 @@ func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateReques
 	// All waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(updateTimeout)
 	services := servicesForSettings(planData, &stateData)
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.client, services, deadline)...)
+	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.Client(), services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -341,22 +334,22 @@ func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateReques
 	// Only update settings that are present in the plan and have actually changed.
 	// This respects lifecycle.ignore_changes and avoids no-op API calls.
 	if !planData.Database.IsNull() && !planData.Database.Equal(stateData.Database) {
-		resp.Diagnostics.Append(updateDatabaseConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateDatabaseConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.Network.IsNull() && !planData.Network.Equal(stateData.Network) {
-		resp.Diagnostics.Append(updateNetworkConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateNetworkConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.Api.IsNull() && !planData.Api.Equal(stateData.Api) {
-		resp.Diagnostics.Append(updateApiConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateApiConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.Auth.IsNull() && !planData.Auth.Equal(stateData.Auth) {
-		resp.Diagnostics.Append(updateAuthConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateAuthConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.Storage.IsNull() && !planData.Storage.Equal(stateData.Storage) {
-		resp.Diagnostics.Append(updateStorageConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateStorageConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.SslEnforcement.IsNull() && !planData.SslEnforcement.IsUnknown() && !planData.SslEnforcement.Equal(stateData.SslEnforcement) {
-		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &planData, r.client, services, deadline)...)
+		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &planData, r.Client(), services, deadline)...)
 	}
 	// TODO: update all settings above concurrently
 	if resp.Diagnostics.HasError() {
@@ -367,7 +360,7 @@ func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateReques
 	resp.Diagnostics.Append(resp.State.Set(ctx, &planData)...)
 }
 
-func (r *SettingsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *settingsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data SettingsResourceModel
 
 	// Read Terraform prior state data into the model
@@ -379,7 +372,7 @@ func (r *SettingsResource) Delete(ctx context.Context, req resource.DeleteReques
 	// Simply fallthrough since there is no API to delete / reset settings.
 }
 
-func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *settingsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	data := SettingsResourceModel{
 		Id: types.StringValue(req.ID),
 		Timeouts: timeouts.Value{
@@ -393,7 +386,7 @@ func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportS
 	// For a project that doesn't exist, import only the ID. The Read that
 	// Terraform runs next removes it, and Terraform reports that there is
 	// nothing to import.
-	err := checkProjectExists(ctx, req.ID, r.client)
+	err := checkProjectExists(ctx, req.ID, r.Client())
 	if errs.NotFound(err) {
 		resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 		return
@@ -407,7 +400,7 @@ func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportS
 	// individual fields to manage through TF.
 	var diags diag.Diagnostics
 	for _, s := range settingsReaders {
-		diags.Append(s.read(ctx, &data, r.client)...)
+		diags.Append(s.read(ctx, &data, r.Client())...)
 	}
 	// Settings an endpoint can't serve are left out of the import, and nothing
 	// was in state that could be out of date, so their warnings are dropped.

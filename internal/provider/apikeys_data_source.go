@@ -10,18 +10,21 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ datasource.DataSource = &APIKeysDataSource{}
+var _ datasource.DataSource = &apiKeysDataSource{}
 
 func NewAPIKeysDataSource() datasource.DataSource {
-	return &APIKeysDataSource{}
+	d := apiKeysDataSource{}
+	d.SetName("apikeys")
+	return &d
 }
 
-// APIKeysDataSource defines the data source implementation.
-type APIKeysDataSource struct {
-	client *api.ClientWithResponses
+// apiKeysDataSource defines the data source implementation.
+type apiKeysDataSource struct {
+	framework.DataSourceWithConfigure
 }
 
 // APIKeysDataSourceModel describes the data source data model.
@@ -33,11 +36,7 @@ type APIKeysDataSourceModel struct {
 	SecretKeys     types.List   `tfsdk:"secret_keys"`
 }
 
-func (d *APIKeysDataSource) Metadata(ctx context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_apikeys"
-}
-
-func (d *APIKeysDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+func (d *apiKeysDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "API Keys data source",
 
@@ -83,13 +82,7 @@ func (d *APIKeysDataSource) Schema(ctx context.Context, req datasource.SchemaReq
 	}
 }
 
-func (d *APIKeysDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		d.client = client
-	}
-}
-
-func (d *APIKeysDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+func (d *apiKeysDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var data APIKeysDataSourceModel
 
 	// Read Terraform configuration data into the model
@@ -98,7 +91,7 @@ func (d *APIKeysDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		return
 	}
 
-	httpResp, err := d.client.V1GetProjectApiKeysWithResponse(ctx, data.ProjectRef.ValueString(), &api.V1GetProjectApiKeysParams{Reveal: new(true)})
+	httpResp, err := d.Client().V1GetProjectApiKeysWithResponse(ctx, data.ProjectRef.ValueString(), &api.V1GetProjectApiKeysParams{Reveal: new(true)})
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to read API keys, got error: %s", err))
 		return

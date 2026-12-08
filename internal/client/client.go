@@ -1,4 +1,4 @@
-package provider
+package client
 
 import (
 	"fmt"
@@ -7,10 +7,10 @@ import (
 	"github.com/supabase/cli/pkg/api"
 )
 
-// extractClient extracts the API client from provider data.
+// ExtractClient extracts the API client from provider data.
 // Returns the client and true if successful, nil and false otherwise.
 // Adds an error to diagnostics if the provider data is not the expected type.
-func extractClient(providerData any, diagnostics *diag.Diagnostics) (*api.ClientWithResponses, bool) {
+func ExtractClient(providerData any, diagnostics *diag.Diagnostics) (*api.ClientWithResponses, bool) {
 	if providerData == nil {
 		return nil, false
 	}

@@ -19,21 +19,24 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &BranchResource{}
-	_ resource.ResourceWithImportState = &BranchResource{}
+	_ resource.Resource                = &branchResource{}
+	_ resource.ResourceWithImportState = &branchResource{}
 )
 
 func NewBranchResource() resource.Resource {
-	return &BranchResource{}
+	r := branchResource{}
+	r.SetName("branch")
+	return &r
 }
 
-// BranchResource defines the resource implementation.
-type BranchResource struct {
-	client *api.ClientWithResponses
+// branchResource defines the resource implementation.
+type branchResource struct {
+	framework.ResourceWithConfigure
 }
 
 type BranchDatabaseModel struct {
@@ -71,11 +74,7 @@ type BranchResourceModel struct {
 	Timeouts         timeouts.Value `tfsdk:"timeouts"`
 }
 
-func (r *BranchResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_branch"
-}
-
-func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
 		MarkdownDescription: "Branch database resource.\n\n" +
@@ -168,13 +167,7 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	}
 }
 
-func (r *BranchResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
-func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform plan data into the model
@@ -189,7 +182,7 @@ func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(createBranch(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(createBranch(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -202,7 +195,7 @@ func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	// The API returns the branch before its database is provisioned, so wait for it and keep the details of the
 	// healthy branch.
-	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.client, createTimeout)
+	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -219,7 +212,7 @@ func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *branchResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform prior state data into the model
@@ -228,7 +221,7 @@ func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	err := readBranch(ctx, &data, r.client)
+	err := readBranch(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "branch not found. Removing from state.")
 		resp.State.RemoveResource(ctx)
@@ -244,7 +237,7 @@ func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, res
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *branchResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform plan data into the model
@@ -253,7 +246,7 @@ func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(updateBranch(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(updateBranch(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -262,7 +255,7 @@ func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *branchResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform prior state data into the model
@@ -271,7 +264,7 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	err := deleteBranch(ctx, &data, r.client)
+	err := deleteBranch(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		return
 	}
@@ -281,7 +274,7 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
-func (r *BranchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *branchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	projectRef, id, diags := parseProjectScopedImportID(req.ID, "branch_id")
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
