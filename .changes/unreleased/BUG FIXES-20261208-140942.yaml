@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_project: Document that after import the next apply sends `database_password` to the API, so it should be set to the existing password'
+time: 2026-12-08T14:09:42.000000-05:00
+custom:
+    PR: "480"
