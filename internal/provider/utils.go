@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
+
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
@@ -65,7 +66,7 @@ func waitForProjectActive(ctx context.Context, projectRef string, client *api.Cl
 		}
 
 		status := string(httpResp.JSON200.Status)
-		tflog.Debug(ctx, "Waiting for project to become active", map[string]interface{}{
+		tflog.Debug(ctx, "Waiting for project to become active", map[string]any{
 			"project_ref": projectRef,
 			"status":      status,
 		})
@@ -145,7 +146,7 @@ func refreshBranchStatus(ctx context.Context, branchIDOrRef string, client *api.
 	}
 
 	status := string(httpResp.JSON200.Status)
-	tflog.Debug(ctx, "Waiting for branch to become active", map[string]interface{}{
+	tflog.Debug(ctx, "Waiting for branch to become active", map[string]any{
 		"branch_id_or_ref": branchIDOrRef,
 		"status":           status,
 	})

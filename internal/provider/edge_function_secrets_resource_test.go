@@ -16,8 +16,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/supabase/cli/pkg/api"
-	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 	"gopkg.in/h2non/gock.v1"
+
+	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
 type testAccSecret struct{ name, value string }
@@ -777,7 +778,7 @@ func TestAccEdgeFunctionSecretsResource_ImportThenRefresh(t *testing.T) {
 	defer gock.OffAll()
 
 	apiKeyPlain := "secret-api-key-123"
-	dbUrlPlain := "postgresql://user:pass@localhost:5432/db"
+	dbUrlPlain := "postgresql://user:pass@localhost:5432/db" //nolint:gosec
 
 	apiKeyDigest := computeSecretDigest(apiKeyPlain)
 	dbUrlDigest := computeSecretDigest(dbUrlPlain)

@@ -12,9 +12,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/supabase/cli/pkg/api"
+	"gopkg.in/h2non/gock.v1"
+
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
-	"gopkg.in/h2non/gock.v1"
 )
 
 func TestAccNetworkBansDataSource(t *testing.T) {

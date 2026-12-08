@@ -33,8 +33,9 @@ import (
 	"github.com/oapi-codegen/nullable"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/supabase/cli/pkg/api"
-	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 	"gopkg.in/h2non/gock.v1"
+
+	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
 var allServicesHealthy = []api.V1ServiceHealthResponse{
