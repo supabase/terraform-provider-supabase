@@ -11,18 +11,21 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var _ datasource.DataSource = &BranchDataSource{}
 
 func NewBranchDataSource() datasource.DataSource {
-	return &BranchDataSource{}
+	d := BranchDataSource{}
+	d.SetName("branch")
+	return &d
 }
 
 // BranchDataSource defines the data source implementation.
 type BranchDataSource struct {
-	client *api.ClientWithResponses
+	framework.DataSourceWithConfigure
 }
 
 // BranchDataSourceModel describes the data source data model.
@@ -30,10 +33,6 @@ type BranchDataSourceModel struct {
 	ProjectRef types.String `tfsdk:"project_ref"`
 	GitBranch  types.String `tfsdk:"git_branch"`
 	Id         types.String `tfsdk:"id"`
-}
-
-func (d *BranchDataSource) Metadata(ctx context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_branch"
 }
 
 func (d *BranchDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
@@ -71,12 +70,6 @@ func (d *BranchDataSource) Schema(ctx context.Context, req datasource.SchemaRequ
 	}
 }
 
-func (d *BranchDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		d.client = client
-	}
-}
-
 func (d *BranchDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var projectRef types.String
 
@@ -89,7 +82,7 @@ func (d *BranchDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 
 	// If applicable, this is a great opportunity to initialize any necessary
 	// provider client data and make a call using it.
-	httpResp, err := d.client.V1ListAllBranchesWithResponse(ctx, projectRef.ValueString())
+	httpResp, err := d.Client().V1ListAllBranchesWithResponse(ctx, projectRef.ValueString())
 	if err != nil {
 		msg := fmt.Sprintf("Unable to read branch, got error: %s", err)
 		resp.Diagnostics.AddError("Client Error", msg)
