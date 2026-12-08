@@ -494,7 +494,7 @@
               },
               "project_ref": {
                 "type": "string",
-                "description": "Project reference ID",
+                "description": "Project reference ID. Changing this forces a new resource to be created.",
                 "description_kind": "markdown",
                 "required": true
               },
