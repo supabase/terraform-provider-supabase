@@ -63,7 +63,7 @@ func (m ApiKeyDatabaseModel) AttributeTypes() map[string]attr.Type {
 	}
 }
 
-// APIKeysDataSourceModel describes the data source data model.
+// ApiKeyResourceModel describes the resource data model.
 type ApiKeyResourceModel struct {
 	ProjectRef        types.String `tfsdk:"project_ref"`
 	Name              types.String `tfsdk:"name"`
