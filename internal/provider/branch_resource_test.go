@@ -29,6 +29,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/supabase/cli/pkg/api"
+
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
