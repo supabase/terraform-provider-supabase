@@ -84,8 +84,8 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create: true,
-				CreateDescription: "Defaults to 5m"
+				Create:            true,
+				CreateDescription: "Defaults to 5m",
 			}),
 		},
 
