@@ -29,6 +29,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 var (
@@ -94,11 +95,13 @@ func (m localChecksumPlanModifier) PlanModifyString(ctx context.Context, req pla
 }
 
 func NewEdgeFunctionResource() resource.Resource {
-	return &EdgeFunctionResource{}
+	r := EdgeFunctionResource{}
+	r.SetName("edge_function")
+	return &r
 }
 
 type EdgeFunctionResource struct {
-	client *api.ClientWithResponses
+	framework.ResourceWithConfigure
 }
 
 type EdgeFunctionResourceModel struct {
@@ -142,10 +145,6 @@ func getPartPath(header textproto.MIMEHeader) string {
 		return ""
 	}
 	return params["filename"]
-}
-
-func (r *EdgeFunctionResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_edge_function"
 }
 
 func (r *EdgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -229,12 +228,6 @@ func (r *EdgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 	}
 }
 
-func (r *EdgeFunctionResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
 func (r *EdgeFunctionResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data EdgeFunctionResourceModel
 
@@ -243,7 +236,7 @@ func (r *EdgeFunctionResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
-	resp.Diagnostics.Append(deployEdgeFunction(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(deployEdgeFunction(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -263,7 +256,7 @@ func (r *EdgeFunctionResource) Read(ctx context.Context, req resource.ReadReques
 
 	tflog.Trace(ctx, "read edge function")
 
-	found, diags := readEdgeFunction(ctx, &data, r.client)
+	found, diags := readEdgeFunction(ctx, &data, r.Client())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -286,7 +279,7 @@ func (r *EdgeFunctionResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	resp.Diagnostics.Append(deployEdgeFunction(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(deployEdgeFunction(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -304,7 +297,7 @@ func (r *EdgeFunctionResource) Delete(ctx context.Context, req resource.DeleteRe
 		return
 	}
 
-	resp.Diagnostics.Append(deleteEdgeFunction(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(deleteEdgeFunction(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -338,7 +331,7 @@ func (r *EdgeFunctionResource) ImportState(ctx context.Context, req resource.Imp
 		Slug:       types.StringValue(slug),
 	}
 
-	httpResp, err := r.client.V1GetAFunctionWithResponse(ctx, projectRef, slug)
+	httpResp, err := r.Client().V1GetAFunctionWithResponse(ctx, projectRef, slug)
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error",
 			fmt.Sprintf("Unable to read edge function, got error: %s", err))
@@ -371,7 +364,7 @@ func (r *EdgeFunctionResource) ImportState(ctx context.Context, req resource.Imp
 	data.UpdatedAt = types.Int64Value(result.UpdatedAt)
 
 	outputDir := filepath.Join(".", "supabase", "functions", slug)
-	downloadDiags := downloadFunctionSource(ctx, &data, outputDir, r.client, result.EntrypointPath, result.ImportMapPath)
+	downloadDiags := downloadFunctionSource(ctx, &data, outputDir, r.Client(), result.EntrypointPath, result.ImportMapPath)
 	if downloadDiags.HasError() {
 		detail := "unknown error"
 		for _, d := range downloadDiags {
