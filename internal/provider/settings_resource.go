@@ -25,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -47,12 +48,14 @@ func isSslEnforcementUnsupported(body []byte) bool {
 }
 
 func NewSettingsResource() resource.Resource {
-	return &SettingsResource{}
+	r := SettingsResource{}
+	r.SetName("settings")
+	return &r
 }
 
 // SettingsResource defines the resource implementation.
 type SettingsResource struct {
-	client *api.ClientWithResponses
+	framework.ResourceWithConfigure
 }
 
 // SettingsResourceModel describes the resource data model.
@@ -67,10 +70,6 @@ type SettingsResourceModel struct {
 	SslEnforcement types.Bool           `tfsdk:"ssl_enforcement"`
 	Id             types.String         `tfsdk:"id"`
 	Timeouts       timeouts.Value       `tfsdk:"timeouts"`
-}
-
-func (r *SettingsResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_settings"
 }
 
 func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -159,12 +158,6 @@ func (r *SettingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	}
 }
 
-func (r *SettingsResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
 func (r *SettingsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data SettingsResourceModel
 
@@ -183,7 +176,7 @@ func (r *SettingsResource) Create(ctx context.Context, req resource.CreateReques
 	// All waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(createTimeout)
 	services := servicesForSettings(data, nil)
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.client, services, deadline)...)
+	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -191,22 +184,22 @@ func (r *SettingsResource) Create(ctx context.Context, req resource.CreateReques
 	// Initial settings are always created together with the project resource.
 	// We can simply apply partial updates here based on the given TF plan.
 	if !data.Database.IsNull() {
-		resp.Diagnostics.Append(updateDatabaseConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateDatabaseConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Network.IsNull() {
-		resp.Diagnostics.Append(updateNetworkConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateNetworkConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Api.IsNull() {
-		resp.Diagnostics.Append(updateApiConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateApiConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Auth.IsNull() {
-		resp.Diagnostics.Append(updateAuthConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateAuthConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Storage.IsNull() {
-		resp.Diagnostics.Append(updateStorageConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateStorageConfig(ctx, &data, r.Client())...)
 	}
 	if !data.SslEnforcement.IsNull() && !data.SslEnforcement.IsUnknown() {
-		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &data, r.client, services, deadline)...)
+		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &data, r.Client(), services, deadline)...)
 	}
 	// TODO: update all settings above concurrently
 	if resp.Diagnostics.HasError() {
@@ -264,22 +257,22 @@ func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 	// If an existing state has not been imported or created from a TF plan before,
 	// skip loading them because we are not interested in managing them through TF.
 	if !data.Database.IsNull() {
-		resp.Diagnostics.Append(readDatabaseConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(readDatabaseConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Network.IsNull() {
-		resp.Diagnostics.Append(readNetworkConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(readNetworkConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Api.IsNull() {
-		resp.Diagnostics.Append(readApiConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(readApiConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Auth.IsNull() {
-		resp.Diagnostics.Append(readAuthConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(readAuthConfig(ctx, &data, r.Client())...)
 	}
 	if !data.Storage.IsNull() {
-		resp.Diagnostics.Append(readStorageConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(readStorageConfig(ctx, &data, r.Client())...)
 	}
 	if !data.SslEnforcement.IsNull() {
-		resp.Diagnostics.Append(readSslEnforcementConfig(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(readSslEnforcementConfig(ctx, &data, r.Client())...)
 	}
 	// TODO: read all settings above concurrently
 	if resp.Diagnostics.HasError() {
@@ -316,7 +309,7 @@ func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateReques
 	// All waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(updateTimeout)
 	services := servicesForSettings(planData, &stateData)
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.client, services, deadline)...)
+	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.Client(), services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -324,22 +317,22 @@ func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateReques
 	// Only update settings that are present in the plan and have actually changed.
 	// This respects lifecycle.ignore_changes and avoids no-op API calls.
 	if !planData.Database.IsNull() && !planData.Database.Equal(stateData.Database) {
-		resp.Diagnostics.Append(updateDatabaseConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateDatabaseConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.Network.IsNull() && !planData.Network.Equal(stateData.Network) {
-		resp.Diagnostics.Append(updateNetworkConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateNetworkConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.Api.IsNull() && !planData.Api.Equal(stateData.Api) {
-		resp.Diagnostics.Append(updateApiConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateApiConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.Auth.IsNull() && !planData.Auth.Equal(stateData.Auth) {
-		resp.Diagnostics.Append(updateAuthConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateAuthConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.Storage.IsNull() && !planData.Storage.Equal(stateData.Storage) {
-		resp.Diagnostics.Append(updateStorageConfig(ctx, &planData, r.client)...)
+		resp.Diagnostics.Append(updateStorageConfig(ctx, &planData, r.Client())...)
 	}
 	if !planData.SslEnforcement.IsNull() && !planData.SslEnforcement.IsUnknown() && !planData.SslEnforcement.Equal(stateData.SslEnforcement) {
-		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &planData, r.client, services, deadline)...)
+		resp.Diagnostics.Append(updateSslEnforcementConfig(ctx, &planData, r.Client(), services, deadline)...)
 	}
 	// TODO: update all settings above concurrently
 	if resp.Diagnostics.HasError() {
@@ -375,12 +368,12 @@ func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportS
 
 	// Read all configs from API when importing so it's easier to pick
 	// individual fields to manage through TF.
-	resp.Diagnostics.Append(readDatabaseConfig(ctx, &data, r.client)...)
-	resp.Diagnostics.Append(readNetworkConfig(ctx, &data, r.client)...)
-	resp.Diagnostics.Append(readApiConfig(ctx, &data, r.client)...)
-	resp.Diagnostics.Append(readAuthConfig(ctx, &data, r.client)...)
-	resp.Diagnostics.Append(readStorageConfig(ctx, &data, r.client)...)
-	resp.Diagnostics.Append(readSslEnforcementConfig(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(readDatabaseConfig(ctx, &data, r.Client())...)
+	resp.Diagnostics.Append(readNetworkConfig(ctx, &data, r.Client())...)
+	resp.Diagnostics.Append(readApiConfig(ctx, &data, r.Client())...)
+	resp.Diagnostics.Append(readAuthConfig(ctx, &data, r.Client())...)
+	resp.Diagnostics.Append(readStorageConfig(ctx, &data, r.Client())...)
+	resp.Diagnostics.Append(readSslEnforcementConfig(ctx, &data, r.Client())...)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
