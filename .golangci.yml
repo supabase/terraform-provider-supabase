@@ -1,4 +1,7 @@
 version: "2"
+run:
+  tests: true
+  allow-parallel-runners: true
 linters:
   enable:
     - dupl
@@ -26,14 +29,6 @@ linters:
       threshold: 250
   exclusions:
     generated: lax
-    rules:
-      - text: 'ST1003:'
-        linters:
-          - staticcheck
-      - text: 'G101:'
-        linters:
-          - gosec
-        path: '_test\.go$'
     presets:
       - comments
       - common-false-positives
@@ -43,13 +38,19 @@ linters:
       - third_party$
       - builtin$
       - examples$
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
 formatters:
   enable:
     - gofmt
     - goimports
-  exclusions:
-    generated: lax
-    paths:
-      - third_party$
-      - builtin$
-      - examples$
+  settings:
+    gofmt:
+      simplify: true
+      rewrite-rules:
+        - pattern: interface{}
+          replacement: any
+    goimports:
+      local-prefixes:
+        - github.com/supabase/terraform-provider-supabase
