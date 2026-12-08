@@ -44,7 +44,7 @@ install: ## Install the provider into your Go bin directory, for Terraform dev_o
 #   make testacc TESTARGS='-run="TestAccBranchResource_|TestAccApiKeyResource_"'
 .PHONY: test
 test: ## Run all non-integration tests verbosely (set PARALLEL to change how many run at once, default 3)
-	TF_ACC=0 go test ./... -v -parallel $(PARALLEL) $(TESTARGS)
+	go test ./... -count=1 -v -parallel $(PARALLEL) $(TESTARGS)
 .PHONY: testacc
 testacc: ## Run all provider integration tests verbosely (set PARALLEL to change how many run at once, default 3)
 	TF_ACC=1 go test ./internal/provider/... -v -parallel $(PARALLEL) $(TESTARGS) -timeout 120m
