@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -27,12 +28,14 @@ var (
 )
 
 func NewBranchResource() resource.Resource {
-	return &BranchResource{}
+	r := BranchResource{}
+	r.SetName("branch")
+	return &r
 }
 
 // BranchResource defines the resource implementation.
 type BranchResource struct {
-	client *api.ClientWithResponses
+	framework.ResourceWithConfigure
 }
 
 type BranchDatabaseModel struct {
@@ -67,10 +70,6 @@ type BranchResourceModel struct {
 	Persistent       types.Bool   `tfsdk:"persistent"`
 	Database         types.Object `tfsdk:"database"`
 	Id               types.String `tfsdk:"id"`
-}
-
-func (r *BranchResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_branch"
 }
 
 func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -155,12 +154,6 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	}
 }
 
-func (r *BranchResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
 func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data BranchResourceModel
 
@@ -170,7 +163,7 @@ func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(createBranch(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(createBranch(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -192,7 +185,7 @@ func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	err := readBranch(ctx, &data, r.client)
+	err := readBranch(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "branch not found. Removing from state.")
 		resp.State.RemoveResource(ctx)
@@ -217,7 +210,7 @@ func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(updateBranch(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(updateBranch(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -235,7 +228,7 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	err := deleteBranch(ctx, &data, r.client)
+	err := deleteBranch(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		return
 	}
