@@ -60,7 +60,7 @@ resource "supabase_project" "production" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `database_password` (String, Sensitive) Password for the project database. Exactly one of `database_password` or `database_password_wo` must be set. This value is persisted in Terraform state in plaintext; prefer `database_password_wo` to keep it out of state. After import, the next apply sends this password to the API. Use the existing password to avoid disrupting clients.
+- `database_password` (String, Sensitive) Password for the project database. Exactly one of `database_password` or `database_password_wo` must be set. This value is persisted in Terraform state in plaintext; prefer `database_password_wo` to keep it out of state.
 - `database_password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only password for the project database. Use a stable, retrievable secret source, such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, which is what triggers a rotation.
 - `database_password_wo_version` (Number) Version counter for `database_password_wo`. Increment it to rotate the database password. A write-only value is absent from state, so this counter is what the provider compares to detect a rotation. Switching from `database_password` or applying write-only configuration after import sends the configured password to the API on the next apply. Use the existing password to avoid disrupting clients.
 - `force_destroy` (Boolean) When `true`, destroying a project that was recently created, restored, restarted or paused makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). Defaults to `false`, in which case destroy fails until the project is ready.
@@ -94,5 +94,10 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 #
 # - project_ref: Found in the Supabase dashboard under Project Settings -> General,
 #   or in the project's URL: https://supabase.com/dashboard/project/<project_ref>
+#
+# The API doesn't return the database password, so it isn't imported. The first
+# apply after import sends the configured `database_password` or
+# `database_password_wo` to the API. Set it to the project's existing password to
+# avoid disrupting clients.
 terraform import supabase_project.production <project_ref>
 ```

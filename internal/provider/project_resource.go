@@ -95,8 +95,7 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"database_password": schema.StringAttribute{
 				MarkdownDescription: "Password for the project database. Exactly one of `database_password` or " +
 					"`database_password_wo` must be set. This value is persisted in Terraform state in plaintext; " +
-					"prefer `database_password_wo` to keep it out of state. After import, the next apply sends this " +
-					"password to the API. Use the existing password to avoid disrupting clients.",
+					"prefer `database_password_wo` to keep it out of state.",
 				Optional:  true,
 				Sensitive: true,
 				Validators: []validator.String{
