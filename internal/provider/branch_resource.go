@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -61,12 +62,13 @@ func (m BranchDatabaseModel) AttributeTypes() map[string]attr.Type {
 
 // BranchResourceModel describes the resource data model.
 type BranchResourceModel struct {
-	GitBranch        types.String `tfsdk:"git_branch"`
-	ParentProjectRef types.String `tfsdk:"parent_project_ref"`
-	Region           types.String `tfsdk:"region"`
-	Persistent       types.Bool   `tfsdk:"persistent"`
-	Database         types.Object `tfsdk:"database"`
-	Id               types.String `tfsdk:"id"`
+	GitBranch        types.String   `tfsdk:"git_branch"`
+	ParentProjectRef types.String   `tfsdk:"parent_project_ref"`
+	Region           types.String   `tfsdk:"region"`
+	Persistent       types.Bool     `tfsdk:"persistent"`
+	Database         types.Object   `tfsdk:"database"`
+	Id               types.String   `tfsdk:"id"`
+	Timeouts         timeouts.Value `tfsdk:"timeouts"`
 }
 
 func (r *BranchResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -77,7 +79,15 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
 		MarkdownDescription: "Branch database resource.\n\n" +
-			"-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.",
+			"-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.\n\n" +
+			"Creating a branch waits until its database is healthy, which usually takes a few minutes. Set `timeouts.create` to change how long to wait (default `5m`).",
+
+		Blocks: map[string]schema.Block{
+			"timeouts": timeouts.Block(ctx, timeouts.Opts{
+				Create:            true,
+				CreateDescription: "Defaults to 5m",
+			}),
+		},
 
 		Attributes: map[string]schema.Attribute{
 			"git_branch": schema.StringAttribute{
@@ -170,13 +180,36 @@ func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
+	createTimeout, diags := data.Timeouts.Create(ctx, defaultWaitTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	resp.Diagnostics.Append(createBranch(ctx, &data, r.client)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// Write logs using the tflog package
-	// Documentation: https://terraform.io/plugin/log
+	// Set the id first so Terraform taints the branch if waiting for it fails.
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), data.Id)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// The API returns the branch before its database is provisioned, so wait for it and keep the details of the
+	// healthy branch.
+	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.client, createTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := setBranchDatabase(ctx, &data, branch); err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
+		return
+	}
+
 	tflog.Trace(ctx, "created a resource")
 
 	// Save data into Terraform state
@@ -268,7 +301,7 @@ func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	plan.GitBranch = types.StringPointerValue(httpResp.JSON200.GitBranch)
 	plan.Persistent = types.BoolValue(httpResp.JSON200.Persistent)
 	if err := readBranchDatabase(ctx, plan, client); err != nil {
-		tflog.Warn(ctx, fmt.Sprintf("Client Error: %s", err))
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
 	}
 	return nil
 }
@@ -313,16 +346,20 @@ func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client 
 	if httpResp.JSON200 == nil {
 		return fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
+	return setBranchDatabase(ctx, state, httpResp.JSON200)
+}
 
+// setBranchDatabase sets the database block of state from the branch details.
+func setBranchDatabase(ctx context.Context, state *BranchResourceModel, branch *api.BranchDetailResponse) error {
 	database := BranchDatabaseModel{
-		Id:        types.StringValue(httpResp.JSON200.Ref),
-		Host:      types.StringValue(httpResp.JSON200.DbHost),
-		Port:      types.Int64Value(int64(httpResp.JSON200.DbPort)),
-		User:      types.StringPointerValue(httpResp.JSON200.DbUser),
-		Password:  types.StringPointerValue(httpResp.JSON200.DbPass),
-		JwtSecret: types.StringPointerValue(httpResp.JSON200.JwtSecret),
-		Version:   types.StringValue(httpResp.JSON200.PostgresVersion),
-		Status:    types.StringValue(string(httpResp.JSON200.Status)),
+		Id:        types.StringValue(branch.Ref),
+		Host:      types.StringValue(branch.DbHost),
+		Port:      types.Int64Value(int64(branch.DbPort)),
+		User:      types.StringPointerValue(branch.DbUser),
+		Password:  types.StringPointerValue(branch.DbPass),
+		JwtSecret: types.StringPointerValue(branch.JwtSecret),
+		Version:   types.StringValue(branch.PostgresVersion),
+		Status:    types.StringValue(string(branch.Status)),
 	}
 	db, diags := types.ObjectValueFrom(ctx, database.AttributeTypes(), database)
 	state.Database = db
@@ -376,9 +413,6 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	// Update computed fields
 	plan.Id = types.StringValue(httpResp.JSON201.Id.String())
 	plan.Persistent = types.BoolValue(httpResp.JSON201.Persistent)
-	if err := readBranchDatabase(ctx, plan, client); err != nil {
-		tflog.Warn(ctx, fmt.Sprintf("Client Error: %s", err))
-	}
 	return nil
 }
 
