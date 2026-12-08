@@ -32,7 +32,7 @@ func (r *DataSourceWithConfigure) SetName(name string) {
 	r.name = name
 }
 
-// SetClient is used to inject a client into the resource. This is primarily used for
+// SetClient is used to inject a client into the data source. This is primarily used for
 // configuring test clients.
 func (r *DataSourceWithConfigure) SetClient(client *api.ClientWithResponses) {
 	r.client = client

@@ -38,7 +38,7 @@ func NewApiKeyResource() resource.Resource {
 	return &r
 }
 
-// APIKeysDataSource defines the data source implementation.
+// apiKeyResource defines the resource implementation.
 type apiKeyResource struct {
 	framework.ResourceWithConfigure
 }
