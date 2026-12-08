@@ -63,7 +63,7 @@ resource "supabase_settings" "production" {
 
 ### Required
 
-- `project_ref` (String) Project reference ID
+- `project_ref` (String) Project reference ID. Changing this forces a new resource to be created.
 
 ### Optional
 
