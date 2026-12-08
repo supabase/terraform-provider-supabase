@@ -89,8 +89,11 @@ func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaReques
 		},
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Project reference ID",
+				MarkdownDescription: "Project reference ID. Changing this forces a new resource to be created.",
 				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"database": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
