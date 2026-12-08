@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_branch: Wait for the branch to be healthy before saving state, so `database.status` and `database.version` are not stale after create, and add `timeouts.create` (default 5m)'
+time: 2026-12-07T22:05:13.942155-05:00
+custom:
+    PR: "473"
