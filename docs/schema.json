@@ -165,7 +165,7 @@
               },
               "parent_project_ref": {
                 "type": "string",
-                "description": "Parent project ref",
+                "description": "Parent project ref. Changing this forces a new resource to be created.",
                 "description_kind": "markdown",
                 "required": true
               },

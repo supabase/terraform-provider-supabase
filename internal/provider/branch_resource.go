@@ -95,8 +95,11 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Required:            true,
 			},
 			"parent_project_ref": schema.StringAttribute{
-				MarkdownDescription: "Parent project ref",
+				MarkdownDescription: "Parent project ref. Changing this forces a new resource to be created.",
 				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Database region",

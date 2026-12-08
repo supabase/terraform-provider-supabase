@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
@@ -445,5 +446,45 @@ func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
 	}
 	if got, want := resp.Diagnostics.Errors()[0].Detail(), "unable to read branch database, got status 403"; !strings.Contains(got, want) {
 		t.Errorf("error = %q, want it to contain %q", got, want)
+	}
+}
+
+func TestBranchResource_ParentProjectRefRequiresReplace(t *testing.T) {
+	t.Parallel()
+	s := testResourceSchema(t, NewBranchResource())
+	attribute, ok := s.Attributes["parent_project_ref"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("parent_project_ref is not a string attribute")
+	}
+
+	testCases := map[string]struct {
+		state, plan string
+		want        bool
+	}{
+		"unchanged":        {state: testProjectRef, plan: testProjectRef},
+		"different parent": {state: testProjectRef, plan: testBranchRef, want: true},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			req := planmodifier.StringRequest{
+				Path:       path.Root("parent_project_ref"),
+				StateValue: types.StringValue(tc.state),
+				PlanValue:  types.StringValue(tc.plan),
+				State:      tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{"parent_project_ref": tc.state, "id": testBranchUUID})},
+				Plan:       tfsdk.Plan{Schema: s, Raw: testObjectValue(t, s, map[string]string{"parent_project_ref": tc.plan, "id": testBranchUUID})},
+			}
+			resp := &planmodifier.StringResponse{PlanValue: req.PlanValue}
+			for _, m := range attribute.PlanModifiers {
+				m.PlanModifyString(t.Context(), req, resp)
+			}
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected error: %v", resp.Diagnostics)
+			}
+			if resp.RequiresReplace != tc.want {
+				t.Fatalf("RequiresReplace = %v, want %v", resp.RequiresReplace, tc.want)
+			}
+		})
 	}
 }
