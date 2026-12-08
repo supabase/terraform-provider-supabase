@@ -1,5 +1,0 @@
-kind: BUG FIXES
-body: 'resource/supabase_apikey: Replace the key when `project_ref` changes, instead of an in-place update that failed against the new project'
-time: 2026-12-08T11:31:23.000000-05:00
-custom:
-    PR: "476"
