@@ -15,7 +15,7 @@ type DataSourceWithConfigure struct {
 }
 
 func (r *DataSourceWithConfigure) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
-	if c, ok := client.ExtractClient(req.ProviderData, &resp.Diagnostics); ok && r.client == nil {
+	if c, ok := client.ExtractClient(req.ProviderData, &resp.Diagnostics); ok {
 		r.client = c
 	}
 }

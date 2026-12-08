@@ -15,7 +15,7 @@ type ResourceWithConfigure struct {
 }
 
 func (r *ResourceWithConfigure) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if c, ok := client.ExtractClient(req.ProviderData, &resp.Diagnostics); ok && r.client == nil {
+	if c, ok := client.ExtractClient(req.ProviderData, &resp.Diagnostics); ok {
 		r.client = c
 	}
 }
