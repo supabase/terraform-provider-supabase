@@ -156,6 +156,39 @@ func refreshBranchStatus(ctx context.Context, branchIDOrRef string, client *api.
 	return httpResp.JSON200, status, nil
 }
 
+// checkProjectExists returns an errs.NotFoundErr when projectRef is neither a project nor a branch.
+// Branch refs return 404 on the projects endpoint, so a 404 there is confirmed against the branches endpoint.
+//
+// Project deletion is asynchronous. Once it completes, the project stays deleted and every endpoint for its ref
+// returns 404, however long ago it was deleted. In the short window after the delete request, while the project
+// is going down, the API can already return 403 for the project. That 403 is reported as an error rather than
+// as not found, because it can't be told apart from a real permissions problem, and treating it as gone would
+// silently drop the resource from state. The next refresh after the deletion completes removes it.
+func checkProjectExists(ctx context.Context, projectRef string, client *api.ClientWithResponses) error {
+	projectResp, err := client.V1GetProjectWithResponse(ctx, projectRef)
+	if err != nil {
+		return fmt.Errorf("unable to read project, got error: %w", err)
+	}
+	if projectResp.StatusCode() != http.StatusNotFound {
+		if projectResp.JSON200 == nil {
+			return fmt.Errorf("unable to read project, got status %d: %s", projectResp.StatusCode(), projectResp.Body)
+		}
+		return nil
+	}
+	branchResp, err := client.V1GetABranchConfigWithResponse(ctx, projectRef)
+	if err != nil {
+		return fmt.Errorf("unable to read project, got status 404 from the projects endpoint and error from the branches endpoint: %w", err)
+	}
+	if branchResp.StatusCode() == http.StatusNotFound {
+		return errs.NewNotFoundErr("project", projectRef)
+	}
+	if branchResp.JSON200 == nil {
+		return fmt.Errorf("unable to read project, got status 404 from the projects endpoint and status %d from the branches endpoint: %s",
+			branchResp.StatusCode(), branchResp.Body)
+	}
+	return nil
+}
+
 const (
 	waitForServicesStatusDone    = "WAIT_FOR_SERVICES_STATUS_DONE"
 	waitForServicesStatusPending = "WAIT_FOR_SERVICES_STATUS_PENDING"
