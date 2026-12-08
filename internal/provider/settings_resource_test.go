@@ -1871,7 +1871,7 @@ func TestSettingsResource_Read(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := new(SettingsResource)
+			r := new(settingsResource)
 			r.SetClient(newSettingsReadClient(t, tc.routes))
 			s := testResourceSchema(t, r)
 			attrs := map[string]string{"id": tc.ref, "project_ref": tc.ref}
@@ -1949,7 +1949,7 @@ func TestSettingsResource_ImportState(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := new(SettingsResource)
+			r := new(settingsResource)
 			r.SetClient(newSettingsReadClient(t, tc.routes))
 			s := testResourceSchema(t, r)
 			resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(t.Context()), nil)}}

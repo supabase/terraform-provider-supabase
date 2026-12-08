@@ -38,18 +38,18 @@ const (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &ProjectResource{}
-	_ resource.ResourceWithImportState = &ProjectResource{}
+	_ resource.Resource                = &projectResource{}
+	_ resource.ResourceWithImportState = &projectResource{}
 )
 
 func NewProjectResource() resource.Resource {
-	r := ProjectResource{}
+	r := projectResource{}
 	r.SetName("project")
 	return &r
 }
 
-// ProjectResource defines the resource implementation.
-type ProjectResource struct {
+// projectResource defines the resource implementation.
+type projectResource struct {
 	framework.ResourceWithConfigure
 
 	// deleteRetryInterval overrides defaultDeleteRetryInterval. It is only set by tests.
@@ -71,7 +71,7 @@ type ProjectResourceModel struct {
 	Timeouts                  timeouts.Value `tfsdk:"timeouts"`
 }
 
-func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Project resource",
 
@@ -193,7 +193,7 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 	}
 }
 
-func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform plan data into the model
@@ -246,7 +246,7 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform prior state data into the model
@@ -273,7 +273,7 @@ func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, re
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state ProjectResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -323,7 +323,7 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform prior state data into the model
@@ -359,14 +359,14 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	tflog.Trace(ctx, "delete project")
 }
 
-func (r *ProjectResource) retryInterval() time.Duration {
+func (r *projectResource) retryInterval() time.Duration {
 	if r.deleteRetryInterval > 0 {
 		return r.deleteRetryInterval
 	}
 	return defaultDeleteRetryInterval
 }
 
-func (r *ProjectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 

@@ -73,8 +73,8 @@ Follow `third_party_auth_resource.go`:
 - Interface assertions at the top of the file, one per interface implemented:
   ```go
   var (
-      _ resource.Resource                = &ThirdPartyAuthResource{}
-      _ resource.ResourceWithImportState = &ThirdPartyAuthResource{}
+      _ resource.Resource                = &thirdPartyAuthResource{}
+      _ resource.ResourceWithImportState = &thirdPartyAuthResource{}
   )
   ```
 - Embed `framework.ResourceWithConfigure` (data sources: `framework.DataSourceWithConfigure`) instead of writing `Configure` and `Metadata`. Call `SetName("<name>")` in the constructor, which gives the type name `supabase_<name>`, and read the client with `r.Client()`.

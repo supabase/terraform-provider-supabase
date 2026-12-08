@@ -24,18 +24,18 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &BranchResource{}
-	_ resource.ResourceWithImportState = &BranchResource{}
+	_ resource.Resource                = &branchResource{}
+	_ resource.ResourceWithImportState = &branchResource{}
 )
 
 func NewBranchResource() resource.Resource {
-	r := BranchResource{}
+	r := branchResource{}
 	r.SetName("branch")
 	return &r
 }
 
-// BranchResource defines the resource implementation.
-type BranchResource struct {
+// branchResource defines the resource implementation.
+type branchResource struct {
 	framework.ResourceWithConfigure
 }
 
@@ -74,7 +74,7 @@ type BranchResourceModel struct {
 	Timeouts         timeouts.Value `tfsdk:"timeouts"`
 }
 
-func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
 		MarkdownDescription: "Branch database resource.\n\n" +
@@ -167,7 +167,7 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	}
 }
 
-func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform plan data into the model
@@ -212,7 +212,7 @@ func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *branchResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform prior state data into the model
@@ -237,7 +237,7 @@ func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, res
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *branchResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform plan data into the model
@@ -255,7 +255,7 @@ func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *branchResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform prior state data into the model
@@ -274,7 +274,7 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
-func (r *BranchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *branchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	projectRef, id, diags := parseProjectScopedImportID(req.ID, "branch_id")
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {

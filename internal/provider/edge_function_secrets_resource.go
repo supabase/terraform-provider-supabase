@@ -23,8 +23,8 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &EdgeFunctionSecretsResource{}
-	_ resource.ResourceWithImportState = &EdgeFunctionSecretsResource{}
+	_ resource.Resource                = &edgeFunctionSecretsResource{}
+	_ resource.ResourceWithImportState = &edgeFunctionSecretsResource{}
 )
 
 const supabasePrefix = "SUPABASE_"
@@ -89,12 +89,12 @@ func (m secretDigestsPlanModifier) PlanModifyMap(ctx context.Context, req planmo
 }
 
 func NewEdgeFunctionSecretsResource() resource.Resource {
-	r := EdgeFunctionSecretsResource{}
+	r := edgeFunctionSecretsResource{}
 	r.SetName("edge_function_secrets")
 	return &r
 }
 
-type EdgeFunctionSecretsResource struct {
+type edgeFunctionSecretsResource struct {
 	framework.ResourceWithConfigure
 }
 
@@ -117,7 +117,7 @@ type EdgeFunctionSecretsResourceModel struct {
 	Id            types.String `tfsdk:"id"`
 }
 
-func (r *EdgeFunctionSecretsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *edgeFunctionSecretsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Edge function secrets resource - manages multiple secrets for edge functions",
 		Attributes: map[string]schema.Attribute{
@@ -164,7 +164,7 @@ func (r *EdgeFunctionSecretsResource) Schema(ctx context.Context, req resource.S
 	}
 }
 
-func (r *EdgeFunctionSecretsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *edgeFunctionSecretsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data EdgeFunctionSecretsResourceModel
 
 	// Read Terraform plan data into the model
@@ -186,7 +186,7 @@ func (r *EdgeFunctionSecretsResource) Create(ctx context.Context, req resource.C
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *EdgeFunctionSecretsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *edgeFunctionSecretsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data EdgeFunctionSecretsResourceModel
 
 	// Read Terraform state data into the model
@@ -215,7 +215,7 @@ func (r *EdgeFunctionSecretsResource) Read(ctx context.Context, req resource.Rea
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *EdgeFunctionSecretsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *edgeFunctionSecretsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan EdgeFunctionSecretsResourceModel
 	var state EdgeFunctionSecretsResourceModel
 
@@ -276,7 +276,7 @@ func (r *EdgeFunctionSecretsResource) Update(ctx context.Context, req resource.U
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-func (r *EdgeFunctionSecretsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *edgeFunctionSecretsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data EdgeFunctionSecretsResourceModel
 
 	// Read Terraform state data into the model
@@ -309,7 +309,7 @@ func (r *EdgeFunctionSecretsResource) Delete(ctx context.Context, req resource.D
 	tflog.Trace(ctx, "deleted edge function secrets")
 }
 
-func (r *EdgeFunctionSecretsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *edgeFunctionSecretsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resp.Diagnostics.AddWarning(
 		"Secret Values Not Returned",
 		"The Supabase management API only returns SHA-256 hashes of secret values. "+

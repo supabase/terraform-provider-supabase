@@ -31,9 +31,9 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &SettingsResource{}
-	_ resource.ResourceWithImportState = &SettingsResource{}
-	_ resource.ResourceWithModifyPlan  = &SettingsResource{}
+	_ resource.Resource                = &settingsResource{}
+	_ resource.ResourceWithImportState = &settingsResource{}
+	_ resource.ResourceWithModifyPlan  = &settingsResource{}
 )
 
 // Backend returns this 400 body fragment for unsupported projects.
@@ -49,13 +49,13 @@ func isSslEnforcementUnsupported(body []byte) bool {
 }
 
 func NewSettingsResource() resource.Resource {
-	r := SettingsResource{}
+	r := settingsResource{}
 	r.SetName("settings")
 	return &r
 }
 
-// SettingsResource defines the resource implementation.
-type SettingsResource struct {
+// settingsResource defines the resource implementation.
+type settingsResource struct {
 	framework.ResourceWithConfigure
 }
 
@@ -73,7 +73,7 @@ type SettingsResourceModel struct {
 	Timeouts       timeouts.Value       `tfsdk:"timeouts"`
 }
 
-func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
 		MarkdownDescription: "Settings resource.\n\n" +
@@ -149,7 +149,7 @@ func (r *SettingsResource) Schema(ctx context.Context, req resource.SchemaReques
 
 // ModifyPlan warns when read-only storage keys are set in configuration, since
 // they are managed by Supabase and cannot be changed through this resource.
-func (r *SettingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
 	}
@@ -162,7 +162,7 @@ func (r *SettingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	}
 }
 
-func (r *SettingsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *settingsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data SettingsResourceModel
 
 	// Read Terraform plan data into the model
@@ -249,7 +249,7 @@ func servicesForSettings(plan SettingsResourceModel, state *SettingsResourceMode
 	return services
 }
 
-func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *settingsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data SettingsResourceModel
 
 	// Read Terraform prior state data into the model
@@ -302,7 +302,7 @@ func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *settingsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var planData, stateData SettingsResourceModel
 
 	// Read Terraform plan data into the model
@@ -360,7 +360,7 @@ func (r *SettingsResource) Update(ctx context.Context, req resource.UpdateReques
 	resp.Diagnostics.Append(resp.State.Set(ctx, &planData)...)
 }
 
-func (r *SettingsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *settingsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data SettingsResourceModel
 
 	// Read Terraform prior state data into the model
@@ -372,7 +372,7 @@ func (r *SettingsResource) Delete(ctx context.Context, req resource.DeleteReques
 	// Simply fallthrough since there is no API to delete / reset settings.
 }
 
-func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *settingsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	data := SettingsResourceModel{
 		Id: types.StringValue(req.ID),
 		Timeouts: timeouts.Value{
