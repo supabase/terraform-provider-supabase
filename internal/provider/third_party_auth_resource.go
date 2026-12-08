@@ -25,6 +25,7 @@ import (
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/jsonvalue"
 	"github.com/supabase/terraform-provider-supabase/internal/planmodifiers"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
@@ -37,11 +38,13 @@ var (
 )
 
 func NewThirdPartyAuthResource() resource.Resource {
-	return &ThirdPartyAuthResource{}
+	r := ThirdPartyAuthResource{}
+	r.SetName("third_party_auth")
+	return &r
 }
 
 type ThirdPartyAuthResource struct {
-	client *api.ClientWithResponses
+	framework.ResourceWithConfigure
 }
 
 type ThirdPartyAuthResourceModel struct {
@@ -83,10 +86,6 @@ func (v publicJWKSValidator) ValidateString(_ context.Context, req validator.Str
 	if err := validatePublicJWKS([]byte(req.ConfigValue.ValueString())); err != nil {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid Public JWKS", err.Error())
 	}
-}
-
-func (r *ThirdPartyAuthResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_third_party_auth"
 }
 
 func (r *ThirdPartyAuthResource) ConfigValidators(ctx context.Context) []resource.ConfigValidator {
@@ -205,12 +204,6 @@ func (r *ThirdPartyAuthResource) Schema(ctx context.Context, req resource.Schema
 	}
 }
 
-func (r *ThirdPartyAuthResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
 func (r *ThirdPartyAuthResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data ThirdPartyAuthResourceModel
 
@@ -227,17 +220,17 @@ func (r *ThirdPartyAuthResource) Create(ctx context.Context, req resource.Create
 
 	// Both waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(createTimeout)
-	resp.Diagnostics.Append(waitForProjectActive(ctx, data.ProjectRef.ValueString(), r.client, time.Until(deadline))...)
+	resp.Diagnostics.Append(waitForProjectActive(ctx, data.ProjectRef.ValueString(), r.Client(), time.Until(deadline))...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	resp.Diagnostics.Append(waitForAuthServiceActive(ctx, data.ProjectRef.ValueString(), r.client, time.Until(deadline))...)
+	resp.Diagnostics.Append(waitForAuthServiceActive(ctx, data.ProjectRef.ValueString(), r.Client(), time.Until(deadline))...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	if err := createThirdPartyAuth(ctx, &data, r.client); err != nil {
+	if err := createThirdPartyAuth(ctx, &data, r.Client()); err != nil {
 		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
@@ -255,7 +248,7 @@ func (r *ThirdPartyAuthResource) Read(ctx context.Context, req resource.ReadRequ
 		return
 	}
 
-	err := readThirdPartyAuth(ctx, &data, r.client)
+	err := readThirdPartyAuth(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "third-party auth integration not found, removing it from state")
 		resp.State.RemoveResource(ctx)
@@ -314,7 +307,7 @@ func (r *ThirdPartyAuthResource) Delete(ctx context.Context, req resource.Delete
 		return
 	}
 
-	if err := deleteThirdPartyAuth(ctx, &data, r.client); err != nil {
+	if err := deleteThirdPartyAuth(ctx, &data, r.Client()); err != nil {
 		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
