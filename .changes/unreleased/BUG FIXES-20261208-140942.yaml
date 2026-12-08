@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_project: Document in the Import section that the first apply after import sends the configured database password to the API'
+time: 2026-12-08T14:09:42.000000-05:00
+custom:
+    PR: "480"

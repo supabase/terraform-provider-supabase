@@ -6,15 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -144,6 +151,7 @@ func TestAccSettingsResource_basic(t *testing.T) {
 	projectResourceName := "supabase_project.test"
 	resourceName := "supabase_settings.test"
 	projectName := acctest.RandomName()
+	var projectRef string
 
 	api := map[string]any{"db_schema": "public,storage", "max_rows": 1000}
 	auth := map[string]any{"site_url": "http://localhost:3000", "mailer_otp_exp": 3600}
@@ -166,6 +174,14 @@ func TestAccSettingsResource_basic(t *testing.T) {
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
 					},
+				},
+				Check: func(s *terraform.State) error {
+					rs, ok := s.RootModule().Resources[resourceName]
+					if !ok {
+						return fmt.Errorf("resource %s not found in state", resourceName)
+					}
+					projectRef = rs.Primary.ID
+					return nil
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.CompareValuePairs(
@@ -208,8 +224,67 @@ func TestAccSettingsResource_basic(t *testing.T) {
 					return nil
 				},
 			},
+			// After the project is deleted outside Terraform, Read removes the settings
+			// from state, so Terraform plans to create them again with the project.
+			{
+				PreConfig:       func() { testAccDeleteProject(t, projectRef) },
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigVariables: vars,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
 		},
 	})
+}
+
+// testAccDeleteProject deletes a project outside Terraform and waits until the
+// API reports it as gone, so the next refresh sees a 404.
+//
+// Deletion is asynchronous. While the project is going down, the projects
+// endpoint can already return 404 while other endpoints for the project return
+// 403. Only once the deletion completes do they all return 404, so this waits
+// for a settings endpoint to return 404 as well.
+func testAccDeleteProject(t *testing.T, projectRef string) {
+	t.Helper()
+	client, err := sweeperClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.V1DeleteAProjectWithResponse(t.Context(), projectRef)
+	if err != nil {
+		t.Fatalf("deleting the project outside Terraform: %v", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		t.Fatalf("deleting the project outside Terraform: got status %d: %s", resp.StatusCode(), resp.Body)
+	}
+	const timeout = 10 * time.Minute
+	var last string
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(10 * time.Second) {
+		projectResp, err := client.V1GetProjectWithResponse(t.Context(), projectRef)
+		if err != nil {
+			last = fmt.Sprintf("project: %v", err)
+			continue
+		}
+		if projectResp.StatusCode() != http.StatusNotFound {
+			last = fmt.Sprintf("project: status %d", projectResp.StatusCode())
+			continue
+		}
+		configResp, err := client.V1GetPostgresConfigWithResponse(t.Context(), projectRef)
+		if err != nil {
+			last = fmt.Sprintf("postgres config: %v", err)
+			continue
+		}
+		if configResp.StatusCode() == http.StatusNotFound {
+			return
+		}
+		last = fmt.Sprintf("postgres config: status %d", configResp.StatusCode())
+	}
+	t.Fatalf("project %s was not fully deleted %s after the delete request, last check got %s", projectRef, timeout, last)
 }
 
 func TestAccSettingsResource_update(t *testing.T) {
@@ -1097,6 +1172,20 @@ func TestAccSettingsResource_SslEnforcementCapabilityGatedImport(t *testing.T) {
 		Get(sslEnforcementApiPath).
 		Reply(http.StatusBadRequest).
 		BodyString(`"not allowed to configure SSL enforcements"`)
+	// With no settings managed, every refresh and the import check that the
+	// project exists. Matching the exact path leaves the mocks above for the
+	// project's settings endpoints.
+	gock.New(defaultApiEndpoint).
+		Get(projectApiPath).
+		AddMatcher(func(req *http.Request, _ *gock.Request) (bool, error) {
+			return req.URL.Path == projectApiPath, nil
+		}).
+		Persist().
+		Reply(http.StatusOK).
+		JSON(api.V1ProjectWithDatabaseResponse{
+			Id:     testProjectRef,
+			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+		})
 
 	var minimalConfig = fmt.Sprintf(`
 resource "supabase_settings" "test" {
@@ -1599,5 +1688,306 @@ resource "supabase_settings" "test" {
 
 	if !gock.IsDone() {
 		t.Fatalf("unconsumed mocks: %v", gock.Pending())
+	}
+}
+
+// settingsReadReply is the canned response for one route of newSettingsReadClient.
+type settingsReadReply struct {
+	status int
+	body   string
+}
+
+// newSettingsReadClient serves routes, keyed by "METHOD path". It fails the test on any other request, and on any
+// route that was never requested.
+func newSettingsReadClient(t *testing.T, routes map[string]settingsReadReply) *api.ClientWithResponses {
+	t.Helper()
+	var mu sync.Mutex
+	hit := map[string]bool{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Method + " " + r.URL.Path
+		reply, ok := routes[key]
+		if !ok {
+			t.Errorf("unexpected request %s", key)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		mu.Lock()
+		hit[key] = true
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(reply.status)
+		_, _ = w.Write([]byte(reply.body))
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		for key := range routes {
+			if !hit[key] {
+				t.Errorf("expected request %s was not made", key)
+			}
+		}
+	})
+	client, err := api.NewClientWithResponses(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+var (
+	settingsNotFound      = settingsReadReply{http.StatusNotFound, `{"message":"not found"}`}
+	settingsForbidden     = settingsReadReply{http.StatusForbidden, `{"message":"forbidden"}`}
+	settingsActiveProject = settingsReadReply{http.StatusOK, fmt.Sprintf(`{"id":%q,"ref":%q,"status":"ACTIVE_HEALTHY"}`, testProjectRef, testProjectRef)}
+	settingsActiveBranch  = settingsReadReply{http.StatusOK, fmt.Sprintf(`{"ref":%q,"status":"ACTIVE_HEALTHY"}`, testBranchRef)}
+)
+
+func TestSettingsResource_Read(t *testing.T) {
+	t.Parallel()
+
+	const database = `{"max_connections":100}`
+	const apiSettings = `{"max_rows":1000}`
+
+	testCases := map[string]struct {
+		ref          string
+		state        map[string]string
+		routes       map[string]settingsReadReply
+		wantRemoved  bool
+		want         map[string]string
+		wantWarnings []string
+		wantError    string
+	}{
+		"healthy refresh makes no project lookup": {
+			ref:   testProjectRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + dbConfigApiPath: {http.StatusOK, `{"max_connections":200}`},
+			},
+			want: map[string]string{"database": `{"max_connections":200}`},
+		},
+		"healthy branch refresh makes no lookup": {
+			ref:   testBranchRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + branchProjectApiPath + "/config/database/postgres": {http.StatusOK, `{"max_connections":200}`},
+			},
+			want: map[string]string{"database": `{"max_connections":200}`},
+		},
+		"deleted project is removed from state": {
+			ref:   testProjectRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + dbConfigApiPath:             settingsNotFound,
+				"GET " + projectApiPath:              settingsNotFound,
+				"GET /v1/branches/" + testProjectRef: settingsNotFound,
+			},
+			wantRemoved: true,
+		},
+		"deleted project with no managed settings is removed from state": {
+			ref: testProjectRef,
+			routes: map[string]settingsReadReply{
+				"GET " + projectApiPath:              settingsNotFound,
+				"GET /v1/branches/" + testProjectRef: settingsNotFound,
+			},
+			wantRemoved: true,
+		},
+		"existing project with no managed settings is kept": {
+			ref: testProjectRef,
+			routes: map[string]settingsReadReply{
+				"GET " + projectApiPath: settingsActiveProject,
+			},
+			want: map[string]string{"database": ""},
+		},
+		"endpoint 404 keeps the attribute and warns": {
+			ref:   testProjectRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + dbConfigApiPath: settingsNotFound,
+				"GET " + projectApiPath:  settingsActiveProject,
+			},
+			want:         map[string]string{"database": database},
+			wantWarnings: []string{"GET " + dbConfigApiPath + " returned status 404"},
+		},
+		"endpoint 406 keeps the attribute and warns": {
+			ref:   testProjectRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + dbConfigApiPath: {http.StatusNotAcceptable, `{"message":"not acceptable"}`},
+				"GET " + projectApiPath:  settingsActiveProject,
+			},
+			want:         map[string]string{"database": database},
+			wantWarnings: []string{"GET " + dbConfigApiPath + " returned status 406"},
+		},
+		"only the unavailable attribute warns": {
+			ref:   testProjectRef,
+			state: map[string]string{"database": database, "api": apiSettings},
+			routes: map[string]settingsReadReply{
+				"GET " + dbConfigApiPath:  {http.StatusOK, `{"max_connections":200}`},
+				"GET " + postgrestApiPath: settingsNotFound,
+				"GET " + projectApiPath:   settingsActiveProject,
+			},
+			want:         map[string]string{"database": `{"max_connections":200}`, "api": apiSettings},
+			wantWarnings: []string{"GET " + postgrestApiPath + " returned status 404"},
+		},
+		"branch ref with an unavailable endpoint is kept and warns": {
+			ref:   testBranchRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + branchProjectApiPath + "/config/database/postgres": settingsNotFound,
+				"GET " + branchProjectApiPath:                               settingsNotFound,
+				"GET " + branchRefApiPath:                                   settingsActiveBranch,
+			},
+			want:         map[string]string{"database": database},
+			wantWarnings: []string{"GET " + branchProjectApiPath + "/config/database/postgres returned status 404"},
+		},
+		"project lookup failure is an error": {
+			ref:   testProjectRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + dbConfigApiPath: settingsNotFound,
+				// A 403 is not retried, which keeps the test fast.
+				"GET " + projectApiPath: settingsForbidden,
+			},
+			wantError: "unable to read project, got status 403",
+		},
+		"branch lookup failure is an error about the project": {
+			ref:   testProjectRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + dbConfigApiPath:             settingsNotFound,
+				"GET " + projectApiPath:              settingsNotFound,
+				"GET /v1/branches/" + testProjectRef: settingsForbidden,
+			},
+			wantError: "unable to read project, got status 404 from the projects endpoint and status 403 from the branches endpoint",
+		},
+		"settings errors are reported without a lookup": {
+			ref:   testProjectRef,
+			state: map[string]string{"database": database},
+			routes: map[string]settingsReadReply{
+				"GET " + dbConfigApiPath: settingsForbidden,
+			},
+			wantError: "Unable to read database settings, got status 403",
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := new(SettingsResource{client: newSettingsReadClient(t, tc.routes)})
+			s := testResourceSchema(t, r)
+			attrs := map[string]string{"id": tc.ref, "project_ref": tc.ref}
+			maps.Copy(attrs, tc.state)
+			prior := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, attrs)}
+			resp := &fwresource.ReadResponse{State: prior}
+			r.Read(t.Context(), fwresource.ReadRequest{State: prior}, resp)
+
+			if tc.wantError != "" {
+				if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), tc.wantError) {
+					t.Fatalf("diagnostics = %v, want an error containing %q", resp.Diagnostics, tc.wantError)
+				}
+				return
+			}
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected error: %v", resp.Diagnostics)
+			}
+			if got := resp.State.Raw.IsNull(); got != tc.wantRemoved {
+				t.Fatalf("state removed = %v, want %v", got, tc.wantRemoved)
+			}
+			warnings := resp.Diagnostics.Warnings()
+			if len(warnings) != len(tc.wantWarnings) {
+				t.Fatalf("warnings = %v, want %d", warnings, len(tc.wantWarnings))
+			}
+			for i, want := range tc.wantWarnings {
+				if !strings.Contains(warnings[i].Detail(), want) {
+					t.Errorf("warning %d = %q, want it to contain %q", i, warnings[i].Detail(), want)
+				}
+			}
+			if tc.wantRemoved {
+				return
+			}
+			var got SettingsResourceModel
+			resp.Diagnostics.Append(resp.State.Get(t.Context(), &got)...)
+			values := map[string]jsontypes.Normalized{"database": got.Database, "api": got.Api}
+			for attr, want := range tc.want {
+				if v := values[attr]; v.ValueString() != want {
+					t.Errorf("%s = %q, want %q", attr, v.ValueString(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestSettingsResource_ImportState(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		routes       map[string]settingsReadReply
+		wantDatabase string
+		wantStorage  bool
+	}{
+		// ImportState leaves the state with only an ID, so the Read that Terraform runs next removes it and
+		// Terraform reports that the object does not exist.
+		"deleted project reads no settings": {
+			routes: map[string]settingsReadReply{
+				"GET " + projectApiPath:              settingsNotFound,
+				"GET /v1/branches/" + testProjectRef: settingsNotFound,
+			},
+		},
+		"unavailable endpoint is left out without a warning": {
+			routes: map[string]settingsReadReply{
+				"GET " + projectApiPath:             settingsActiveProject,
+				"GET " + dbConfigApiPath:            {http.StatusOK, `{"max_connections":100}`},
+				"GET " + networkRestrictionsApiPath: {http.StatusOK, `{"config":{}}`},
+				"GET " + postgrestApiPath:           {http.StatusOK, `{"db_schema":"public","max_rows":1000,"db_extra_search_path":"","db_pool":null}`},
+				"GET " + authConfigApiPath:          {http.StatusOK, `{"site_url":"http://localhost:3000"}`},
+				"GET " + storageConfigApiPath:       settingsNotFound,
+				"GET " + sslEnforcementApiPath:      {http.StatusOK, `{"currentConfig":{"database":true},"appliedSuccessfully":true}`},
+			},
+			wantDatabase: `{"max_connections":100}`,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := new(SettingsResource{client: newSettingsReadClient(t, tc.routes)})
+			s := testResourceSchema(t, r)
+			resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(t.Context()), nil)}}
+			r.ImportState(t.Context(), fwresource.ImportStateRequest{ID: testProjectRef}, resp)
+
+			if len(resp.Diagnostics) != 0 {
+				t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+			}
+			var got SettingsResourceModel
+			resp.Diagnostics.Append(resp.State.Get(t.Context(), &got)...)
+			if got.Id.ValueString() != testProjectRef {
+				t.Errorf("id = %q, want %q", got.Id.ValueString(), testProjectRef)
+			}
+			if got.Database.ValueString() != tc.wantDatabase {
+				t.Errorf("database = %q, want %q", got.Database.ValueString(), tc.wantDatabase)
+			}
+			if !got.Storage.IsNull() {
+				t.Errorf("storage = %q, want null", got.Storage.ValueString())
+			}
+		})
+	}
+}
+
+func TestUpdateStorageConfigUnavailableReadBack(t *testing.T) {
+	t.Parallel()
+
+	const storage = `{"fileSizeLimit":52428800}`
+	client := newSettingsReadClient(t, map[string]settingsReadReply{
+		"PATCH " + storageConfigApiPath: {http.StatusOK, ``},
+		"GET " + storageConfigApiPath:   settingsNotFound,
+	})
+	plan := SettingsResourceModel{
+		ProjectRef: types.StringValue(testProjectRef),
+		Storage:    jsontypes.NewNormalizedValue(storage),
+	}
+
+	if diags := updateStorageConfig(t.Context(), &plan, client); len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	if plan.Storage.ValueString() != storage {
+		t.Errorf("storage = %q, want the planned %q", plan.Storage.ValueString(), storage)
 	}
 }

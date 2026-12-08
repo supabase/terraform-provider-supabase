@@ -31,7 +31,7 @@ resource "supabase_apikey" "browser" {
 ### Required
 
 - `name` (String) Name of the API key: 4 to 64 characters, made of lowercase letters, digits and underscores, starting with a letter or an underscore. `anon` and `service_role` are reserved for the legacy keys.
-- `project_ref` (String) Project reference ID
+- `project_ref` (String) Project reference ID. Changing this forces a new resource to be created.
 
 ### Optional
 

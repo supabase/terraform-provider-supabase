@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_branch: Import with `<project_ref>/<branch_id>` so `parent_project_ref`, `git_branch` and `persistent` are set after import, and refresh `git_branch` to detect changes made outside Terraform. An import ID with only the branch ID is no longer accepted'
+time: 2026-12-08T13:54:19.000000-05:00
+custom:
+    PR: "479"
