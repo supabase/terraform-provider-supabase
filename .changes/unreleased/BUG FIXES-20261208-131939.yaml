@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Remove the resource from state when its project is deleted, and warn when a settings endpoint returns 404 or 406 for a project that exists, instead of silently keeping stale values'
+time: 2026-12-08T13:19:39.000000-05:00
+custom:
+    PR: "478"
