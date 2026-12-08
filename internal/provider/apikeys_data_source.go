@@ -14,16 +14,16 @@ import (
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ datasource.DataSource = &APIKeysDataSource{}
+var _ datasource.DataSource = &apiKeysDataSource{}
 
 func NewAPIKeysDataSource() datasource.DataSource {
-	d := APIKeysDataSource{}
+	d := apiKeysDataSource{}
 	d.SetName("apikeys")
 	return &d
 }
 
-// APIKeysDataSource defines the data source implementation.
-type APIKeysDataSource struct {
+// apiKeysDataSource defines the data source implementation.
+type apiKeysDataSource struct {
 	framework.DataSourceWithConfigure
 }
 
@@ -36,7 +36,7 @@ type APIKeysDataSourceModel struct {
 	SecretKeys     types.List   `tfsdk:"secret_keys"`
 }
 
-func (d *APIKeysDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+func (d *apiKeysDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "API Keys data source",
 
@@ -82,7 +82,7 @@ func (d *APIKeysDataSource) Schema(ctx context.Context, req datasource.SchemaReq
 	}
 }
 
-func (d *APIKeysDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+func (d *apiKeysDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var data APIKeysDataSourceModel
 
 	// Read Terraform configuration data into the model

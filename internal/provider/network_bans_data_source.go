@@ -12,16 +12,16 @@ import (
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ datasource.DataSource = &NetworkBansDataSource{}
+var _ datasource.DataSource = &networkBansDataSource{}
 
 func NewNetworkBansDataSource() datasource.DataSource {
-	d := NetworkBansDataSource{}
+	d := networkBansDataSource{}
 	d.SetName("network_bans")
 	return &d
 }
 
 // Defines the data source implementation.
-type NetworkBansDataSource struct {
+type networkBansDataSource struct {
 	framework.DataSourceWithConfigure
 }
 
@@ -31,7 +31,7 @@ type NetworkBansDataSourceModel struct {
 	BannedIpv4Addresses types.Set    `tfsdk:"banned_ipv4_addresses"`
 }
 
-func (d *NetworkBansDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+func (d *networkBansDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Network bans data source",
 
@@ -49,7 +49,7 @@ func (d *NetworkBansDataSource) Schema(ctx context.Context, req datasource.Schem
 	}
 }
 
-func (d *NetworkBansDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+func (d *networkBansDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var data NetworkBansDataSourceModel
 
 	// Read Terraform configuration data into the model

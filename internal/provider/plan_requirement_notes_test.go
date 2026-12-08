@@ -22,7 +22,7 @@ func TestPlanRequirementNotes(t *testing.T) {
 
 	tests := map[string]string{
 		"branch resource":       testResourceSchema(t, new(branchResource)).MarkdownDescription,
-		"branch data source":    dsSchema(&BranchDataSource{}).MarkdownDescription,
+		"branch data source":    dsSchema(&branchDataSource{}).MarkdownDescription,
 		"settings resource":     testResourceSchema(t, new(settingsResource)).MarkdownDescription,
 		"project instance_size": project.Attributes["instance_size"].GetMarkdownDescription(),
 	}

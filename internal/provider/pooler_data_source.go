@@ -14,16 +14,16 @@ import (
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ datasource.DataSource = &PoolerDataSource{}
+var _ datasource.DataSource = &poolerDataSource{}
 
 func NewPoolerDataSource() datasource.DataSource {
-	d := PoolerDataSource{}
+	d := poolerDataSource{}
 	d.SetName("pooler")
 	return &d
 }
 
-// PoolerDataSource defines the data source implementation.
-type PoolerDataSource struct {
+// poolerDataSource defines the data source implementation.
+type poolerDataSource struct {
 	framework.DataSourceWithConfigure
 }
 
@@ -33,7 +33,7 @@ type PoolerDataSourceModel struct {
 	Url        types.MapType `tfsdk:"url"`
 }
 
-func (d *PoolerDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+func (d *poolerDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
 		MarkdownDescription: "Pooler data source",
@@ -52,7 +52,7 @@ func (d *PoolerDataSource) Schema(ctx context.Context, req datasource.SchemaRequ
 	}
 }
 
-func (d *PoolerDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+func (d *poolerDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var projectRef types.String
 
 	// Read Terraform configuration data into the model

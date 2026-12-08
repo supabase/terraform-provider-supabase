@@ -15,16 +15,16 @@ import (
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ datasource.DataSource = &BranchDataSource{}
+var _ datasource.DataSource = &branchDataSource{}
 
 func NewBranchDataSource() datasource.DataSource {
-	d := BranchDataSource{}
+	d := branchDataSource{}
 	d.SetName("branch")
 	return &d
 }
 
-// BranchDataSource defines the data source implementation.
-type BranchDataSource struct {
+// branchDataSource defines the data source implementation.
+type branchDataSource struct {
 	framework.DataSourceWithConfigure
 }
 
@@ -35,7 +35,7 @@ type BranchDataSourceModel struct {
 	Id         types.String `tfsdk:"id"`
 }
 
-func (d *BranchDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+func (d *branchDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
 		MarkdownDescription: "Branch data source.\n\n" +
@@ -70,7 +70,7 @@ func (d *BranchDataSource) Schema(ctx context.Context, req datasource.SchemaRequ
 	}
 }
 
-func (d *BranchDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+func (d *branchDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var projectRef types.String
 
 	// Read Terraform configuration data into the model
