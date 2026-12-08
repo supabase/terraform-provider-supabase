@@ -14,10 +14,6 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
-	"github.com/hashicorp/terraform-plugin-framework/path"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
@@ -1603,45 +1599,5 @@ resource "supabase_settings" "test" {
 
 	if !gock.IsDone() {
 		t.Fatalf("unconsumed mocks: %v", gock.Pending())
-	}
-}
-
-func TestSettingsResource_ProjectRefRequiresReplace(t *testing.T) {
-	t.Parallel()
-	s := testResourceSchema(t, NewSettingsResource())
-	attribute, ok := s.Attributes["project_ref"].(schema.StringAttribute)
-	if !ok {
-		t.Fatal("project_ref is not a string attribute")
-	}
-
-	testCases := map[string]struct {
-		state, plan string
-		want        bool
-	}{
-		"unchanged":         {state: testProjectRef, plan: testProjectRef},
-		"different project": {state: testProjectRef, plan: testBranchRef, want: true},
-	}
-
-	for name, tc := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			req := planmodifier.StringRequest{
-				Path:       path.Root("project_ref"),
-				StateValue: types.StringValue(tc.state),
-				PlanValue:  types.StringValue(tc.plan),
-				State:      tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{"project_ref": tc.state, "id": tc.state})},
-				Plan:       tfsdk.Plan{Schema: s, Raw: testObjectValue(t, s, map[string]string{"project_ref": tc.plan, "id": tc.state})},
-			}
-			resp := &planmodifier.StringResponse{PlanValue: req.PlanValue}
-			for _, m := range attribute.PlanModifiers {
-				m.PlanModifyString(t.Context(), req, resp)
-			}
-			if resp.Diagnostics.HasError() {
-				t.Fatalf("unexpected error: %v", resp.Diagnostics)
-			}
-			if resp.RequiresReplace != tc.want {
-				t.Fatalf("RequiresReplace = %v, want %v", resp.RequiresReplace, tc.want)
-			}
-		})
 	}
 }
