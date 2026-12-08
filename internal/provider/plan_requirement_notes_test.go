@@ -18,12 +18,12 @@ func TestPlanRequirementNotes(t *testing.T) {
 		d.Schema(t.Context(), datasource.SchemaRequest{}, resp)
 		return resp.Schema
 	}
-	project := testResourceSchema(t, &ProjectResource{})
+	project := testResourceSchema(t, new(ProjectResource))
 
 	tests := map[string]string{
-		"branch resource":       testResourceSchema(t, &BranchResource{}).MarkdownDescription,
+		"branch resource":       testResourceSchema(t, new(BranchResource)).MarkdownDescription,
 		"branch data source":    dsSchema(&BranchDataSource{}).MarkdownDescription,
-		"settings resource":     testResourceSchema(t, &SettingsResource{}).MarkdownDescription,
+		"settings resource":     testResourceSchema(t, new(SettingsResource)).MarkdownDescription,
 		"project instance_size": project.Attributes["instance_size"].GetMarkdownDescription(),
 	}
 	for name, description := range tests {
