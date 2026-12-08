@@ -25,8 +25,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/supabase/cli/pkg/api"
-	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -267,7 +267,7 @@ func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 			continue
 		}
 		managed = true
-		diags.Append(s.read(ctx, &data, r.client)...)
+		diags.Append(s.read(ctx, &data, r.Client())...)
 	}
 	// TODO: read all settings above concurrently
 	diags, unavailable := splitUnavailableSettings(diags)
@@ -278,7 +278,7 @@ func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 	// extra calls. A deleted project takes all of its settings with it, so drop the
 	// resource and let Terraform plan to create it again.
 	if !managed || len(unavailable) > 0 {
-		err := checkProjectExists(ctx, data.Id.ValueString(), r.client)
+		err := checkProjectExists(ctx, data.Id.ValueString(), r.Client())
 		if errs.NotFound(err) {
 			tflog.Warn(ctx, "Project not found, removing settings from state", map[string]any{
 				"project_ref": data.Id.ValueString(),
@@ -386,7 +386,7 @@ func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportS
 	// For a project that doesn't exist, import only the ID. The Read that
 	// Terraform runs next removes it, and Terraform reports that there is
 	// nothing to import.
-	err := checkProjectExists(ctx, req.ID, r.client)
+	err := checkProjectExists(ctx, req.ID, r.Client())
 	if errs.NotFound(err) {
 		resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 		return
@@ -400,18 +400,12 @@ func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportS
 	// individual fields to manage through TF.
 	var diags diag.Diagnostics
 	for _, s := range settingsReaders {
-		diags.Append(s.read(ctx, &data, r.client)...)
+		diags.Append(s.read(ctx, &data, r.Client())...)
 	}
 	// Settings an endpoint can't serve are left out of the import, and nothing
 	// was in state that could be out of date, so their warnings are dropped.
 	diags, _ = splitUnavailableSettings(diags)
 	resp.Diagnostics.Append(diags...)
-	resp.Diagnostics.Append(readDatabaseConfig(ctx, &data, r.Client())...)
-	resp.Diagnostics.Append(readNetworkConfig(ctx, &data, r.Client())...)
-	resp.Diagnostics.Append(readApiConfig(ctx, &data, r.Client())...)
-	resp.Diagnostics.Append(readAuthConfig(ctx, &data, r.Client())...)
-	resp.Diagnostics.Append(readStorageConfig(ctx, &data, r.Client())...)
-	resp.Diagnostics.Append(readSslEnforcementConfig(ctx, &data, r.Client())...)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
