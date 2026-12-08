@@ -6,7 +6,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/supabase/cli/pkg/api"
-	"github.com/supabase/terraform-provider-supabase/internal/client"
+	client "github.com/supabase/terraform-provider-supabase/internal/client"
 )
 
 type ResourceWithConfigure struct {
@@ -15,7 +15,7 @@ type ResourceWithConfigure struct {
 }
 
 func (r *ResourceWithConfigure) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if c, ok := client.ExtractClient(req.ProviderData, &resp.Diagnostics); ok {
+	if c, ok := client.ExtractClient(req.ProviderData, &resp.Diagnostics); ok && r.client == nil {
 		r.client = c
 	}
 }
@@ -30,4 +30,10 @@ func (r *ResourceWithConfigure) Client() *api.ClientWithResponses {
 
 func (r *ResourceWithConfigure) SetName(name string) {
 	r.name = name
+}
+
+// SetClient is used to inject a client into the resource. This is primarily used for
+// configuring test clients.
+func (r *ResourceWithConfigure) SetClient(client *api.ClientWithResponses) {
+	r.client = client
 }
