@@ -26,6 +26,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -259,25 +260,38 @@ func (r *SettingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 
 	// If an existing state has not been imported or created from a TF plan before,
 	// skip loading them because we are not interested in managing them through TF.
-	if !data.Database.IsNull() {
-		resp.Diagnostics.Append(readDatabaseConfig(ctx, &data, r.Client())...)
-	}
-	if !data.Network.IsNull() {
-		resp.Diagnostics.Append(readNetworkConfig(ctx, &data, r.Client())...)
-	}
-	if !data.Api.IsNull() {
-		resp.Diagnostics.Append(readApiConfig(ctx, &data, r.Client())...)
-	}
-	if !data.Auth.IsNull() {
-		resp.Diagnostics.Append(readAuthConfig(ctx, &data, r.Client())...)
-	}
-	if !data.Storage.IsNull() {
-		resp.Diagnostics.Append(readStorageConfig(ctx, &data, r.Client())...)
-	}
-	if !data.SslEnforcement.IsNull() {
-		resp.Diagnostics.Append(readSslEnforcementConfig(ctx, &data, r.Client())...)
+	var diags diag.Diagnostics
+	managed := false
+	for _, s := range settingsReaders {
+		if s.block(data).IsNull() {
+			continue
+		}
+		managed = true
+		diags.Append(s.read(ctx, &data, r.client)...)
 	}
 	// TODO: read all settings above concurrently
+	diags, unavailable := splitUnavailableSettings(diags)
+
+	// A settings endpoint that answers 404 or 406 either can't serve those settings
+	// or belongs to a deleted project, and with no settings managed there is nothing
+	// to tell. Only then is the project looked up, so a healthy refresh makes no
+	// extra calls. A deleted project takes all of its settings with it, so drop the
+	// resource and let Terraform plan to create it again.
+	if !managed || len(unavailable) > 0 {
+		err := checkProjectExists(ctx, data.Id.ValueString(), r.client)
+		if errs.NotFound(err) {
+			tflog.Warn(ctx, "Project not found, removing settings from state", map[string]any{
+				"project_ref": data.Id.ValueString(),
+			})
+			resp.State.RemoveResource(ctx)
+			return
+		}
+		if err != nil {
+			diags.AddError("Client Error", err.Error())
+		}
+	}
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(unavailable...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -369,8 +383,29 @@ func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportS
 		},
 	}
 
+	// For a project that doesn't exist, import only the ID. The Read that
+	// Terraform runs next removes it, and Terraform reports that there is
+	// nothing to import.
+	err := checkProjectExists(ctx, req.ID, r.client)
+	if errs.NotFound(err) {
+		resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+		return
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
+		return
+	}
+
 	// Read all configs from API when importing so it's easier to pick
 	// individual fields to manage through TF.
+	var diags diag.Diagnostics
+	for _, s := range settingsReaders {
+		diags.Append(s.read(ctx, &data, r.client)...)
+	}
+	// Settings an endpoint can't serve are left out of the import, and nothing
+	// was in state that could be out of date, so their warnings are dropped.
+	diags, _ = splitUnavailableSettings(diags)
+	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(readDatabaseConfig(ctx, &data, r.Client())...)
 	resp.Diagnostics.Append(readNetworkConfig(ctx, &data, r.Client())...)
 	resp.Diagnostics.Append(readApiConfig(ctx, &data, r.Client())...)
@@ -381,16 +416,27 @@ func (r *SettingsResource) ImportState(ctx context.Context, req resource.ImportS
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
+// settingsReaders reads each settings block from the API, in the order Read and ImportState read them.
+var settingsReaders = []struct {
+	block func(SettingsResourceModel) attr.Value
+	read  func(context.Context, *SettingsResourceModel, *api.ClientWithResponses) diag.Diagnostics
+}{
+	{func(m SettingsResourceModel) attr.Value { return m.Database }, readDatabaseConfig},
+	{func(m SettingsResourceModel) attr.Value { return m.Network }, readNetworkConfig},
+	{func(m SettingsResourceModel) attr.Value { return m.Api }, readApiConfig},
+	{func(m SettingsResourceModel) attr.Value { return m.Auth }, readAuthConfig},
+	{func(m SettingsResourceModel) attr.Value { return m.Storage }, readStorageConfig},
+	{func(m SettingsResourceModel) attr.Value { return m.SslEnforcement }, readSslEnforcementConfig},
+}
+
 func readApiConfig(ctx context.Context, state *SettingsResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
 	httpResp, err := client.V1GetPostgrestServiceConfigWithResponse(ctx, state.Id.ValueString())
 	if err != nil {
 		msg := fmt.Sprintf("Unable to read api settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
-	// Deleted project is an orphan resource, not returning error so it can be destroyed.
-	switch httpResp.StatusCode() {
-	case http.StatusNotFound, http.StatusNotAcceptable:
-		return nil
+	if diags, ok := settingsUnavailable("api", httpResp.HTTPResponse); ok {
+		return diags
 	}
 	if httpResp.JSON200 == nil {
 		msg := fmt.Sprintf("Unable to read api settings, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
@@ -434,10 +480,8 @@ func readAuthConfig(ctx context.Context, state *SettingsResourceModel, client *a
 		msg := fmt.Sprintf("Unable to read auth settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
-	// Deleted project is an orphan resource, not returning error so it can be destroyed.
-	switch httpResp.StatusCode() {
-	case http.StatusNotFound, http.StatusNotAcceptable:
-		return nil
+	if diags, ok := settingsUnavailable("auth", httpResp.HTTPResponse); ok {
+		return diags
 	}
 	if httpResp.JSON200 == nil {
 		msg := fmt.Sprintf("Unable to read auth settings, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
@@ -497,10 +541,8 @@ func readDatabaseConfig(ctx context.Context, state *SettingsResourceModel, clien
 		msg := fmt.Sprintf("Unable to read database settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
-	// Deleted project is an orphan resource, not returning error so it can be destroyed.
-	switch httpResp.StatusCode() {
-	case http.StatusNotFound, http.StatusNotAcceptable:
-		return nil
+	if diags, ok := settingsUnavailable("database", httpResp.HTTPResponse); ok {
+		return diags
 	}
 	config, err := decodeDatabaseConfig(httpResp.StatusCode(), httpResp.Body)
 	if err != nil {
@@ -571,19 +613,16 @@ func readSslEnforcementConfig(ctx context.Context, state *SettingsResourceModel,
 		msg := fmt.Sprintf("Unable to read SSL enforcement config, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
-	// Deleted project is an orphan resource, not returning error so it can be destroyed.
-	switch httpResp.StatusCode() {
-	case http.StatusNotFound, http.StatusNotAcceptable:
+	if diags, ok := settingsUnavailable("ssl_enforcement", httpResp.HTTPResponse); ok {
+		return diags
+	}
+	// Preserve the managed value for unsupported projects.
+	if httpResp.StatusCode() == http.StatusBadRequest && isSslEnforcementUnsupported(httpResp.Body) {
+		tflog.Warn(ctx, "SSL enforcement not supported, preserving existing state", map[string]any{
+			"project_ref": state.Id.ValueString(),
+			"body":        string(httpResp.Body),
+		})
 		return nil
-	case http.StatusBadRequest:
-		// Preserve the managed value for unsupported projects.
-		if isSslEnforcementUnsupported(httpResp.Body) {
-			tflog.Warn(ctx, "SSL enforcement not supported, preserving existing state", map[string]any{
-				"project_ref": state.Id.ValueString(),
-				"body":        string(httpResp.Body),
-			})
-			return nil
-		}
 	}
 	if httpResp.JSON200 == nil {
 		msg := fmt.Sprintf("Unable to read SSL enforcement config, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
@@ -651,6 +690,42 @@ func updateSslEnforcementConfig(ctx context.Context, plan *SettingsResourceModel
 	plan.SslEnforcement = types.BoolValue(desired)
 	// Wait for the services this apply writes to recover from the database reboot.
 	return waitForServicesActive(ctx, projectRef, client, services, time.Until(deadline))
+}
+
+// unavailableSettings is the warning a read helper returns when a settings
+// endpoint answers 404 or 406. It is a type of its own so callers can tell it
+// apart from other diagnostics: Read uses it to decide whether to check that
+// the project still exists, and keeps it as a warning when the project does.
+// The other callers drop it.
+type unavailableSettings struct {
+	diag.DiagnosticWithPath
+}
+
+// settingsUnavailable reports whether a settings endpoint returned 404 or 406,
+// and returns an unavailableSettings warning naming the endpoint if it did. The
+// caller keeps the attribute's previous value.
+func settingsUnavailable(attribute string, httpResp *http.Response) (diag.Diagnostics, bool) {
+	if httpResp.StatusCode != http.StatusNotFound && httpResp.StatusCode != http.StatusNotAcceptable {
+		return nil, false
+	}
+	return diag.Diagnostics{unavailableSettings{diag.NewAttributeWarningDiagnostic(
+		path.Root(attribute),
+		"Settings Not Refreshed",
+		fmt.Sprintf("%s %s returned status %d, so `%s` was not refreshed and may be out of date.",
+			httpResp.Request.Method, httpResp.Request.URL.Path, httpResp.StatusCode, attribute),
+	)}}, true
+}
+
+// splitUnavailableSettings separates unavailableSettings warnings from the other diagnostics.
+func splitUnavailableSettings(diags diag.Diagnostics) (others, unavailable diag.Diagnostics) {
+	for _, d := range diags {
+		if _, ok := d.(unavailableSettings); ok {
+			unavailable = append(unavailable, d)
+		} else {
+			others = append(others, d)
+		}
+	}
+	return others, unavailable
 }
 
 func parseConfig(field jsontypes.Normalized, config any) (jsontypes.Normalized, error) {
@@ -922,10 +997,8 @@ func readNetworkConfig(ctx context.Context, state *SettingsResourceModel, client
 		msg := fmt.Sprintf("Unable to read network settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
-	// Deleted project is an orphan resource, not returning error so it can be destroyed.
-	switch httpResp.StatusCode() {
-	case http.StatusNotFound, http.StatusNotAcceptable:
-		return nil
+	if diags, ok := settingsUnavailable("network", httpResp.HTTPResponse); ok {
+		return diags
 	}
 	if httpResp.JSON200 == nil {
 		msg := fmt.Sprintf("Unable to read network settings, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
@@ -1003,10 +1076,8 @@ func readStorageConfig(ctx context.Context, state *SettingsResourceModel, client
 		msg := fmt.Sprintf("Unable to read storage settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
-	// Deleted project is an orphan resource, not returning error so it can be destroyed.
-	switch httpResp.StatusCode() {
-	case http.StatusNotFound, http.StatusNotAcceptable:
-		return nil
+	if diags, ok := settingsUnavailable("storage", httpResp.HTTPResponse); ok {
+		return diags
 	}
 	if httpResp.JSON200 == nil {
 		msg := fmt.Sprintf("Unable to read storage settings, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
@@ -1040,6 +1111,8 @@ func updateStorageConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	// Read back the updated config to get the actual state with correct field names
-	return readStorageConfig(ctx, plan, client)
+	// Read back the updated config to get the actual state with correct field names.
+	// If the endpoint can't serve it, the planned value is kept without a warning.
+	diags, _ := splitUnavailableSettings(readStorageConfig(ctx, plan, client))
+	return diags
 }

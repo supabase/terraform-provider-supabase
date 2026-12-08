@@ -88,15 +88,26 @@ func TestAccBranchResource_basic(t *testing.T) {
 			},
 			// ImportState testing
 			{
-				ConfigDirectory:         config.StaticDirectory("test-fixtures/Branch/basic/"),
-				ConfigVariables:         testAccBranchLiveVariables(organizationID, projectName, gitBranch, false),
-				ResourceName:            resourceName,
-				ImportState:             true,
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"git_branch", "parent_project_ref", "persistent"},
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/Branch/basic/"),
+				ConfigVariables:   testAccBranchLiveVariables(organizationID, projectName, gitBranch, false),
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: testAccBranchImportStateID(resourceName),
 			},
 		},
 	})
+}
+
+// testAccBranchImportStateID returns the import ID of a branch, in the form <project_ref>/<branch_id>.
+func testAccBranchImportStateID(resourceName string) resource.ImportStateIdFunc {
+	return func(s *terraform.State) (string, error) {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return "", fmt.Errorf("resource %s not found in state", resourceName)
+		}
+		return rs.Primary.Attributes["parent_project_ref"] + "/" + rs.Primary.ID, nil
+	}
 }
 
 func TestAccBranchResource_update(t *testing.T) {
@@ -156,12 +167,12 @@ func TestAccBranchResource_update(t *testing.T) {
 			},
 			// ImportState testing
 			{
-				ConfigDirectory:         config.StaticDirectory("test-fixtures/Branch/basic/"),
-				ConfigVariables:         testAccBranchLiveVariables(organizationID, projectName, "feature", true),
-				ResourceName:            resourceName,
-				ImportState:             true,
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"git_branch", "parent_project_ref", "persistent"},
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/Branch/basic/"),
+				ConfigVariables:   testAccBranchLiveVariables(organizationID, projectName, "feature", true),
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: testAccBranchImportStateID(resourceName),
 			},
 			// Delete testing automatically occurs in TestCase
 		},

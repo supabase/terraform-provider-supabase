@@ -87,8 +87,11 @@ func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				},
 			},
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Project reference ID",
+				MarkdownDescription: "Project reference ID. Changing this forces a new resource to be created.",
 				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"name": schema.StringAttribute{
 				MarkdownDescription: "Name of the API key: 4 to 64 characters, made of lowercase letters, digits " +
