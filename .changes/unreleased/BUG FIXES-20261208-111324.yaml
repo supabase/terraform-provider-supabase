@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Replace the resource when `project_ref` changes, instead of an in-place update that left state pointing at the old project'
+time: 2026-12-08T11:13:24.000000-05:00
+custom:
+    PR: "475"

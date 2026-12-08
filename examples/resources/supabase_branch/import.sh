@@ -1,7 +1,8 @@
-# Branches can be imported using the branch ID.
+# Branches can be imported using the parent project reference and the branch ID,
+# separated by a '/'.
 #
+# - project_ref: The reference of the parent project. Found in the Supabase
+#   dashboard under Project Settings -> General, or in the project's URL:
+#   https://supabase.com/dashboard/project/<project_ref>
 # - branch_id: The UUID of the branch. Run `supabase branches list` to find it.
-#
-# For a persistent branch, set `persistent = true` in the resource configuration before the first plan or apply after import.
-# Import cannot currently determine the branch's existing persistence setting.
-terraform import supabase_branch.development <branch_id>
+terraform import supabase_branch.development <project_ref>/<branch_id>

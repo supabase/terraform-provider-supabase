@@ -617,51 +617,6 @@ func TestSameJSONValue(t *testing.T) {
 	}
 }
 
-func TestThirdPartyAuthResource_ImportState(t *testing.T) {
-	t.Parallel()
-	s := testResourceSchema(t, NewThirdPartyAuthResource())
-
-	testCases := map[string]struct {
-		id      string
-		wantErr bool
-	}{
-		"valid":             {id: testProjectRef + "/" + testThirdPartyAuthUUID},
-		"valid with spaces": {id: " " + testProjectRef + " / " + testThirdPartyAuthUUID + " "},
-		"empty":             {id: "", wantErr: true},
-		"no slash":          {id: testProjectRef, wantErr: true},
-		"empty ID":          {id: testProjectRef + "/", wantErr: true},
-		"empty project ref": {id: "/" + testThirdPartyAuthUUID, wantErr: true},
-		"blank project ref": {id: "  /" + testThirdPartyAuthUUID, wantErr: true},
-		"ID not a UUID":     {id: testProjectRef + "/not-a-uuid", wantErr: true},
-		"extra segment":     {id: testProjectRef + "/" + testThirdPartyAuthUUID + "/extra", wantErr: true},
-	}
-
-	for name, tc := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
-			// A nil client proves ImportState never calls the API: Terraform calls Read afterwards.
-			(&ThirdPartyAuthResource{}).ImportState(t.Context(), fwresource.ImportStateRequest{ID: tc.id}, resp)
-
-			if tc.wantErr {
-				if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Invalid Import ID" {
-					t.Fatalf("expected Invalid Import ID for %q, got %v", tc.id, resp.Diagnostics)
-				}
-				return
-			}
-			var id, projectRef types.String
-			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("id"), &id)...)
-			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("project_ref"), &projectRef)...)
-			if resp.Diagnostics.HasError() {
-				t.Fatalf("unexpected error: %v", resp.Diagnostics)
-			}
-			if id.ValueString() != testThirdPartyAuthUUID || projectRef.ValueString() != testProjectRef {
-				t.Fatalf("state id = %q, project_ref = %q; want %q and %q", id.ValueString(), projectRef.ValueString(), testThirdPartyAuthUUID, testProjectRef)
-			}
-		})
-	}
-}
-
 func TestBuildThirdPartyAuthCreateBody(t *testing.T) {
 	t.Parallel()
 

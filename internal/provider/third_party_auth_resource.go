@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -325,14 +324,9 @@ func (r *ThirdPartyAuthResource) Delete(ctx context.Context, req resource.Delete
 // ImportState sets the IDs from the import ID. Terraform then calls Read, which fills in the rest
 // and reports a missing integration.
 func (r *ThirdPartyAuthResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	parts := strings.SplitN(req.ID, "/", 2)
-	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
-		resp.Diagnostics.AddError("Invalid Import ID", fmt.Sprintf("Expected import ID in format '<project_ref>/<third_party_auth_id>', got: %s", req.ID))
-		return
-	}
-	projectRef, id := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
-	if _, err := uuid.Parse(id); err != nil {
-		resp.Diagnostics.AddError("Invalid Import ID", fmt.Sprintf("Expected import ID in format '<project_ref>/<third_party_auth_id>' with a UUID as the ID, got: %s", req.ID))
+	projectRef, id, diags := parseProjectScopedImportID(req.ID, "third_party_auth_id")
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
