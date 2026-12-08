@@ -25,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/supabase/cli/pkg/api"
+
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
@@ -905,7 +906,7 @@ func convertAuthResponse(ctx context.Context, resp *api.AuthConfigResponse) api.
 	// This handles field mapping and type conversions automatically
 	data, err := json.Marshal(resp)
 	if err != nil {
-		tflog.Error(ctx, "Failed to marshal auth config response", map[string]interface{}{
+		tflog.Error(ctx, "Failed to marshal auth config response", map[string]any{
 			"error": err.Error(),
 		})
 		return api.UpdateAuthConfigBody{}
@@ -913,7 +914,7 @@ func convertAuthResponse(ctx context.Context, resp *api.AuthConfigResponse) api.
 
 	var body api.UpdateAuthConfigBody
 	if err := json.Unmarshal(data, &body); err != nil {
-		tflog.Error(ctx, "Failed to unmarshal auth config to UpdateAuthConfigBody", map[string]interface{}{
+		tflog.Error(ctx, "Failed to unmarshal auth config to UpdateAuthConfigBody", map[string]any{
 			"error": err.Error(),
 		})
 		return api.UpdateAuthConfigBody{}
