@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -88,11 +89,13 @@ func (m secretDigestsPlanModifier) PlanModifyMap(ctx context.Context, req planmo
 }
 
 func NewEdgeFunctionSecretsResource() resource.Resource {
-	return &EdgeFunctionSecretsResource{}
+	r := EdgeFunctionSecretsResource{}
+	r.SetName("edge_function_secrets")
+	return &r
 }
 
 type EdgeFunctionSecretsResource struct {
-	client *api.ClientWithResponses
+	framework.ResourceWithConfigure
 }
 
 type SecretModel struct {
@@ -112,10 +115,6 @@ type EdgeFunctionSecretsResourceModel struct {
 	Secrets       types.Set    `tfsdk:"secrets"`
 	SecretDigests types.Map    `tfsdk:"secret_digests"`
 	Id            types.String `tfsdk:"id"`
-}
-
-func (r *EdgeFunctionSecretsResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_edge_function_secrets"
 }
 
 func (r *EdgeFunctionSecretsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -165,12 +164,6 @@ func (r *EdgeFunctionSecretsResource) Schema(ctx context.Context, req resource.S
 	}
 }
 
-func (r *EdgeFunctionSecretsResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
 func (r *EdgeFunctionSecretsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data EdgeFunctionSecretsResourceModel
 
@@ -180,7 +173,7 @@ func (r *EdgeFunctionSecretsResource) Create(ctx context.Context, req resource.C
 		return
 	}
 
-	resp.Diagnostics.Append(createOrUpdateEdgeFunctionSecrets(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(createOrUpdateEdgeFunctionSecrets(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -202,7 +195,7 @@ func (r *EdgeFunctionSecretsResource) Read(ctx context.Context, req resource.Rea
 		return
 	}
 
-	found, diags := readEdgeFunctionSecretsForRead(ctx, &data, r.client)
+	found, diags := readEdgeFunctionSecretsForRead(ctx, &data, r.Client())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -266,13 +259,13 @@ func (r *EdgeFunctionSecretsResource) Update(ctx context.Context, req resource.U
 
 	// Create/update secrets first using the bulk create endpoint which handles upserts
 	// This must happen before deletion to avoid data loss if the upsert fails
-	resp.Diagnostics.Append(createOrUpdateEdgeFunctionSecrets(ctx, &plan, r.client)...)
+	resp.Diagnostics.Append(createOrUpdateEdgeFunctionSecrets(ctx, &plan, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	// Only after successful upsert, delete secrets that were removed from configuration
-	resp.Diagnostics.Append(deleteEdgeFunctionSecrets(ctx, projectRef, secretsToDelete, r.client)...)
+	resp.Diagnostics.Append(deleteEdgeFunctionSecrets(ctx, projectRef, secretsToDelete, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -308,7 +301,7 @@ func (r *EdgeFunctionSecretsResource) Delete(ctx context.Context, req resource.D
 		secretsToDelete = append(secretsToDelete, secret.Name.ValueString())
 	}
 
-	resp.Diagnostics.Append(deleteEdgeFunctionSecrets(ctx, projectRef, secretsToDelete, r.client)...)
+	resp.Diagnostics.Append(deleteEdgeFunctionSecrets(ctx, projectRef, secretsToDelete, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -329,7 +322,7 @@ func (r *EdgeFunctionSecretsResource) ImportState(ctx context.Context, req resou
 	data.ProjectRef = types.StringValue(projectRef)
 	data.Id = types.StringValue(projectRef)
 
-	found, diags := readEdgeFunctionSecretsForImport(ctx, &data, r.client)
+	found, diags := readEdgeFunctionSecretsForImport(ctx, &data, r.Client())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
