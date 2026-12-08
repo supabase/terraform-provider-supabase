@@ -8,6 +8,8 @@ Instructions for AI coding agents working in this repository. It collects what m
 - `internal/provider/provider.go`: provider config, HTTP client with retries, and the provider entry point. `Resources()` / `DataSources()` return the generated `registry_gen.go` lists.
 - `internal/provider/utils.go`: shared helpers (`NullableToString`, `waitForProjectActive`, `waitForServicesActive`, `waitForAuthServiceActive`).
 - `internal/errs/`: typed errors shared across resources (`NewNotFoundErr`, `NotFound`).
+- `internal/framework/`: embeddable structs, `ResourceWithConfigure` and `DataSourceWithConfigure`. They provide `Configure`, `Metadata`, `Client()`, `SetName()` and `SetClient()`.
+- `internal/client/`: `ExtractClient`, which the embedded structs use to pull the API client out of provider data.
 - `internal/validators/`: Terraform Plugin Framework validators shared across resources, such as `URL`. Check `terraform-plugin-framework-validators` first, and add a validator here only when it has no equivalent.
 - `internal/planmodifiers/`: plan modifiers shared across resources, such as `RequiresReplaceIfJSONChanged`. Check the framework's built-in modifiers (`stringplanmodifier` and others) first.
 - `internal/jsonvalue/`: helpers for attributes whose values are JSON strings, such as `Equal`, which compares two documents ignoring formatting.
@@ -75,7 +77,7 @@ Follow `third_party_auth_resource.go`:
       _ resource.ResourceWithImportState = &ThirdPartyAuthResource{}
   )
   ```
-- `Configure` uses `extractClient(req.ProviderData, &resp.Diagnostics)`.
+- Embed `framework.ResourceWithConfigure` (data sources: `framework.DataSourceWithConfigure`) instead of writing `Configure` and `Metadata`. Call `SetName("<name>")` in the constructor, which gives the type name `supabase_<name>`, and read the client with `r.Client()`.
 - Put API calls in helpers (`createX`, `readX`, `deleteX`) that return an `error`. The CRUD method turns it into a diagnostic with `resp.Diagnostics.AddError("Client Error", err.Error())`.
 - `readX` returns `errs.NewNotFoundErr("<kind>", id)` from `internal/errs` on 404, so callers can tell "gone" from "failed".
 - `Read` handles out-of-band deletion. On 404, remove the resource from state instead of erroring or keeping old state:
@@ -135,6 +137,7 @@ A resource has two kinds of tests. `third_party_auth_resource_test.go` shows bot
 - Make them plain Go tests that call the code directly and use `t.Parallel()`, usually as table tests keyed by case name. Don't start their names with `TestAcc`: that prefix is for tests that run through `resource.Test` or `resource.ParallelTest`.
 - To call resource methods such as `ImportState` or `Update`, build the request with `testResourceSchema` and `testObjectValue`. Pass a nil client when the method shouldn't call the API.
 - If a unit test needs HTTP, use `httptest.NewServer` with a client pointed at `server.URL`. The handler checks the method, path and body of every request and fails the test on anything unexpected, so the test catches the provider sending the wrong thing. The client retries (`retryPolicy` in `provider.go`): GETs that get a 408, a 500, 502, 503 or 504, or a recoverable transport error are retried up to 3 times, so a handler that fails a GET is called four times, while writes that fail that way aren't retried. Any request that gets a 429 is retried for up to 2 minutes, so a handler that keeps returning 429 makes the test wait; send `Retry-After: 0` to keep retries fast. Don't combine a real server with `testing/synctest`: keep-alive connections block fake time and the test hangs.
+- To point a resource or data source at an `httptest` server, build it with `new(XResource)` and call `r.SetClient(client)`. The embedded `client` field is unexported, so struct literals like `XResource{client: c}` don't compile.
 
 **gock** is being actively phased out. Many resources still have offline `TestAcc*` tests that mock the API with gock; they're not examples to follow. Don't add gock mocks or copy those tests. When you change a resource that's tested with gock, cover your change with a unit test or a live acceptance test. Touch an existing gock test only as much as your change requires, or replace it with the live and unit tests above. If you do edit one: gock intercepts `http.DefaultClient` for the whole process, so those tests can't call `t.Parallel()`; it matches paths as regular expressions, so register mocks for sub-paths like `/health` before the project mock; and a failing GET mock needs `Times(4)` because of the retries. `testAccPreCheck` sets environment variables with `t.Setenv`, so a test that uses it can't call `t.Parallel()`.
 
