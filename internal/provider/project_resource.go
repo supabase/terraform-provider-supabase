@@ -25,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 const (
@@ -42,12 +43,14 @@ var (
 )
 
 func NewProjectResource() resource.Resource {
-	return &ProjectResource{}
+	r := ProjectResource{}
+	r.SetName("project")
+	return &r
 }
 
 // ProjectResource defines the resource implementation.
 type ProjectResource struct {
-	client *api.ClientWithResponses
+	framework.ResourceWithConfigure
 
 	// deleteRetryInterval overrides defaultDeleteRetryInterval. It is only set by tests.
 	deleteRetryInterval time.Duration
@@ -66,10 +69,6 @@ type ProjectResourceModel struct {
 	Id                        types.String   `tfsdk:"id"`
 	LegacyApiKeysEnabled      types.Bool     `tfsdk:"legacy_api_keys_enabled"`
 	Timeouts                  timeouts.Value `tfsdk:"timeouts"`
-}
-
-func (r *ProjectResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_project"
 }
 
 func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -194,12 +193,6 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 	}
 }
 
-func (r *ProjectResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
 func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data ProjectResourceModel
 
@@ -222,7 +215,7 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 
 	tflog.Trace(ctx, "create project")
-	resp.Diagnostics.Append(createProject(ctx, &data, r.client, dbPass)...)
+	resp.Diagnostics.Append(createProject(ctx, &data, r.Client(), dbPass)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -231,20 +224,20 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.State.SetAttribute(ctx, path.Root("id"), data.Id.ValueString())
 
 	// Wait for project to be fully provisioned
-	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.client, createTimeout)...)
+	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	if !data.LegacyApiKeysEnabled.IsNull() && !data.LegacyApiKeysEnabled.IsUnknown() {
-		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &data, r.Client())...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
 	}
 
 	tflog.Trace(ctx, "read up to date project")
-	if err := readProject(ctx, &data, r.client); err != nil {
+	if err := readProject(ctx, &data, r.Client()); err != nil {
 		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
@@ -264,7 +257,7 @@ func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, re
 
 	tflog.Trace(ctx, "read project")
 
-	err := readProject(ctx, &data, r.client)
+	err := readProject(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "project not found. Removing from state.")
 		resp.State.RemoveResource(ctx)
@@ -297,7 +290,7 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	// required attributes
 	if !plan.Name.Equal(state.Name) {
-		resp.Diagnostics.Append(updateName(ctx, &plan, r.client)...)
+		resp.Diagnostics.Append(updateName(ctx, &plan, r.Client())...)
 	}
 	if databasePasswordChanged(&plan, &state) {
 		dbPass, diags := resolveDatabasePassword(ctx, req.Config, &plan)
@@ -305,7 +298,7 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.client, dbPass)...)
+		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.Client(), dbPass)...)
 	}
 	if !plan.Region.Equal(state.Region) {
 		resp.Diagnostics.AddAttributeError(path.Root("region"), "Client Error", "Update is not supported for this attribute")
@@ -318,10 +311,10 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	// optional attributes
 	if !plan.InstanceSize.IsNull() && !plan.InstanceSize.Equal(state.InstanceSize) {
-		resp.Diagnostics.Append(updateInstanceSize(ctx, &plan, r.client, updateTimeout)...)
+		resp.Diagnostics.Append(updateInstanceSize(ctx, &plan, r.Client(), updateTimeout)...)
 	}
 	if !plan.LegacyApiKeysEnabled.IsNull() && !plan.LegacyApiKeysEnabled.Equal(state.LegacyApiKeysEnabled) {
-		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &plan, r.client)...)
+		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &plan, r.Client())...)
 	}
 
 	if resp.Diagnostics.HasError() {
@@ -348,9 +341,9 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		}
 
 		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
-		err = deleteProjectWhenReady(ctx, &data, r.client, deleteTimeout, r.retryInterval())
+		err = deleteProjectWhenReady(ctx, &data, r.Client(), deleteTimeout, r.retryInterval())
 	} else {
-		err = deleteProject(ctx, &data, r.client)
+		err = deleteProject(ctx, &data, r.Client())
 	}
 
 	if errs.NotFound(err) {

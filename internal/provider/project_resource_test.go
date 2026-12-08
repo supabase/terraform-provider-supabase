@@ -314,7 +314,8 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := &ProjectResource{client: client, deleteRetryInterval: time.Millisecond}
+			r := &ProjectResource{deleteRetryInterval: time.Millisecond}
+			r.SetClient(client)
 			s := testResourceSchema(t, r)
 			raw := testObjectValue(t, s, map[string]string{"id": testProjectRef})
 			vals := map[string]tftypes.Value{}
@@ -686,7 +687,8 @@ func TestProjectResource_updatePassword(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := &ProjectResource{client: client}
+			r := &ProjectResource{}
+			r.SetClient(client)
 			s := testResourceSchema(t, r)
 			planned := tc.config
 			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
@@ -793,7 +795,8 @@ func TestProjectResource_createPassword(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := &ProjectResource{client: client}
+			r := &ProjectResource{}
+			r.SetClient(client)
 			s := testResourceSchema(t, r)
 			planned := tc.config
 			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
