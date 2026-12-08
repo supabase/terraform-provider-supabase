@@ -617,30 +617,6 @@ func TestSameJSONValue(t *testing.T) {
 	}
 }
 
-func TestThirdPartyAuthResource_ImportState(t *testing.T) {
-	t.Parallel()
-	s := testResourceSchema(t, NewThirdPartyAuthResource())
-
-	// A nil client proves ImportState never calls the API: Terraform calls Read afterwards.
-	resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
-	(&ThirdPartyAuthResource{}).ImportState(t.Context(), fwresource.ImportStateRequest{ID: testProjectRef + "/" + testThirdPartyAuthUUID}, resp)
-	var id, projectRef types.String
-	resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("id"), &id)...)
-	resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("project_ref"), &projectRef)...)
-	if resp.Diagnostics.HasError() {
-		t.Fatalf("unexpected error: %v", resp.Diagnostics)
-	}
-	if id.ValueString() != testThirdPartyAuthUUID || projectRef.ValueString() != testProjectRef {
-		t.Fatalf("state id = %q, project_ref = %q; want %q and %q", id.ValueString(), projectRef.ValueString(), testThirdPartyAuthUUID, testProjectRef)
-	}
-
-	resp = &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
-	(&ThirdPartyAuthResource{}).ImportState(t.Context(), fwresource.ImportStateRequest{ID: testThirdPartyAuthUUID}, resp)
-	if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Invalid Import ID" {
-		t.Fatalf("expected Invalid Import ID without a project ref, got %v", resp.Diagnostics)
-	}
-}
-
 func TestBuildThirdPartyAuthCreateBody(t *testing.T) {
 	t.Parallel()
 

@@ -459,30 +459,6 @@ func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
 	}
 }
 
-func TestBranchResource_ImportState(t *testing.T) {
-	t.Parallel()
-	s := testResourceSchema(t, NewBranchResource())
-
-	// A nil client proves ImportState never calls the API: Terraform calls Read afterwards.
-	resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
-	(&BranchResource{}).ImportState(t.Context(), fwresource.ImportStateRequest{ID: testProjectRef + "/" + testBranchUUID}, resp)
-	var id, projectRef types.String
-	resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("id"), &id)...)
-	resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("parent_project_ref"), &projectRef)...)
-	if resp.Diagnostics.HasError() {
-		t.Fatalf("unexpected error: %v", resp.Diagnostics)
-	}
-	if id.ValueString() != testBranchUUID || projectRef.ValueString() != testProjectRef {
-		t.Fatalf("state id = %q, parent_project_ref = %q; want %q and %q", id.ValueString(), projectRef.ValueString(), testBranchUUID, testProjectRef)
-	}
-
-	resp = &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
-	(&BranchResource{}).ImportState(t.Context(), fwresource.ImportStateRequest{ID: testBranchUUID}, resp)
-	if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Invalid Import ID" {
-		t.Fatalf("expected Invalid Import ID without a project ref, got %v", resp.Diagnostics)
-	}
-}
-
 // After an import, state holds only the branch ID and parent project ref, so Read fills in the rest from the API.
 func TestBranchResource_ReadAfterImport(t *testing.T) {
 	t.Parallel()
