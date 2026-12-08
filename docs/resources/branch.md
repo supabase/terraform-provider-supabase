@@ -31,7 +31,7 @@ resource "supabase_branch" "new" {
 ### Required
 
 - `git_branch` (String) Git branch
-- `parent_project_ref` (String) Parent project ref
+- `parent_project_ref` (String) Parent project ref. Changing this forces a new resource to be created.
 
 ### Optional
 
