@@ -192,7 +192,7 @@ func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	// The API returns the branch before its database is provisioned, so wait for it and keep the details of the
 	// healthy branch.
-	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.client, createTimeout)
+	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
