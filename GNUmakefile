@@ -43,10 +43,10 @@ install: ## Install the provider into your Go bin directory, for Terraform dev_o
 # TESTARGS so the shell doesn't read it as a pipe, for example:
 #   make testacc TESTARGS='-run="TestAccBranchResource_|TestAccApiKeyResource_"'
 .PHONY: test
-test: ## Run all tests (pass extra flags with TESTARGS, e.g. TESTARGS="-run TestAccApiKeyResource -v")
-	TF_ACC=1 go test ./... -v -parallel $(PARALLEL) $(TESTARGS) -timeout 120m
+test: ## Run all non-integration tests verbosely (set PARALLEL to change how many run at once, default 3)
+	TF_ACC=0 go test ./... -v -parallel $(PARALLEL) $(TESTARGS)
 .PHONY: testacc
-testacc: ## Run all tests verbosely (set PARALLEL to change how many run at once, default 3)
+testacc: ## Run all provider integration tests verbosely (set PARALLEL to change how many run at once, default 3)
 	TF_ACC=1 go test ./internal/provider/... -v -parallel $(PARALLEL) $(TESTARGS) -timeout 120m
 
 # Unlike the other test targets, this talks to the real Management API and
