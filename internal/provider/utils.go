@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	tftypes "github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -154,6 +155,23 @@ func refreshBranchStatus(ctx context.Context, branchIDOrRef string, client *api.
 	}
 
 	return httpResp.JSON200, status, nil
+}
+
+// parseProjectScopedImportID splits an import ID of the form <project_ref>/<id>, where id is a UUID. idName names
+// the second part in the error, for example "branch_id".
+func parseProjectScopedImportID(importID, idName string) (projectRef, id string, diags diag.Diagnostics) {
+	format := fmt.Sprintf("'<project_ref>/<%s>'", idName)
+	parts := strings.SplitN(importID, "/", 2)
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		diags.AddError("Invalid Import ID", fmt.Sprintf("Expected import ID in format %s, got: %s", format, importID))
+		return "", "", diags
+	}
+	projectRef, id = strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+	if _, err := uuid.Parse(id); err != nil {
+		diags.AddError("Invalid Import ID", fmt.Sprintf("Expected import ID in format %s with a UUID as %s, got: %s", format, idName, importID))
+		return "", "", diags
+	}
+	return projectRef, id, nil
 }
 
 const (

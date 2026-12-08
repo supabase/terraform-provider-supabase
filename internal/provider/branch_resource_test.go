@@ -88,15 +88,26 @@ func TestAccBranchResource_basic(t *testing.T) {
 			},
 			// ImportState testing
 			{
-				ConfigDirectory:         config.StaticDirectory("test-fixtures/Branch/basic/"),
-				ConfigVariables:         testAccBranchLiveVariables(organizationID, projectName, gitBranch, false),
-				ResourceName:            resourceName,
-				ImportState:             true,
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"git_branch", "parent_project_ref", "persistent"},
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/Branch/basic/"),
+				ConfigVariables:   testAccBranchLiveVariables(organizationID, projectName, gitBranch, false),
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: testAccBranchImportStateID(resourceName),
 			},
 		},
 	})
+}
+
+// testAccBranchImportStateID returns the import ID of a branch, in the form <project_ref>/<branch_id>.
+func testAccBranchImportStateID(resourceName string) resource.ImportStateIdFunc {
+	return func(s *terraform.State) (string, error) {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return "", fmt.Errorf("resource %s not found in state", resourceName)
+		}
+		return rs.Primary.Attributes["parent_project_ref"] + "/" + rs.Primary.ID, nil
+	}
 }
 
 func TestAccBranchResource_update(t *testing.T) {
@@ -156,12 +167,12 @@ func TestAccBranchResource_update(t *testing.T) {
 			},
 			// ImportState testing
 			{
-				ConfigDirectory:         config.StaticDirectory("test-fixtures/Branch/basic/"),
-				ConfigVariables:         testAccBranchLiveVariables(organizationID, projectName, "feature", true),
-				ResourceName:            resourceName,
-				ImportState:             true,
-				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"git_branch", "parent_project_ref", "persistent"},
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/Branch/basic/"),
+				ConfigVariables:   testAccBranchLiveVariables(organizationID, projectName, "feature", true),
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: testAccBranchImportStateID(resourceName),
 			},
 			// Delete testing automatically occurs in TestCase
 		},
@@ -445,5 +456,78 @@ func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
 	}
 	if got, want := resp.Diagnostics.Errors()[0].Detail(), "unable to read branch database, got status 403"; !strings.Contains(got, want) {
 		t.Errorf("error = %q, want it to contain %q", got, want)
+	}
+}
+
+func TestBranchResource_ImportState(t *testing.T) {
+	t.Parallel()
+	s := testResourceSchema(t, NewBranchResource())
+
+	// A nil client proves ImportState never calls the API: Terraform calls Read afterwards.
+	resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
+	(&BranchResource{}).ImportState(t.Context(), fwresource.ImportStateRequest{ID: testProjectRef + "/" + testBranchUUID}, resp)
+	var id, projectRef types.String
+	resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("id"), &id)...)
+	resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("parent_project_ref"), &projectRef)...)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected error: %v", resp.Diagnostics)
+	}
+	if id.ValueString() != testBranchUUID || projectRef.ValueString() != testProjectRef {
+		t.Fatalf("state id = %q, parent_project_ref = %q; want %q and %q", id.ValueString(), projectRef.ValueString(), testBranchUUID, testProjectRef)
+	}
+
+	resp = &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
+	(&BranchResource{}).ImportState(t.Context(), fwresource.ImportStateRequest{ID: testBranchUUID}, resp)
+	if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Invalid Import ID" {
+		t.Fatalf("expected Invalid Import ID without a project ref, got %v", resp.Diagnostics)
+	}
+}
+
+// After an import, state holds only the branch ID and parent project ref, so Read fills in the rest from the API.
+func TestBranchResource_ReadAfterImport(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == branchApiPath:
+			fmt.Fprintf(w, `{"ref":%q,"db_host":"db.example.com","db_port":5432,"postgres_version":"15.1","status":"ACTIVE_HEALTHY"}`, testBranchRef)
+		case r.Method == http.MethodGet && r.URL.Path == branchesApiPath:
+			fmt.Fprintf(w, `[{"id":%q,"name":"feature","git_branch":"feature","parent_project_ref":%q,"project_ref":%q,"persistent":true,"is_default":false,"status":"FUNCTIONS_DEPLOYED","with_data":false,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}]`,
+				testBranchUUID, testProjectRef, testBranchRef)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+
+	client, err := api.NewClientWithResponses(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := new(BranchResource{client: client})
+	s := testResourceSchema(t, r)
+	prior := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{
+		"id":                 testBranchUUID,
+		"parent_project_ref": testProjectRef,
+	})}
+	resp := &fwresource.ReadResponse{State: prior}
+	r.Read(t.Context(), fwresource.ReadRequest{State: prior}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected error: %v", resp.Diagnostics)
+	}
+
+	var got BranchResourceModel
+	resp.Diagnostics.Append(resp.State.Get(t.Context(), &got)...)
+	if got.GitBranch.ValueString() != "feature" {
+		t.Errorf("git_branch = %q, want %q", got.GitBranch.ValueString(), "feature")
+	}
+	if !got.Persistent.ValueBool() {
+		t.Errorf("persistent = %v, want true", got.Persistent)
+	}
+	if got.ParentProjectRef.ValueString() != testProjectRef {
+		t.Errorf("parent_project_ref = %q, want %q", got.ParentProjectRef.ValueString(), testProjectRef)
 	}
 }
