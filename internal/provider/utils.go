@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/errs"
 )
 
 // NullableToString converts an oapi-codegen [nullable.Nullable] to an appropriate
@@ -43,7 +44,62 @@ var terminalProjectStatuses = []api.V1ProjectWithDatabaseResponseStatus{
 // fails fast on terminal states (GOING_DOWN, INIT_FAILED, REMOVED, etc.) and
 // keeps polling on transient states (COMING_UP, RESTORING, ACTIVE_UNHEALTHY, etc.).
 func waitForProjectActive(ctx context.Context, projectRef string, client *api.ClientWithResponses, timeout time.Duration) diag.Diagnostics {
-	stateConf := &retry.StateChangeConf{
+	_, diags := waitForActive(ctx, "Project", projectRef, timeout, func() (any, string, error) {
+		httpResp, err := client.V1GetProjectWithResponse(ctx, projectRef)
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to get project status: %w", err)
+		}
+		// Branch refs are not served by the projects endpoint and return 404.
+		// Their status is available from the branches endpoint instead.
+		if httpResp.StatusCode() == http.StatusNotFound {
+			branch, status, err := refreshBranchStatus(ctx, projectRef, client)
+			if errs.NotFound(err) {
+				// Not a branch ref either; surface the original project lookup failure.
+				return nil, "", fmt.Errorf("unexpected status %d: %s", httpResp.StatusCode(), httpResp.Body)
+			}
+			return branch, status, err
+		}
+		if httpResp.JSON200 == nil {
+			return nil, "", fmt.Errorf("unexpected status %d: %s", httpResp.StatusCode(), httpResp.Body)
+		}
+
+		status := string(httpResp.JSON200.Status)
+		tflog.Debug(ctx, "Waiting for project to become active", map[string]interface{}{
+			"project_ref": projectRef,
+			"status":      status,
+		})
+
+		if slices.Contains(terminalProjectStatuses, httpResp.JSON200.Status) {
+			return nil, "", fmt.Errorf("project %s in terminal state: %s", projectRef, status)
+		}
+
+		return httpResp.JSON200, status, nil
+	})
+	return diags
+}
+
+// waitForBranchActive waits for a branch, identified by its id or project ref, to become ACTIVE_HEALTHY, and
+// returns the branch details from the last poll. Like waitForProjectActive, it fails fast on terminal states and
+// keeps polling on transient ones.
+func waitForBranchActive(ctx context.Context, branchIDOrRef string, client *api.ClientWithResponses, timeout time.Duration) (*api.BranchDetailResponse, diag.Diagnostics) {
+	result, diags := waitForActive(ctx, "Branch", branchIDOrRef, timeout, func() (any, string, error) {
+		return refreshBranchStatus(ctx, branchIDOrRef, client)
+	})
+	if diags.HasError() {
+		return nil, diags
+	}
+	branch, ok := result.(*api.BranchDetailResponse)
+	if !ok {
+		return nil, diag.Diagnostics{diag.NewErrorDiagnostic("Branch Not Ready", fmt.Sprintf("unexpected branch status result %T", result))}
+	}
+	return branch, nil
+}
+
+// waitForActive polls refresh until it reports ACTIVE_HEALTHY, keeping on through transient statuses, and returns the
+// result of the last poll. Projects and branches share these statuses. kind names the object ("Project", "Branch") in
+// the error.
+func waitForActive(ctx context.Context, kind, id string, timeout time.Duration, refresh retry.StateRefreshFunc) (any, diag.Diagnostics) {
+	stateConf := new(retry.StateChangeConf{
 		Pending: []string{
 			string(api.V1ProjectWithDatabaseResponseStatusACTIVEUNHEALTHY),
 			string(api.V1ProjectWithDatabaseResponseStatusRESTORING),
@@ -57,56 +113,31 @@ func waitForProjectActive(ctx context.Context, projectRef string, client *api.Cl
 		Target: []string{
 			string(api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY),
 		},
-		Refresh: func() (any, string, error) {
-			httpResp, err := client.V1GetProjectWithResponse(ctx, projectRef)
-			if err != nil {
-				return nil, "", fmt.Errorf("failed to get project status: %w", err)
-			}
-			// Branch refs are not served by the projects endpoint and return 404.
-			// Their status is available from the branches endpoint instead.
-			if httpResp.StatusCode() == http.StatusNotFound {
-				return refreshBranchStatus(ctx, projectRef, client, httpResp)
-			}
-			if httpResp.JSON200 == nil {
-				return nil, "", fmt.Errorf("unexpected status %d: %s", httpResp.StatusCode(), httpResp.Body)
-			}
-
-			status := string(httpResp.JSON200.Status)
-			tflog.Debug(ctx, "Waiting for project to become active", map[string]interface{}{
-				"project_ref": projectRef,
-				"status":      status,
-			})
-
-			if slices.Contains(terminalProjectStatuses, httpResp.JSON200.Status) {
-				return nil, "", fmt.Errorf("project %s in terminal state: %s", projectRef, status)
-			}
-
-			return httpResp.JSON200, status, nil
-		},
+		Refresh: refresh,
 		Timeout: timeout,
-	}
+	})
 
-	_, err := stateConf.WaitForStateContext(ctx)
+	// The error says whether the wait timed out or failed, so the message does not assume a timeout.
+	result, err := stateConf.WaitForStateContext(ctx)
 	if err != nil {
-		return diag.Diagnostics{diag.NewErrorDiagnostic(
-			"Project Not Ready",
-			fmt.Sprintf("Project %s did not become active within timeout: %s", projectRef, err),
+		return nil, diag.Diagnostics{diag.NewErrorDiagnostic(
+			kind+" Not Ready",
+			fmt.Sprintf("%s %s did not become active: %s", kind, id, err),
 		)}
 	}
-	return nil
+	return result, nil
 }
 
-// refreshBranchStatus polls branch status for refs that 404 on the projects
-// endpoint. BranchDetailResponseStatus shares its values with the project
-// status enum, so the result feeds the same state machine.
-func refreshBranchStatus(ctx context.Context, projectRef string, client *api.ClientWithResponses, projectResp *api.V1GetProjectResponse) (any, string, error) {
-	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, projectRef)
+// refreshBranchStatus reads the status of a branch, identified by its id or project ref, and returns an
+// errs.NotFoundErr when it does not exist. BranchDetailResponseStatus shares its values with the project
+// status enum, so the result feeds the same state machine as waitForProjectActive.
+func refreshBranchStatus(ctx context.Context, branchIDOrRef string, client *api.ClientWithResponses) (any, string, error) {
+	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, branchIDOrRef)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to get branch status: %w", err)
 	}
 	if httpResp.StatusCode() == http.StatusNotFound {
-		// Not a branch ref either; surface the original project lookup failure.
-		return nil, "", fmt.Errorf("unexpected status %d: %s", projectResp.StatusCode(), projectResp.Body)
+		return nil, "", errs.NewNotFoundErr("branch", branchIDOrRef)
 	}
 	if httpResp.JSON200 == nil {
 		return nil, "", fmt.Errorf("unexpected status %d: %s", httpResp.StatusCode(), httpResp.Body)
@@ -114,12 +145,12 @@ func refreshBranchStatus(ctx context.Context, projectRef string, client *api.Cli
 
 	status := string(httpResp.JSON200.Status)
 	tflog.Debug(ctx, "Waiting for branch to become active", map[string]interface{}{
-		"branch_ref": projectRef,
-		"status":     status,
+		"branch_id_or_ref": branchIDOrRef,
+		"status":           status,
 	})
 
 	if slices.Contains(terminalProjectStatuses, api.V1ProjectWithDatabaseResponseStatus(status)) {
-		return nil, "", fmt.Errorf("branch %s in terminal state: %s", projectRef, status)
+		return nil, "", fmt.Errorf("branch %s in terminal state: %s", branchIDOrRef, status)
 	}
 
 	return httpResp.JSON200, status, nil

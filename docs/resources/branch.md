@@ -5,6 +5,7 @@ subcategory: ""
 description: |-
   Branch database resource.
   -> Plan requirements: Branching is available on the Pro plan and above. See Supabase pricing https://supabase.com/pricing for details.
+  Creating a branch waits until its database is healthy, which usually takes a few minutes. Set timeouts.create to change how long to wait (default 5m).
 ---
 
 # supabase_branch (Resource)
@@ -12,6 +13,8 @@ description: |-
 Branch database resource.
 
 -> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.
+
+Creating a branch waits until its database is healthy, which usually takes a few minutes. Set `timeouts.create` to change how long to wait (default `5m`).
 
 ## Example Usage
 
@@ -34,11 +37,20 @@ resource "supabase_branch" "new" {
 
 - `persistent` (Boolean) Branch persistency
 - `region` (String) Database region
+- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
 
 - `database` (Attributes) Database connection details (see [below for nested schema](#nestedatt--database))
 - `id` (String) Branch identifier
+
+<a id="nestedblock--timeouts"></a>
+### Nested Schema for `timeouts`
+
+Optional:
+
+- `create` (String) Defaults to 5m
+
 
 <a id="nestedatt--database"></a>
 ### Nested Schema for `database`

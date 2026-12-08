@@ -27,17 +27,27 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 | Task                                      | Command                                                                           |
 | ----------------------------------------- | --------------------------------------------------------------------------------- |
 | Everything required before finishing      | `make check`                                                                      |
-| All tests                                 | `make test`                                                                       |
-| Some tests                                | `make test TESTARGS="-run TestAccThirdPartyAuthResource -v"`                      |
-| Live acceptance tests, in parallel        | `make testacc` (needs `SUPABASE_ACCESS_TOKEN` and `ORGANIZATION_ID`)              |
+| Unit tests (no `TestAcc*` tests)          | `make test`                                                                       |
+| Some unit tests                           | `make test TESTARGS="-run TestResolveAPIKeyImportID"`                                  |
+| Acceptance tests for one resource         | `make testacc TESTARGS="-run TestAccThirdPartyAuthResource_"` (see below)         |
 | Register new resources and data sources   | `make register`                                                                   |
 | Lint                                      | `make lint`                                                                       |
 | Regenerate `docs/` and `docs/schema.json` | `make generate`                                                                   |
 | Find API client methods                   | `go doc github.com/supabase/cli/pkg/api ClientWithResponses \| grep -i <keyword>` |
 
-- If you run `go test` directly, ALWAYS set `TF_ACC=1`. Without it, some of the tests are skipped and `go test` still prints `ok`.
+- `make test` sets `TF_ACC=0`, so it skips every test that runs through `resource.Test` or `resource.ParallelTest` (`TestAcc*`) and still prints `ok`. That includes the offline gock and example-plan `TestAcc*` tests. `make check` runs `make test`, so it does not run them either. If you run `go test` directly, set `TF_ACC=1` to include them.
+- `make testacc` sets `TF_ACC=1` and runs everything in `internal/provider`, with `-v`, `-parallel $(PARALLEL)` (default 3) and a 120 minute timeout. Without `ORGANIZATION_ID`, the live tests skip themselves and only the offline `TestAcc*` tests run. With it set, every live test runs.
 - Live acceptance tests run against the Management API and create and delete real projects. They are skipped unless `ORGANIZATION_ID` is set, so don't set it unless you mean to run them. Unit tests and the remaining gock-based `TestAcc*` tests need no credentials or network.
 - `make check` may modify files under `docs/`. Commit those changes. CI fails when committed docs differ from generated ones.
+
+### Running acceptance tests for your change
+
+When you change a resource, data source or shared helper, run the acceptance tests that cover it, in addition to `make check`:
+
+1. Offline tests only (no credentials, no network): `make testacc TESTARGS="-run TestAccSettingsResource_"`. Use this for a resource that still has gock tests.
+2. Live tests for the resource you changed: set `SUPABASE_ACCESS_TOKEN` and `ORGANIZATION_ID`, then scope the run with `-run`, for example `make testacc TESTARGS="-run TestAccThirdPartyAuthResource_"`. The `_` stops the pattern from matching other resources whose names start the same way. Use `-run="TestAccBranchResource_|TestAccApiKeyResource_"` for several, quoting the pattern so the shell doesn't read `|` as a pipe.
+3. Never run `make testacc` with `ORGANIZATION_ID` set and no `-run`. It runs every live test, which takes a long time and creates many real projects. If a live run is interrupted, clean up with `make sweep`.
+4. If you have no credentials, say in your summary that you ran only the offline tests, and name the live tests the maintainer should run.
 
 ## Workflow
 
@@ -46,6 +56,7 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 3. Write or update a test that fails without your change. For bug fixes, reproduce the bug in a test first.
 4. Make the change.
 5. Run `make check` and fix every failure. Commit generated `docs/` changes.
+6. Run the acceptance tests for the resource you changed (see "Running acceptance tests for your change"). `make check` doesn't run them.
 
 ## Scope
 
