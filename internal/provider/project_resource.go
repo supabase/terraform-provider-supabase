@@ -41,6 +41,7 @@ const (
 var (
 	_ resource.Resource                = &projectResource{}
 	_ resource.ResourceWithImportState = &projectResource{}
+	_ resource.ResourceWithModifyPlan  = &projectResource{}
 )
 
 func NewProjectResource() resource.Resource {
@@ -182,7 +183,8 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"legacy_api_keys_enabled": schema.BoolAttribute{
 				MarkdownDescription: "Controls whether `anon` and `service_role` JWT-based api keys should be enabled. " +
 					"Please note: these keys are no longer recommended " +
-					"([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).",
+					"([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)). " +
+					"New projects start with these keys disabled, and due to an API limitation you can't set this to `false` when creating a project.",
 				DeprecationMessage: "Deprecated. This field will be removed once the transition to publishable and secret keys is complete.",
 				Optional:           true,
 				Computed:           true,
@@ -192,6 +194,34 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			},
 		},
 	}
+}
+
+// ModifyPlan rejects legacy_api_keys_enabled = false when creating a project.
+//
+// New projects start with the legacy API keys disabled, and the update endpoint rejects a request
+// that wouldn't change anything. Without this check the create fails after the project exists, and
+// Terraform keeps the new project in state, tainted.
+func (r *projectResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// A create has no prior state, and a destroy has no planned state.
+	if !req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var legacyKeysEnabled types.Bool
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("legacy_api_keys_enabled"), &legacyKeysEnabled)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if legacyKeysEnabled.IsNull() || legacyKeysEnabled.IsUnknown() || legacyKeysEnabled.ValueBool() {
+		return
+	}
+
+	resp.Diagnostics.AddAttributeError(
+		path.Root("legacy_api_keys_enabled"),
+		"Legacy API Keys Are Already Disabled",
+		"New projects start with the legacy anon and service_role API keys disabled, and due to an API limitation legacy_api_keys_enabled can't be set to false when creating a project. "+
+			"Remove the attribute, or set it to true to enable the legacy keys.",
+	)
 }
 
 func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
