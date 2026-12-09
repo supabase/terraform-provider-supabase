@@ -283,6 +283,13 @@
                 "description_kind": "markdown",
                 "computed": true
               },
+              "verify_jwt": {
+                "type": "bool",
+                "description": "Whether to validate JWT tokens of incoming requests. Set to `false` for e.g. webhook receivers that verify requests themselves. If unset, new functions verify JWTs and existing functions keep their setting.",
+                "description_kind": "markdown",
+                "optional": true,
+                "computed": true
+              },
               "version": {
                 "type": "number",
                 "description": "Currently deployed function version",
