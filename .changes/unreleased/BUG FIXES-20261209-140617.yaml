@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: Allow importing an existing supabase_project without supplying or changing its database password.
+time: 2026-12-09T14:06:17.938949+01:00
+custom:
+    PR: "485"
