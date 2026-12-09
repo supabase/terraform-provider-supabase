@@ -68,17 +68,21 @@ Read-Only:
 
 ## Import
 
-Import is supported using the following syntax:
+The `<parent_project_ref>` in an import ID is the reference ID of the branch's parent project. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<parent_project_ref>`.
+
+The `<branch_id>` is the branch's UUID. Run `supabase branches list` to find it.
+
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
+
+```terraform
+import {
+  to = supabase_branch.development
+  id = "<parent_project_ref>/<branch_id>"
+}
+```
 
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Branches can be imported using the parent project reference and the branch ID,
-# separated by a '/'.
-#
-# - project_ref: The reference of the parent project. Found in the Supabase
-#   dashboard under Project Settings -> General, or in the project's URL:
-#   https://supabase.com/dashboard/project/<project_ref>
-# - branch_id: The UUID of the branch. Run `supabase branches list` to find it.
-terraform import supabase_branch.development <project_ref>/<branch_id>
+terraform import supabase_branch.development <parent_project_ref>/<branch_id>
 ```

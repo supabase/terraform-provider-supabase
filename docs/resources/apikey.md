@@ -53,27 +53,30 @@ Read-Only:
 
 ## Import
 
-Import is supported using the following syntax:
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
 
-The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute to import a key by its UUID. The `id` field in the output of `supabase projects api-keys --output json --project-ref <project_ref>` is the UUID:
+
+```terraform
+import {
+  to = supabase_apikey.example
+  id = "<project_ref>/<api_key_id>"
+}
+```
+
+You can also import a key by its name:
+
+```terraform
+import {
+  to = supabase_apikey.example
+  id = "<project_ref>/<api_key_name>"
+}
+```
+
+Key names are unique only within a key type, so a publishable key and a secret key in the same project can share a name. If a name matches more than one key, import fails as ambiguous. Use the UUID, or add the key's type (`publishable` or `secret`) to the ID as `<project_ref>/<api_key_name>/<api_key_type>`.
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can import a key by its UUID, for example:
 
 ```shell
-# API keys can be imported using the project reference and the key's name,
-# separated by a '/'.
-#
-# - project_ref: Found in the Supabase dashboard under Project Settings -> General,
-#   or in the project's URL: https://supabase.com/dashboard/project/<project_ref>
-# - api_key_name: Found in the Supabase dashboard under Project Settings -> API Keys.
-terraform import supabase_apikey.example <project_ref>/<api_key_name>
-
-# If multiple keys in the project share the same name, a type must also be provided.
-#
-# - api_key_type: The `type` of the target key (publishable or secret).
-terraform import supabase_apikey.example <project_ref>/<api_key_name>/<api_key_type>
-
-# Alternatively, the key's UUID can be used instead of its name.
-#
-# - api_key_id: The `id` field of the target key from the JSON output of:
-#     supabase projects api-keys --output json --project-ref <project_ref>
 terraform import supabase_apikey.example <project_ref>/<api_key_id>
 ```
