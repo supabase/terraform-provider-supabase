@@ -1,6 +1,6 @@
 module github.com/supabase/terraform-provider-supabase/tools
 
-go 1.26.11
+go 1.26.12
 
 tool (
 	github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs
