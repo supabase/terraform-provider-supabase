@@ -10,9 +10,7 @@ import {
 
 # Import a project resource
 resource "supabase_project" "production" {
-  organization_id              = var.organization_id
-  name                         = "tf-example"
-  database_password_wo         = var.database_password
-  database_password_wo_version = 1
-  region                       = "ap-southeast-1"
+  organization_id = var.organization_id
+  name            = "tf-example"
+  region          = "ap-southeast-1"
 }

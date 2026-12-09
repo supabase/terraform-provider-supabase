@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -75,8 +76,8 @@ func TestAccProjectResource_basic(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 
-				// database_password and force_destroy are not returned by the API
-				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
+				// The API does not return the database password.
+				ImportStateVerifyIgnore: []string{"database_password"},
 			},
 		},
 	})
@@ -169,8 +170,8 @@ func TestAccProjectResource_update(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 
-				// database_password and force_destroy are not returned by the API
-				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
+				// The API does not return the database password.
+				ImportStateVerifyIgnore: []string{"database_password"},
 			},
 		},
 	})
@@ -430,8 +431,6 @@ func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
 				ImportStateVerifyIgnore: []string{
 					// The API doesn't return the password, so its version counter can't be imported.
 					"database_password_wo_version",
-					// force_destroy is not returned by the API either.
-					"force_destroy",
 				},
 			},
 			// Bumping the version rotates the password in place.
@@ -591,6 +590,95 @@ func projectPasswordsValue(t *testing.T, s schema.Schema, p projectPasswords) tf
 	return tftypes.NewValue(raw.Type(), vals)
 }
 
+func TestProjectResource_validatePasswordInputs(t *testing.T) {
+	t.Parallel()
+
+	s := testResourceSchema(t, NewProjectResource())
+	tests := map[string]struct {
+		inputs  projectPasswords
+		wantErr bool
+	}{
+		"neither is valid for import": {},
+		"inline only": {
+			inputs: projectPasswords{password: "inline"},
+		},
+		"write-only with version": {
+			inputs: projectPasswords{writeOnly: "write-only", version: 1},
+		},
+		"mutually exclusive": {
+			inputs:  projectPasswords{password: "inline", writeOnly: "write-only", version: 1},
+			wantErr: true,
+		},
+		"version requires write-only value": {
+			inputs:  projectPasswords{version: 1},
+			wantErr: true,
+		},
+		"write-only value requires version": {
+			inputs:  projectPasswords{writeOnly: "write-only"},
+			wantErr: true,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			raw := projectPasswordsValue(t, s, tc.inputs)
+			var attrs map[string]tftypes.Value
+			if err := raw.As(&attrs); err != nil {
+				t.Fatal(err)
+			}
+			attrs["id"] = tftypes.NewValue(tftypes.String, nil) // Output-only in configuration.
+			config, err := tfprotov6.NewDynamicValue(raw.Type(), tftypes.NewValue(raw.Type(), attrs))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			server, err := testAccProtoV6ProviderFactoriesActual["supabase"]()
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := server.ValidateResourceConfig(t.Context(), &tfprotov6.ValidateResourceConfigRequest{
+				TypeName: "supabase_project",
+				Config:   &config,
+				ClientCapabilities: &tfprotov6.ValidateResourceConfigClientCapabilities{
+					WriteOnlyAttributesAllowed: true,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.ContainsFunc(resp.Diagnostics, func(d *tfprotov6.Diagnostic) bool {
+				return d.Severity == tfprotov6.DiagnosticSeverityError
+			}); got != tc.wantErr {
+				for _, d := range resp.Diagnostics {
+					t.Logf("%s: %s", d.Summary, d.Detail)
+				}
+				t.Fatalf("validation HasError = %v, want %v", got, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestProjectResource_importDefaults(t *testing.T) {
+	t.Parallel()
+	r := new(projectResource)
+	s := testResourceSchema(t, r)
+	resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
+	r.ImportState(t.Context(), fwresource.ImportStateRequest{ID: testProjectRef}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
+	}
+	var state ProjectResourceModel
+	if diags := resp.State.Get(t.Context(), &state); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if state.Id.ValueString() != testProjectRef || !state.ForceDestroy.Equal(types.BoolValue(false)) {
+		t.Fatal("import must preserve identity and initialize the non-forced deletion default")
+	}
+	if !state.DatabasePassword.IsNull() || !state.DatabasePasswordWo.IsNull() || !state.DatabasePasswordWoVersion.IsNull() {
+		t.Fatal("import must not set a password or its version")
+	}
+}
+
 func TestProjectResource_updatePassword(t *testing.T) {
 	t.Parallel()
 
@@ -605,6 +693,18 @@ func TestProjectResource_updatePassword(t *testing.T) {
 		wantVersion int64  // database_password_wo_version in the returned state; 0 means null.
 		wantErr     string // Substring of the error; empty means no error.
 	}{
+		"omitting inline password leaves the value unchanged": {
+			prior: projectPasswords{password: "inline"},
+		},
+		"omitting write-only configuration leaves the value unchanged": {
+			prior: projectPasswords{version: 1},
+		},
+		"version bump without a password sends nothing": {
+			prior:       projectPasswords{version: 1},
+			config:      projectPasswords{version: 2},
+			wantVersion: 1,
+			wantErr:     "Supply a database password",
+		},
 		"version bump sends the write-only password": {
 			prior:       projectPasswords{version: 1},
 			config:      projectPasswords{writeOnly: "rotated", version: 2},
@@ -747,8 +847,9 @@ func TestProjectResource_createPassword(t *testing.T) {
 
 	tests := map[string]struct {
 		config projectPasswords
-		want   string // db_pass in the POST body.
+		want   string // db_pass in the POST body. Empty means no request is expected.
 	}{
+		"missing": {},
 		"inline": {
 			config: projectPasswords{password: "inline"},
 			want:   "inline",
@@ -770,6 +871,9 @@ func TestProjectResource_createPassword(t *testing.T) {
 				defer mu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
 				switch {
+				case tc.want == "":
+					t.Errorf("unexpected request %s %s without password", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
 				case r.Method == http.MethodPost && r.URL.Path == projectsApiPath:
 					var body map[string]any
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -808,6 +912,12 @@ func TestProjectResource_createPassword(t *testing.T) {
 			}
 			resp := &fwresource.CreateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(plan.Type(), nil)}}
 			r.Create(t.Context(), req, resp)
+			if tc.want == "" {
+				if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Missing database password" {
+					t.Fatalf("expected missing password diagnostic: %v", resp.Diagnostics)
+				}
+				return
+			}
 			if resp.Diagnostics.HasError() {
 				t.Fatalf("unexpected error: %v", resp.Diagnostics)
 			}

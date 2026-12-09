@@ -93,21 +93,21 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Required:            true,
 			},
 			"database_password": schema.StringAttribute{
-				MarkdownDescription: "Password for the project database. Exactly one of `database_password` or " +
-					"`database_password_wo` must be set. This value is persisted in Terraform state in plaintext; " +
-					"prefer `database_password_wo` to keep it out of state.",
+				MarkdownDescription: "Password for the project database. Supply one password input when creating a project. " +
+					"Omit both password inputs when importing an existing project without changing its password. " +
+					"This value is persisted in Terraform state in plain text; prefer `database_password_wo` to keep it out of state.",
 				Optional:  true,
 				Sensitive: true,
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(4),
-					stringvalidator.ExactlyOneOf(path.MatchRoot("database_password_wo")),
+					stringvalidator.ConflictsWith(path.MatchRoot("database_password_wo")),
 					stringvalidator.PreferWriteOnlyAttribute(path.MatchRoot("database_password_wo")),
 				},
 			},
 			"database_password_wo": schema.StringAttribute{
 				MarkdownDescription: "Write-only password for the project database. Use a stable, retrievable secret source, " +
 					"such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. " +
-					"Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` " +
+					"Omit both password inputs to keep an existing project password unchanged. Unlike `database_password` " +
 					"this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, " +
 					"which is what triggers a rotation.",
 				Optional:  true,
@@ -121,8 +121,8 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"database_password_wo_version": schema.Int64Attribute{
 				MarkdownDescription: "Version counter for `database_password_wo`. Increment it to rotate the database password. " +
 					"A write-only value is absent from state, so this counter is what the provider compares to detect a rotation. " +
-					"Switching from `database_password` or applying write-only configuration after import sends the configured " +
-					"password to the API on the next apply. Use the existing password to avoid disrupting clients.",
+					"Switching from `database_password` or supplying the write-only password and its version after import " +
+					"sets the password on the next apply. Leave both inputs unset to keep the existing password.",
 				Optional: true,
 				Validators: []validator.Int64{
 					int64validator.AlsoRequires(path.MatchRoot("database_password_wo")),
@@ -209,7 +209,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	dbPass, diags := resolveDatabasePassword(ctx, req.Config, &data)
+	dbPass, diags := requireDatabasePassword(ctx, req.Config, &data)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -289,16 +289,21 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	// required attributes
-	if !plan.Name.Equal(state.Name) {
-		resp.Diagnostics.Append(updateName(ctx, &plan, r.Client())...)
-	}
-	if databasePasswordChanged(&plan, &state) {
-		dbPass, diags := resolveDatabasePassword(ctx, req.Config, &plan)
+	passwordChanged := databasePasswordChanged(&plan, &state)
+	var dbPass string
+	if passwordChanged {
+		dbPass, diags = requireDatabasePassword(ctx, req.Config, &plan)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
+	}
+
+	// required attributes
+	if !plan.Name.Equal(state.Name) {
+		resp.Diagnostics.Append(updateName(ctx, &plan, r.Client())...)
+	}
+	if passwordChanged {
 		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.Client(), dbPass)...)
 	}
 	if !plan.Region.Equal(state.Region) {
@@ -369,6 +374,8 @@ func (r *projectResource) retryInterval() time.Duration {
 
 func (r *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	// This option is local to the provider. Use the schema's non-forced default on import.
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("force_destroy"), types.BoolValue(false))...)
 }
 
 func createProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses, dbPass string) diag.Diagnostics {
@@ -617,7 +624,16 @@ func databasePasswordChanged(plan, state *ProjectResourceModel) bool {
 	if !plan.DatabasePasswordWoVersion.IsNull() {
 		return !plan.DatabasePasswordWoVersion.Equal(state.DatabasePasswordWoVersion)
 	}
-	return !plan.DatabasePassword.Equal(state.DatabasePassword)
+	// Removing the argument stops managing the password without sending a new value.
+	return !plan.DatabasePassword.IsNull() && !plan.DatabasePassword.Equal(state.DatabasePassword)
+}
+
+func requireDatabasePassword(ctx context.Context, cfg tfsdk.Config, data *ProjectResourceModel) (string, diag.Diagnostics) {
+	password, diags := resolveDatabasePassword(ctx, cfg, data)
+	if !diags.HasError() && password == "" {
+		diags.AddError("Missing database password", "Supply a database password when creating a project or requesting a password change.")
+	}
+	return password, diags
 }
 
 // resolveDatabasePassword returns the password to send to the API. Write-only

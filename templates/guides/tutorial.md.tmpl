@@ -60,17 +60,17 @@ Next, run `terraform apply` and confirm. Creating a project can take a few minut
 
 ### Importing a project
 
-If you have an existing project hosted on Supabase, you can import it into your Terraform state instead of creating a new one. Importing doesn't recreate the project, but applying afterwards can change its database password, as described below.
+If you have an existing project hosted on Supabase, you can import it into your Terraform state without recreating it or changing its database password.
 
-Edit `main.tf` with the following changes.
+Edit `main.tf` as shown below. Use the existing project's organization, name and region. You can remove the `database_password` variable from `variables.tf` if you only import existing projects.
 
 {{tffile "examples/guides/getting-started/main-import.tf"}}
 
-Run `terraform plan`. When Terraform prompts for `linked_project`, enter the reference ID of the existing project you're importing. You can find it in the dashboard under `Project Settings` > `General`. This is separate from the organization ID you set earlier. The plan should show `1 to import` and `1 to change`, for the database password version. Check that it doesn't show the project being replaced or destroyed, then run `terraform apply`. If your local Terraform state is empty, your project is imported from Supabase rather than recreated.
+Run `terraform plan`. When Terraform prompts for `linked_project`, enter the reference ID of the existing project you're importing. You can find it in the dashboard under `Project Settings` > `General`. This is separate from the organization ID you set earlier. If the configuration matches the existing project, the plan should show `1 to import` and no other changes. Review the plan before running `terraform apply`. If your local Terraform state is empty, your project is imported from Supabase rather than recreated.
 
 Alternatively, you may use the `terraform import ...` command without editing the resource file. For example, `terraform import supabase_project.production abcdefghijklmnopqrst` will let Terraform import your existing project with reference ID `abcdefghijklmnopqrst`.
 
-~> **Note:** The API never returns a project's database password, so Terraform cannot read it during import. The first `plan` after an import shows a change to `database_password_wo_version`, and applying it **sets the project's database password to the value in your configuration**. Set the `database_password` variable to the project's current password if you don't want it to change.
+~> **Note:** The API never returns the existing database password. Leave both password arguments and the write-only version unset to keep the password unchanged. Set a password argument only when you intend to manage or rotate it.
 
 ## Configuring a project
 

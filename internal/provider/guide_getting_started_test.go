@@ -1,7 +1,9 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -103,6 +105,19 @@ func TestGuideGettingStarted_createProject(t *testing.T) {
 	})
 }
 
+// expectGuideProjectImport checks the import metadata in addition to the action.
+type expectGuideProjectImport struct{}
+
+func (expectGuideProjectImport) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
+	for _, rc := range req.Plan.ResourceChanges {
+		if rc.Address == "supabase_project.production" && rc.Change != nil &&
+			rc.Change.Importing != nil && rc.Change.Importing.ID == testProjectRef {
+			return
+		}
+	}
+	resp.Error = errors.New("expected a planned import of the project")
+}
+
 func TestGuideGettingStarted_importProject(t *testing.T) {
 	server := newGuideServer(t, map[string]any{
 		projectApiPath: map[string]any{
@@ -128,17 +143,15 @@ func TestGuideGettingStarted_importProject(t *testing.T) {
 					t,
 					examples.GuideGettingStartedProviderConfig,
 					examples.GuideGettingStartedMainImportConfig,
-					examples.GuideGettingStartedVariablesConfig,
+					`variable "organization_id" { type = string }`,
 				),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
-					// The API can't return the database password, so importing plans a
-					// change to the write-only version, which the guide warns about.
 					PostApplyPostRefresh: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction("supabase_project.production", plancheck.ResourceActionUpdate),
+						expectGuideProjectImport{},
+						plancheck.ExpectResourceAction("supabase_project.production", plancheck.ResourceActionNoop),
 					},
 				},
-				PlanOnly:           true,
-				ExpectNonEmptyPlan: true,
+				PlanOnly: true,
 			},
 		},
 	})
