@@ -73,9 +73,11 @@ jobs:
     if: needs.changes.outputs.acceptance == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 121
-    # A new push to a pull request cancels the run for its older commit. Other runs never share a group.
+    # A new push to a pull request cancels the run for its older commit. Runs on main, whether from
+    # a push or the nightly schedule, share one group so they never test the same organization at
+    # once. Pull requests get a group each, so one cannot cancel another.
     concurrency:
-      group: testacc-${{ github.event.pull_request.number || github.run_id }}
+      group: ${{ github.event_name == 'pull_request_target' && format('testacc-pr-{0}', github.event.pull_request.number) || 'testacc-main' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,6 +93,12 @@ jobs:
         with:
           terraform_version: latest
           terraform_wrapper: false
+      - name: Record the tested commit
+        env:
+          TESTED_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          TESTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          echo "Tested commit: $TESTED_REPO@$TESTED_SHA" >> "$GITHUB_STEP_SUMMARY"
       - run: go mod download
       - name: Run acceptance tests
         id: tests

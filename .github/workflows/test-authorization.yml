@@ -1,10 +1,10 @@
 # Runs the acceptance tests on pull requests, including pull requests from forks, and controls who
 # can start them. A maintainer is anyone with write access to this repository. They run when either:
 #   - a maintainer opened the pull request, or
-#   - the pull request has the `automated-testing` label, and a maintainer added it or pushed the
-#     latest commit.
-# The label is removed again when anyone else adds it or pushes to the pull request, so it never
-# covers commits that no maintainer has seen.
+#   - the pull request has the `automated-testing` label.
+# Either way, the person who triggered the run (who opened, reopened or pushed to the pull request,
+# or added the label) must be a maintainer. The label is removed again when anyone else adds it or
+# pushes to the pull request, so it never covers commits that no maintainer has seen.
 #
 # The acceptance tests use real credentials, so this workflow uses pull_request_target. It runs
 # the base branch's copy of the workflow, so a pull request cannot change these checks. It never
@@ -29,7 +29,7 @@ jobs:
       contents: read
       pull-requests: write
     outputs:
-      approved: ${{ steps.author.outputs.is-maintainer == 'true' || (contains(github.event.pull_request.labels.*.name, 'automated-testing') && steps.sender.outputs.is-maintainer == 'true') }}
+      approved: ${{ steps.decide.outputs.approved }}
     steps:
       # For pull_request_target this checks out the base branch, which holds the is-maintainer
       # action. Never check out the pull request's code in this job.
@@ -45,13 +45,33 @@ jobs:
         uses: ./.github/actions/is-maintainer
         with:
           username: ${{ github.event.sender.login }}
+      # Tests run only when a maintainer triggered this run, and either a maintainer authored the
+      # pull request or a maintainer has labeled it. This stops someone else from pushing to a
+      # maintainer's branch, or reopening it, to get a run with secrets.
+      - id: decide
+        env:
+          AUTHOR_IS_MAINTAINER: ${{ steps.author.outputs.is-maintainer }}
+          SENDER_IS_MAINTAINER: ${{ steps.sender.outputs.is-maintainer }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'automated-testing') }}
+        run: |
+          if [ "$SENDER_IS_MAINTAINER" = true ] && { [ "$AUTHOR_IS_MAINTAINER" = true ] || [ "$LABELED" = true ]; }; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+          fi
+      # A failure here must not stop the gate, or the label could stay on after an unreviewed push.
       - name: Remove the label
         if: contains(github.event.pull_request.labels.*.name, 'automated-testing') && steps.sender.outputs.is-maintainer != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-        run: gh api --method DELETE "repos/$REPO/issues/$PR/labels/automated-testing"
+        run: gh api --method DELETE "repos/$REPO/issues/$PR/labels/automated-testing" || echo "::warning::Could not remove the automated-testing label."
+      - name: Require approval
+        if: steps.decide.outputs.approved != 'true'
+        run: |
+          echo "::error::Acceptance tests run after a maintainer reviews the changes and adds the 'automated-testing' label."
+          exit 1
 
   acceptance:
     name: Acceptance tests

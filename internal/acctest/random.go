@@ -26,13 +26,10 @@ func RandomName() string {
 	return runPrefix() + hex.EncodeToString(b)
 }
 
-// SweepPrefix returns the name prefix that sweepers delete. It is "acc-test" unless
+// SweepPrefix returns the name prefix that sweepers delete. It is "acc-test-" unless
 // ACC_TEST_RUN_ID is set, in which case it is the prefix that RandomName uses for that run.
 func SweepPrefix() string {
-	if id := runID(); id != "" {
-		return runPrefix()
-	}
-	return NamePrefix
+	return runPrefix()
 }
 
 // runPrefix returns the start of every name that RandomName produces, including the dash before

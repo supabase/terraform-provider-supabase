@@ -33,7 +33,7 @@ func TestSweepPrefix(t *testing.T) {
 		runID string
 		want  string
 	}{
-		"without a run ID": {"", "acc-test"},
+		"without a run ID": {"", "acc-test-"},
 		"with a run ID":    {"123-1", "acc-test-123-1-"},
 	}
 
