@@ -30,6 +30,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/supabase/cli/pkg/api"
 
+	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
@@ -460,4 +461,19 @@ func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
 	if got, want := resp.Diagnostics.Errors()[0].Detail(), "unable to read branch database, got status 403"; !strings.Contains(got, want) {
 		t.Errorf("error = %q, want it to contain %q", got, want)
 	}
+}
+
+// Plans the embedded documentation examples, so a broken example fails the tests
+// before it reaches the docs. Planning new resources makes no API calls.
+func TestAccBranchResource_example(t *testing.T) {
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			{
+				Config:             offlineProviderConfig + examples.BranchResourceConfig + "\n" + examples.BranchResourcePersistentConfig,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+		},
+	})
 }
