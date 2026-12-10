@@ -3,32 +3,46 @@
 page_title: "supabase_edge_function_secrets Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Edge function secrets resource - manages multiple secrets for edge functions
+  Manages the secrets of a project's Edge Functions https://supabase.com/docs/guides/functions/secrets. Each secret becomes an environment variable that every function in the project can read with Deno.env.get("NAME").
+  Terraform manages only the secrets you list. Secrets that were added in the dashboard or CLI are left alone, and removing a secret from the list deletes it from the project. Declare all of a project's secrets in one resource.
 ---
 
 # supabase_edge_function_secrets (Resource)
 
-Edge function secrets resource - manages multiple secrets for edge functions
+Manages the secrets of a project's [Edge Functions](https://supabase.com/docs/guides/functions/secrets). Each secret becomes an environment variable that every function in the project can read with `Deno.env.get("NAME")`.
+
+Terraform manages only the secrets you list. Secrets that were added in the dashboard or CLI are left alone, and removing a secret from the list deletes it from the project. Declare all of a project's secrets in one resource.
 
 ## Example Usage
 
 ```terraform
+variable "stripe_secret_key" {
+  type      = string
+  sensitive = true
+}
+
+variable "openai_api_key" {
+  type      = string
+  sensitive = true
+}
+
 resource "supabase_edge_function_secrets" "example" {
   project_ref = "mayuaycdtijbctgqbycg"
 
   secrets = [
     {
-      name  = "API_KEY"
-      value = "your-api-key-here"
-    },
-    {
-      name  = "DATABASE_URL"
-      value = "postgresql://user:pass@localhost:5432/db"
-    },
-    {
       name  = "STRIPE_SECRET_KEY"
-      value = "sk_test_..."
-    }
+      value = var.stripe_secret_key
+    },
+    {
+      name  = "OPENAI_API_KEY"
+      value = var.openai_api_key
+    },
+    {
+      # Values that aren't sensitive can be written in the configuration.
+      name  = "APP_ENV"
+      value = "production"
+    },
   ]
 }
 ```
@@ -38,53 +52,47 @@ resource "supabase_edge_function_secrets" "example" {
 
 ### Required
 
-- `project_ref` (String) Project reference ID
-- `secrets` (Attributes Set) Set of secrets for edge functions (see [below for nested schema](#nestedatt--secrets))
+- `project_ref` (String) The reference ID of the project whose secrets this resource manages. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL. Changing it deletes the secrets from the old project and creates them in the new one.
+- `secrets` (Attributes Set) The secrets to set. Adding an entry creates the secret, changing a `value` updates it, and removing an entry deletes it from the project. A project accepts at most 100 secrets in one request, so one resource can manage at most 100. (see [below for nested schema](#nestedatt--secrets))
 
 ### Read-Only
 
-- `id` (String) Project identifier
-- `secret_digests` (Map of String) Map of secret name to the SHA-256 hex digest of the secret value. Computed by the provider at plan time (when plaintext values are known) and updated after each apply. Used to detect drift when a secret has been changed outside of Terraform: if the digest returned by the API no longer matches the locally computed digest, the provider marks the affected secret value as null so Terraform will plan an update.
+- `id` (String) The project reference ID. It has the same value as `project_ref`.
+- `secret_digests` (Map of String) A map of each secret's name to the SHA-256 hash of its value, as hex. Supabase never returns a secret's value, so Terraform compares these hashes to notice when a secret was changed outside Terraform.
 
 <a id="nestedatt--secrets"></a>
 ### Nested Schema for `secrets`
 
 Required:
 
-- `name` (String) Name of the secret. Must not start with the `SUPABASE_` prefix — such names are reserved internally by Supabase, cannot be created, updated, or deleted via the API, and are automatically filtered out from reads and imports.
-- `value` (String, Sensitive) The plaintext secret value. Stored in Terraform state when managed by Terraform. After an import this field will be `null` because the Supabase API only returns SHA-256 digests — see the Import section below.
+- `name` (String) The environment variable name, up to 256 characters. Names that start with `SUPABASE_` are reserved by Supabase and are rejected when you apply. Renaming a secret deletes the old name and creates the new one.
+- `value` (String, Sensitive) The secret's value, up to 24,576 characters. Marked sensitive, so Terraform hides it in plan output. If the value is changed outside Terraform, the next plan shows it changing and apply overwrites it. After an import it is unset until you add it to your configuration.
 
-## Behavioral Notes
+## Behavior
 
-### Secret values in state
+### Changes made outside Terraform
 
-Plaintext `secrets[*].value` is stored in Terraform state only when the secret is managed (created or updated) directly by Terraform. Always use a [remote state backend with encryption](https://developer.hashicorp.com/terraform/language/backend) to protect sensitive values.
+Terraform manages only the secrets named in `secrets`. A secret that exists in the project but isn't in your configuration is ignored: it isn't shown in a plan and Terraform never deletes it.
 
-### Plan-time digest computation
+Supabase never returns a secret's value, so Terraform compares hashes of the values (`secret_digests`) to notice changes. If someone changes a managed secret in the dashboard or CLI, the next plan shows that secret's `value` changing, and applying restores the value in your configuration. If someone deletes a managed secret, the next plan creates it again.
 
-The provider computes `secret_digests` during the plan phase (before apply) when plaintext values are available. This means the planned value of `secret_digests` is visible in `terraform plan` output and is used to detect drift on the next refresh.
+### Reserved names
 
-### Drift detection
-
-On each `terraform refresh` / `terraform plan`, the provider fetches the current SHA-256 digests from the API and compares them to locally stored digests. If a digest differs (i.e. a secret was changed out-of-band), the affected `value` is set to `null` in state so Terraform shows a diff and prompts you to re-supply the value.
-
-### Reserved `SUPABASE_` prefix
-
-Secret names starting with `SUPABASE_` are reserved by Supabase and cannot be created, updated, or deleted via the management API. The provider filters them out during reads and imports — they will never appear in Terraform state. Attempting to declare a secret with a `SUPABASE_` prefix will result in an API error at apply time.
+Secrets whose names start with `SUPABASE_` are reserved by Supabase. Terraform never reads or imports them, and declaring one fails when you apply. The project's built-in variables, such as `SUPABASE_URL`, are available to your functions without being declared.
 
 ### One resource per project
 
-For a given `project_ref`, multiple `supabase_edge_function_secrets` resources can technically coexist, each managing its own subset of secret names. On apply, the provider first deletes any remote secrets that are currently tracked in that resource's state but no longer present in its `secrets` configuration, then upserts the remaining planned secrets via a bulk-upsert API call. This means two resources targeting the same `project_ref` will not delete each other's secrets as long as they manage disjoint secret names. However, if two resources declare the same secret `name`, the last apply wins for that secret and can cause unexpected churn or drift between resources. To avoid conflicts and simplify management, it is strongly recommended to consolidate all secrets for a project into a single `supabase_edge_function_secrets` resource, or at least ensure that secret names are cleanly partitioned across resources.
+Declare all of a project's secrets in a single resource. If two resources manage the same `project_ref` with different secret names, they don't interfere with each other. If both declare the same name, whichever applies last wins and the other shows a change on its next plan.
 
-### Empty `secrets` set
+### An empty `secrets` set
 
-Declaring `secrets = []` means the provider tracks no secrets. It will not absorb any existing remote secrets into state, and it will not issue delete calls unless secret names are already present in state. This is intentional and prevents accidental removal of out-of-band secrets.
+`secrets = []` manages no secrets. Terraform removes any secrets it created earlier and leaves the others alone.
 
 ## Import
 
 The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
 
-~> **Important:** The Supabase API returns only SHA-256 digests of secret values, never the plaintext. After import, `secret_digests` holds the digests and `secrets[*].value` is null for every secret. Secrets with a `SUPABASE_` prefix are reserved and aren't imported. Add the plaintext values to your configuration and run `terraform plan` to reconcile state. Always use an encrypted remote state backend, because the values are sensitive.
+Importing adds every secret in the project, except those starting with `SUPABASE_`, to state. Supabase never returns secret values, so after an import every `value` is unset. Add the values to your configuration and run `terraform plan`, which shows each value being set. Applying it writes the values to the project.
 
 In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
 
