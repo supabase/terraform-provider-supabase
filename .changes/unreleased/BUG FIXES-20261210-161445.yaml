@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_project: Replace the project when `region` or `organization_id` changes, instead of an in-place update that failed at apply after sending any name or password change in the same run'
+time: 2026-12-10T16:14:45-05:00
+custom:
+    PR: "495"
