@@ -1923,6 +1923,7 @@ func TestSettingsResource_ImportState(t *testing.T) {
 	testCases := map[string]struct {
 		routes       map[string]settingsReadReply
 		wantDatabase string
+		wantNetwork  string
 		wantStorage  bool
 	}{
 		// ImportState leaves the state with only an ID, so the Read that Terraform runs next removes it and
@@ -1944,6 +1945,20 @@ func TestSettingsResource_ImportState(t *testing.T) {
 				"GET " + sslEnforcementApiPath:      {http.StatusOK, `{"currentConfig":{"database":true},"appliedSuccessfully":true}`},
 			},
 			wantDatabase: `{"max_connections":100}`,
+			wantNetwork:  `{"restrictions":[]}`,
+		},
+		"imports mixed IPv4 and IPv6 network restrictions": {
+			routes: map[string]settingsReadReply{
+				"GET " + projectApiPath:             settingsActiveProject,
+				"GET " + dbConfigApiPath:            {http.StatusOK, `{"max_connections":100}`},
+				"GET " + networkRestrictionsApiPath: {http.StatusOK, `{"config":{"dbAllowedCidrs":["203.0.113.1/32"],"dbAllowedCidrsV6":["2001:db8::/48"]}}`},
+				"GET " + postgrestApiPath:           {http.StatusOK, `{"db_schema":"public","max_rows":1000,"db_extra_search_path":"","db_pool":null}`},
+				"GET " + authConfigApiPath:          {http.StatusOK, `{"site_url":"http://localhost:3000"}`},
+				"GET " + storageConfigApiPath:       settingsNotFound,
+				"GET " + sslEnforcementApiPath:      {http.StatusOK, `{"currentConfig":{"database":true},"appliedSuccessfully":true}`},
+			},
+			wantDatabase: `{"max_connections":100}`,
+			wantNetwork:  `{"restrictions":["203.0.113.1/32","2001:db8::/48"]}`,
 		},
 	}
 
@@ -1966,6 +1981,9 @@ func TestSettingsResource_ImportState(t *testing.T) {
 			}
 			if got.Database.ValueString() != tc.wantDatabase {
 				t.Errorf("database = %q, want %q", got.Database.ValueString(), tc.wantDatabase)
+			}
+			if tc.wantNetwork != "" && got.Network.ValueString() != tc.wantNetwork {
+				t.Errorf("network = %q, want %q", got.Network.ValueString(), tc.wantNetwork)
 			}
 			if !got.Storage.IsNull() {
 				t.Errorf("storage = %q, want null", got.Storage.ValueString())
@@ -1992,5 +2010,263 @@ func TestUpdateStorageConfigUnavailableReadBack(t *testing.T) {
 	}
 	if plan.Storage.ValueString() != storage {
 		t.Errorf("storage = %q, want the planned %q", plan.Storage.ValueString(), storage)
+	}
+}
+
+func TestParseNetworkConfig(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		field jsontypes.Normalized
+		resp  *api.NetworkRestrictionsResponse
+		want  string
+	}{
+		"empty restrictions with nil API lists stays empty array": {
+			field: jsontypes.NewNormalizedValue(`{"restrictions":[]}`),
+			resp:  &api.NetworkRestrictionsResponse{},
+			want:  `{"restrictions":[]}`,
+		},
+		"empty restrictions with empty API lists stays empty array": {
+			field: jsontypes.NewNormalizedValue(`{"restrictions":[]}`),
+			resp: &api.NetworkRestrictionsResponse{
+				Config: struct {
+					DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+					DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+				}{
+					DbAllowedCidrs:   &[]string{},
+					DbAllowedCidrsV6: &[]string{},
+				},
+			},
+			want: `{"restrictions":[]}`,
+		},
+		"import with empty API response returns empty array": {
+			field: jsontypes.NewNormalizedNull(),
+			resp:  &api.NetworkRestrictionsResponse{},
+			want:  `{"restrictions":[]}`,
+		},
+		"import with mixed IPv4 and IPv6 returns API lists": {
+			field: jsontypes.NewNormalizedNull(),
+			resp: &api.NetworkRestrictionsResponse{
+				Config: struct {
+					DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+					DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+				}{
+					DbAllowedCidrs:   &[]string{"203.0.113.1/32"},
+					DbAllowedCidrsV6: &[]string{"2001:db8::/48"},
+				},
+			},
+			want: `{"restrictions":["203.0.113.1/32","2001:db8::/48"]}`,
+		},
+		"IPv6 before IPv4 preserves configured order": {
+			field: jsontypes.NewNormalizedValue(`{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`),
+			resp: &api.NetworkRestrictionsResponse{
+				Config: struct {
+					DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+					DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+				}{
+					DbAllowedCidrs:   &[]string{"203.0.113.1/32"},
+					DbAllowedCidrsV6: &[]string{"2001:db8::/48"},
+				},
+			},
+			want: `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+		},
+		"IPv6-only custom order stays stable": {
+			field: jsontypes.NewNormalizedValue(`{"restrictions":["2001:db8:2::/48","2001:db8:1::/48"]}`),
+			resp: &api.NetworkRestrictionsResponse{
+				Config: struct {
+					DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+					DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+				}{
+					DbAllowedCidrsV6: &[]string{"2001:db8:1::/48", "2001:db8:2::/48"},
+				},
+			},
+			want: `{"restrictions":["2001:db8:2::/48","2001:db8:1::/48"]}`,
+		},
+		"IPv4-only custom order stays stable": {
+			field: jsontypes.NewNormalizedValue(`{"restrictions":["203.0.113.2/32","203.0.113.1/32"]}`),
+			resp: &api.NetworkRestrictionsResponse{
+				Config: struct {
+					DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+					DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+				}{
+					DbAllowedCidrs: &[]string{"203.0.113.1/32", "203.0.113.2/32"},
+				},
+			},
+			want: `{"restrictions":["203.0.113.2/32","203.0.113.1/32"]}`,
+		},
+		"non-canonical IPv6 CIDR matches canonical API response": {
+			field: jsontypes.NewNormalizedValue(`{"restrictions":["2001:0db8::/48","203.0.113.1/32"]}`),
+			resp: &api.NetworkRestrictionsResponse{
+				Config: struct {
+					DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+					DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+				}{
+					DbAllowedCidrs:   &[]string{"203.0.113.1/32"},
+					DbAllowedCidrsV6: &[]string{"2001:db8::/48"},
+				},
+			},
+			want: `{"restrictions":["2001:0db8::/48","203.0.113.1/32"]}`,
+		},
+		"out-of-band CIDR change replaces prior list": {
+			field: jsontypes.NewNormalizedValue(`{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`),
+			resp: &api.NetworkRestrictionsResponse{
+				Config: struct {
+					DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+					DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+				}{
+					DbAllowedCidrs:   &[]string{"203.0.113.1/32", "198.51.100.1/32"},
+					DbAllowedCidrsV6: &[]string{"2001:db8::/48"},
+				},
+			},
+			want: `{"restrictions":["203.0.113.1/32","198.51.100.1/32","2001:db8::/48"]}`,
+		},
+		"omitted restrictions key stays empty object": {
+			field: jsontypes.NewNormalizedValue(`{}`),
+			resp:  &api.NetworkRestrictionsResponse{},
+			want:  `{}`,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseNetworkConfig(tc.field, tc.resp)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.ValueString() != tc.want {
+				t.Errorf("got %s, want %s", got.ValueString(), tc.want)
+			}
+		})
+	}
+}
+
+func TestNetworkConfigRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		network    string
+		wantV4     []string
+		wantV6     []string
+		getReplyV4 *[]string
+		getReplyV6 *[]string
+		wantAfter  string
+	}{
+		"empty restrictions remain empty array": {
+			network:   `{"restrictions":[]}`,
+			wantV4:    []string{},
+			wantV6:    []string{},
+			wantAfter: `{"restrictions":[]}`,
+		},
+		"IPv6 before IPv4 round trips without drift": {
+			network:    `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+			wantV4:     []string{"203.0.113.1/32"},
+			wantV6:     []string{"2001:db8::/48"},
+			getReplyV4: &[]string{"203.0.113.1/32"},
+			getReplyV6: &[]string{"2001:db8::/48"},
+			wantAfter:  `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+		},
+		"IPv6-only restrictions remain stable when API reorders": {
+			network:    `{"restrictions":["2001:db8:2::/48","2001:db8:1::/48"]}`,
+			wantV4:     []string{},
+			wantV6:     []string{"2001:db8:2::/48", "2001:db8:1::/48"},
+			getReplyV6: &[]string{"2001:db8:1::/48", "2001:db8:2::/48"},
+			wantAfter:  `{"restrictions":["2001:db8:2::/48","2001:db8:1::/48"]}`,
+		},
+		"IPv4-only restrictions remain stable when API reorders": {
+			network:    `{"restrictions":["203.0.113.2/32","203.0.113.1/32"]}`,
+			wantV4:     []string{"203.0.113.2/32", "203.0.113.1/32"},
+			wantV6:     []string{},
+			getReplyV4: &[]string{"203.0.113.1/32", "203.0.113.2/32"},
+			wantAfter:  `{"restrictions":["203.0.113.2/32","203.0.113.1/32"]}`,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var mu sync.Mutex
+			var storedV4, storedV6 *[]string
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != networkRestrictionsApiPath {
+					t.Errorf("unexpected path %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method {
+				case http.MethodPost:
+					var req api.NetworkRestrictionsRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Fatalf("decode POST body: %v", err)
+					}
+					if req.DbAllowedCidrs == nil || !reflect.DeepEqual(*req.DbAllowedCidrs, tc.wantV4) {
+						t.Errorf("POST dbAllowedCidrs = %v, want %v", req.DbAllowedCidrs, tc.wantV4)
+					}
+					if req.DbAllowedCidrsV6 == nil || !reflect.DeepEqual(*req.DbAllowedCidrsV6, tc.wantV6) {
+						t.Errorf("POST dbAllowedCidrsV6 = %v, want %v", req.DbAllowedCidrsV6, tc.wantV6)
+					}
+					mu.Lock()
+					storedV4 = tc.getReplyV4
+					storedV6 = tc.getReplyV6
+					v4, v6 := storedV4, storedV6
+					mu.Unlock()
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(api.NetworkRestrictionsResponse{
+						Config: struct {
+							DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+							DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+						}{
+							DbAllowedCidrs:   v4,
+							DbAllowedCidrsV6: v6,
+						},
+					})
+				case http.MethodGet:
+					mu.Lock()
+					v4, v6 := storedV4, storedV6
+					mu.Unlock()
+					w.WriteHeader(http.StatusOK)
+					_ = json.NewEncoder(w).Encode(api.NetworkRestrictionsResponse{
+						Config: struct {
+							DbAllowedCidrs   *[]string `json:"dbAllowedCidrs,omitempty"`
+							DbAllowedCidrsV6 *[]string `json:"dbAllowedCidrsV6,omitempty"`
+						}{
+							DbAllowedCidrs:   v4,
+							DbAllowedCidrsV6: v6,
+						},
+					})
+				default:
+					t.Errorf("unexpected method %s", r.Method)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			model := SettingsResourceModel{
+				Id:         types.StringValue(testProjectRef),
+				ProjectRef: types.StringValue(testProjectRef),
+				Network:    jsontypes.NewNormalizedValue(tc.network),
+			}
+			if diags := updateNetworkConfig(t.Context(), &model, client); diags.HasError() {
+				t.Fatalf("updateNetworkConfig diagnostics: %v", diags)
+			}
+			if model.Network.ValueString() != tc.wantAfter {
+				t.Fatalf("after update: network = %s, want %s", model.Network.ValueString(), tc.wantAfter)
+			}
+
+			if diags := readNetworkConfig(t.Context(), &model, client); diags.HasError() {
+				t.Fatalf("readNetworkConfig diagnostics: %v", diags)
+			}
+			if model.Network.ValueString() != tc.wantAfter {
+				t.Fatalf("after read: network = %s, want %s", model.Network.ValueString(), tc.wantAfter)
+			}
+		})
 	}
 }

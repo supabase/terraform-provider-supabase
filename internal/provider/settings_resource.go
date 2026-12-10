@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"slices"
 	"sort"
@@ -1000,19 +1002,52 @@ func readNetworkConfig(ctx context.Context, state *SettingsResourceModel, client
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	var network NetworkConfig
-	if v4 := httpResp.JSON200.Config.DbAllowedCidrs; v4 != nil {
-		network.Restrictions = append(network.Restrictions, *v4...)
-	}
-	if v6 := httpResp.JSON200.Config.DbAllowedCidrsV6; v6 != nil {
-		network.Restrictions = append(network.Restrictions, *v6...)
-	}
-
-	if state.Network, err = parseConfig(state.Network, network); err != nil {
+	if state.Network, err = parseNetworkConfig(state.Network, httpResp.JSON200); err != nil {
 		msg := fmt.Sprintf("Unable to read network settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 	return nil
+}
+
+// parseNetworkConfig reconstructs network settings from the API response while
+// preserving the existing restriction order when the CIDR set is unchanged.
+func parseNetworkConfig(field jsontypes.Normalized, resp *api.NetworkRestrictionsResponse) (jsontypes.Normalized, error) {
+	network := NetworkConfig{
+		Restrictions: []string{},
+	}
+	if resp != nil {
+		if v4 := resp.Config.DbAllowedCidrs; v4 != nil {
+			network.Restrictions = append(network.Restrictions, *v4...)
+		}
+		if v6 := resp.Config.DbAllowedCidrsV6; v6 != nil {
+			network.Restrictions = append(network.Restrictions, *v6...)
+		}
+	}
+
+	var current NetworkConfig
+	if !field.IsNull() && !field.IsUnknown() {
+		if diags := field.Unmarshal(&current); !diags.HasError() && current.Restrictions != nil && equalCIDRSets(current.Restrictions, network.Restrictions) {
+			network.Restrictions = current.Restrictions
+		}
+	}
+
+	return parseConfig(field, network)
+}
+
+func equalCIDRSets(a, b []string) bool {
+	return maps.Equal(cidrSet(a), cidrSet(b))
+}
+
+func cidrSet(cidrs []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(cidrs))
+	for _, cidr := range cidrs {
+		key := cidr
+		if prefix, err := netip.ParsePrefix(cidr); err == nil {
+			key = prefix.String()
+		}
+		set[key] = struct{}{}
+	}
+	return set
 }
 
 func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -1052,7 +1087,7 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	if plan.Network, err = parseConfig(plan.Network, network); err != nil {
+	if plan.Network, err = parseNetworkConfig(plan.Network, httpResp.JSON201); err != nil {
 		msg := fmt.Sprintf("Unable to update network settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
