@@ -75,32 +75,41 @@ type ProjectResourceModel struct {
 
 func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Project resource",
+		MarkdownDescription: "Creates and manages a Supabase project: a dedicated Postgres database with its API, Auth, Storage and Realtime services. " +
+			"Creating a project waits until it's active. " +
+			"Destroying the project permanently deletes its database and everything stored in it.\n\n" +
+			"~> **Note:** `database_password` is stored in Terraform state in plaintext. " +
+			"Use `database_password_wo` to keep the password out of state. " +
+			"See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).",
 
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create: true,
-				Update: true,
-				Delete: true,
+				Create:            true,
+				CreateDescription: "Defaults to `5m`. How long to wait for the new project to become active.",
+				Update:            true,
+				UpdateDescription: "Defaults to `5m`. Only used when `instance_size` changes: how long to wait for the project to become active again.",
+				Delete:            true,
+				DeleteDescription: "Defaults to `5m`. Only used when `force_destroy` is `true`: how long to keep retrying the delete.",
 			}),
 		},
 		Attributes: map[string]schema.Attribute{
 			"organization_id": schema.StringAttribute{
-				MarkdownDescription: "Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings). " +
-					"Changing it replaces the project.",
+				MarkdownDescription: "Slug of the organization that owns the project, the short identifier after `/org/` in the Supabase dashboard URL " +
+					"(also shown under **Organization Settings**). Changing it replaces the project: Terraform deletes the existing project, including its database, and creates a new one.",
 				Required: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Name of the project",
+				MarkdownDescription: "Name of the project, as shown in the dashboard. Changing it renames the project in place.",
 				Required:            true,
 			},
 			"database_password": schema.StringAttribute{
-				MarkdownDescription: "Password for the project database. Exactly one of `database_password` or " +
-					"`database_password_wo` must be set. This value is persisted in Terraform state in plaintext; " +
-					"prefer `database_password_wo` to keep it out of state.",
+				MarkdownDescription: "Password for the project database. Must be at least 4 characters. Use a long, random value. " +
+					"Exactly one of `database_password` or `database_password_wo` must be set. " +
+					"Prefer `database_password_wo`, which keeps the password out of state. " +
+					"Changing it updates the database password in place.",
 				Optional:  true,
 				Sensitive: true,
 				Validators: []validator.String{
@@ -112,6 +121,7 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"database_password_wo": schema.StringAttribute{
 				MarkdownDescription: "Write-only password for the project database. Use a stable, retrievable secret source, " +
 					"such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. " +
+					"Must be at least 4 characters. " +
 					"Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` " +
 					"this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, " +
 					"which is what triggers a rotation.",
@@ -142,14 +152,21 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Default:  booldefault.StaticBool(false),
 			},
 			"region": schema.StringAttribute{
-				MarkdownDescription: "Region where the project is located. Changing it replaces the project.",
-				Required:            true,
+				MarkdownDescription: "Region where the project's database runs, for example `us-east-1`. " +
+					"See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. " +
+					"Changing it replaces the project: Terraform deletes the existing project, including its database, and creates a new one.",
+				Required: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"instance_size": schema.StringAttribute{
-				MarkdownDescription: "Desired instance size of the project.\n\n" +
+				MarkdownDescription: "Compute size of the project's database, which sets its CPU and memory. " +
+					"One of `nano`, `micro`, `small`, `medium`, `large`, `xlarge`, `2xlarge`, `4xlarge`, `8xlarge`, `12xlarge`, `16xlarge`, " +
+					"`24xlarge`, `24xlarge_optimized_memory`, `24xlarge_optimized_cpu`, `24xlarge_high_memory`, " +
+					"`48xlarge`, `48xlarge_optimized_memory`, `48xlarge_optimized_cpu` or `48xlarge_high_memory`. " +
+					"If you leave it out, Supabase chooses the size when it creates the project and the attribute reports it. " +
+					"Changing it resizes the project in place. A project with no compute add-on reports `nano`.\n\n" +
 					"-> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).",
 				Optional: true,
 				Computed: true,
@@ -181,8 +198,9 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"id": schema.StringAttribute{
-				MarkdownDescription: "Project identifier",
-				Computed:            true,
+				MarkdownDescription: "Reference ID of the project, a 20-character identifier such as `abcdefghijklmnopqrst`. " +
+					"Pass it as `project_ref` to other resources and data sources. It's also the ID to import an existing project with.",
+				Computed: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},

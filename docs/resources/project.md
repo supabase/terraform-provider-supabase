@@ -3,12 +3,15 @@
 page_title: "supabase_project Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Project resource
+  Creates and manages a Supabase project: a dedicated Postgres database with its API, Auth, Storage and Realtime services. Creating a project waits until it's active. Destroying the project permanently deletes its database and everything stored in it.
+  ~> Note: database_password is stored in Terraform state in plaintext. Use database_password_wo to keep the password out of state. See Sensitive data in state https://developer.hashicorp.com/terraform/language/state/sensitive-data.
 ---
 
 # supabase_project (Resource)
 
-Project resource
+Creates and manages a Supabase project: a dedicated Postgres database with its API, Auth, Storage and Realtime services. Creating a project waits until it's active. Destroying the project permanently deletes its database and everything stored in it.
+
+~> **Note:** `database_password` is stored in Terraform state in plaintext. Use `database_password_wo` to keep the password out of state. See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).
 
 ## Example Usage
 
@@ -51,19 +54,19 @@ resource "supabase_project" "production" {
 
 ### Required
 
-- `name` (String) Name of the project
-- `organization_id` (String) Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings). Changing it replaces the project.
-- `region` (String) Region where the project is located. Changing it replaces the project.
+- `name` (String) Name of the project, as shown in the dashboard. Changing it renames the project in place.
+- `organization_id` (String) Slug of the organization that owns the project, the short identifier after `/org/` in the Supabase dashboard URL (also shown under **Organization Settings**). Changing it replaces the project: Terraform deletes the existing project, including its database, and creates a new one.
+- `region` (String) Region where the project's database runs, for example `us-east-1`. See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. Changing it replaces the project: Terraform deletes the existing project, including its database, and creates a new one.
 
 ### Optional
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `database_password` (String, Sensitive) Password for the project database. Exactly one of `database_password` or `database_password_wo` must be set. This value is persisted in Terraform state in plaintext; prefer `database_password_wo` to keep it out of state.
-- `database_password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only password for the project database. Use a stable, retrievable secret source, such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, which is what triggers a rotation.
+- `database_password` (String, Sensitive) Password for the project database. Must be at least 4 characters. Use a long, random value. Exactly one of `database_password` or `database_password_wo` must be set. Prefer `database_password_wo`, which keeps the password out of state. Changing it updates the database password in place.
+- `database_password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only password for the project database. Use a stable, retrievable secret source, such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. Must be at least 4 characters. Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, which is what triggers a rotation.
 - `database_password_wo_version` (Number) Version counter for `database_password_wo`. Increment it to rotate the database password. A write-only value is absent from state, so this counter is what the provider compares to detect a rotation. Switching from `database_password` or applying write-only configuration after import sends the configured password to the API on the next apply. Use the existing password to avoid disrupting clients.
 - `force_destroy` (Boolean) When `true`, destroying a project that was recently created, restored, restarted or paused makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). Defaults to `false`, in which case destroy fails until the project is ready.
-- `instance_size` (String) Desired instance size of the project.
+- `instance_size` (String) Compute size of the project's database, which sets its CPU and memory. One of `nano`, `micro`, `small`, `medium`, `large`, `xlarge`, `2xlarge`, `4xlarge`, `8xlarge`, `12xlarge`, `16xlarge`, `24xlarge`, `24xlarge_optimized_memory`, `24xlarge_optimized_cpu`, `24xlarge_high_memory`, `48xlarge`, `48xlarge_optimized_memory`, `48xlarge_optimized_cpu` or `48xlarge_high_memory`. If you leave it out, Supabase chooses the size when it creates the project and the attribute reports it. Changing it resizes the project in place. A project with no compute add-on reports `nano`.
 
 -> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).
 - `legacy_api_keys_enabled` (Boolean, Deprecated) Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)). New projects start with these keys disabled, and due to an API limitation you can't set this to `false` when creating a project.
@@ -71,16 +74,16 @@ resource "supabase_project" "production" {
 
 ### Read-Only
 
-- `id` (String) Project identifier
+- `id` (String) Reference ID of the project, a 20-character identifier such as `abcdefghijklmnopqrst`. Pass it as `project_ref` to other resources and data sources. It's also the ID to import an existing project with.
 
 <a id="nestedblock--timeouts"></a>
 ### Nested Schema for `timeouts`
 
 Optional:
 
-- `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
-- `delete` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
-- `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+- `create` (String) Defaults to `5m`. How long to wait for the new project to become active.
+- `delete` (String) Defaults to `5m`. Only used when `force_destroy` is `true`: how long to keep retrying the delete.
+- `update` (String) Defaults to `5m`. Only used when `instance_size` changes: how long to wait for the project to become active again.
 
 ## Import
 
