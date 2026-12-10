@@ -81,3 +81,4 @@ jobs:
     secrets:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       ORGANIZATION_ID: ${{ secrets.ORGANIZATION_ID }}
+      SUPABASE_API_ENDPOINT: ${{ secrets.SUPABASE_API_ENDPOINT }}
