@@ -3,21 +3,29 @@
 page_title: "supabase_branch Data Source - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Branch data source.
+  Lists the database branches of a project, not including its default (production) branch. The set is empty when the project has no other branches.
+  ~> Upcoming change: This data source returns every branch of a project, so in a future release it will be available as supabase_branches, and supabase_branch will return a single branch.
   -> Plan requirements: Branching is available on the Pro plan and above. See Supabase pricing https://supabase.com/pricing for details.
 ---
 
 # supabase_branch (Data Source)
 
-Branch data source.
+Lists the database branches of a project, not including its default (production) branch. The set is empty when the project has no other branches.
+
+~> **Upcoming change:** This data source returns every branch of a project, so in a future release it will be available as `supabase_branches`, and `supabase_branch` will return a single branch.
 
 -> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.
 
 ## Example Usage
 
 ```terraform
+# Lists the branches of a project, other than its default branch.
 data "supabase_branch" "all" {
   parent_project_ref = "mayuaycdtijbctgqbycg"
+}
+
+output "branch_project_refs" {
+  value = [for branch in data.supabase_branch.all.branches : branch.project_ref]
 }
 ```
 
@@ -26,17 +34,17 @@ data "supabase_branch" "all" {
 
 ### Required
 
-- `parent_project_ref` (String) Parent project ref
+- `parent_project_ref` (String) Reference ID of the project to list the branches of. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.
 
 ### Read-Only
 
-- `branches` (Attributes Set) Branch databases (see [below for nested schema](#nestedatt--branches))
+- `branches` (Attributes Set) The project's branches, other than its default branch, as an unordered set. (see [below for nested schema](#nestedatt--branches))
 
 <a id="nestedatt--branches"></a>
 ### Nested Schema for `branches`
 
 Read-Only:
 
-- `git_branch` (String) Git branch
-- `id` (String) Branch identifier
-- `project_ref` (String) Branch project ref
+- `git_branch` (String) Name of the Git branch the database branch is for. Null if the branch isn't linked to a Git branch.
+- `id` (String) UUID of the branch.
+- `project_ref` (String) Reference ID of the branch's own project. Pass it as `project_ref` to resources and data sources that should target the branch.

@@ -11,6 +11,8 @@ var (
 	ProjectResourceWriteOnlyConfig string
 	//go:embed resources/supabase_branch/resource.tf
 	BranchResourceConfig string
+	//go:embed resources/supabase_branch/persistent.tf
+	BranchResourcePersistentConfig string
 	//go:embed resources/supabase_edge_function/resource.tf
 	EdgeFunctionResourceConfig string
 	//go:embed resources/supabase_edge_function_secrets/resource.tf

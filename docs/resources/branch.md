@@ -3,25 +3,49 @@
 page_title: "supabase_branch Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Branch database resource.
-  -> Plan requirements: Branching is available on the Pro plan and above. See Supabase pricing https://supabase.com/pricing for details.
-  Creating a branch waits until its database is healthy, which usually takes a few minutes. Set timeouts.create to change how long to wait (default 5m).
+  Creates and manages a database branch of a Supabase project: a separate project with its own database, for development, testing or previews. See Branching https://supabase.com/docs/guides/deployment/branching.
+  -> Plan requirements: Branching is available on the Pro plan and above. On a Free plan, creating a branch fails. See Supabase pricing https://supabase.com/pricing for details.
+  Creating a branch waits until its database is healthy. Set timeouts.create to change how long to wait (default 5m). The first branch you create for a project also turns branching on for it, which creates the project's default Production branch. Destroying a branch deletes its database.
+  ~> Note: database.password and database.jwt_secret are stored in Terraform state in plaintext. See Sensitive data in state https://developer.hashicorp.com/terraform/language/state/sensitive-data.
 ---
 
 # supabase_branch (Resource)
 
-Branch database resource.
+Creates and manages a database branch of a Supabase project: a separate project with its own database, for development, testing or previews. See [Branching](https://supabase.com/docs/guides/deployment/branching).
 
--> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.
+-> **Plan requirements:** Branching is available on the Pro plan and above. On a Free plan, creating a branch fails. See [Supabase pricing](https://supabase.com/pricing) for details.
 
-Creating a branch waits until its database is healthy, which usually takes a few minutes. Set `timeouts.create` to change how long to wait (default `5m`).
+Creating a branch waits until its database is healthy. Set `timeouts.create` to change how long to wait (default `5m`). The first branch you create for a project also turns branching on for it, which creates the project's default `Production` branch. Destroying a branch deletes its database.
+
+~> **Note:** `database.password` and `database.jwt_secret` are stored in Terraform state in plaintext. See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).
 
 ## Example Usage
 
+### Branch for a Git branch
+
 ```terraform
-resource "supabase_branch" "new" {
+# Creates a database branch for the Git branch "develop".
+resource "supabase_branch" "preview" {
   parent_project_ref = "mayuaycdtijbctgqbycg"
-  git_branch         = "main"
+  git_branch         = "develop"
+}
+
+# A branch is its own project. Use its reference ID wherever another resource or
+# data source asks for a project_ref.
+output "branch_project_ref" {
+  value = supabase_branch.preview.database.id
+}
+```
+
+### Persistent branch
+
+```terraform
+# A persistent branch stays until you delete it, which suits a long-lived
+# environment such as staging.
+resource "supabase_branch" "staging" {
+  parent_project_ref = "mayuaycdtijbctgqbycg"
+  git_branch         = "staging"
+  persistent         = true
 }
 ```
 
@@ -30,26 +54,26 @@ resource "supabase_branch" "new" {
 
 ### Required
 
-- `git_branch` (String) Git branch
-- `parent_project_ref` (String) Parent project ref. Changing this forces a new resource to be created.
+- `git_branch` (String) Name of the Git branch the database branch is for, for example `develop`. It's also the branch's name in the dashboard. Changing it renames the branch in place.
+- `parent_project_ref` (String) Reference ID of the project to branch from, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. Changing it replaces the branch.
 
 ### Optional
 
-- `persistent` (Boolean) Branch persistency
-- `region` (String) Database region
+- `persistent` (Boolean) Whether the branch is persistent. A persistent branch stays until you delete it, instead of being cleaned up with its Git branch, which suits long-lived environments such as staging. Defaults to `false`. Setting it to `true` fails on plans that don't include persistent branches.
+- `region` (String) Region where the branch database runs, for example `us-east-1`. See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. If you leave it out, Supabase chooses the region. Changing it replaces the branch.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
 
-- `database` (Attributes) Database connection details (see [below for nested schema](#nestedatt--database))
-- `id` (String) Branch identifier
+- `database` (Attributes) Connection details of the branch database, filled in by Supabase. (see [below for nested schema](#nestedatt--database))
+- `id` (String) UUID of the branch, not its project reference (use `database.id` for that). It's the second part of the import ID.
 
 <a id="nestedblock--timeouts"></a>
 ### Nested Schema for `timeouts`
 
 Optional:
 
-- `create` (String) Defaults to 5m
+- `create` (String) Defaults to `5m`. How long to wait for the branch database to become healthy.
 
 
 <a id="nestedatt--database"></a>
@@ -57,14 +81,14 @@ Optional:
 
 Read-Only:
 
-- `host` (String) Host
-- `id` (String) Branch project ref
-- `jwt_secret` (String, Sensitive) JWT secret
-- `password` (String, Sensitive) Password
-- `port` (Number) Port
-- `status` (String) Status
-- `user` (String) User
-- `version` (String) Postgres version
+- `host` (String) Hostname of the branch database.
+- `id` (String) Reference ID of the branch's own project. A branch is a separate project, so pass this as `project_ref` to resources and data sources that should target the branch. It is not the same as `id`.
+- `jwt_secret` (String, Sensitive) Secret the branch uses to sign and verify JSON Web Tokens (JWTs).
+- `password` (String, Sensitive) Password of the database user.
+- `port` (Number) Port of the branch database.
+- `status` (String) Current status of the branch database, for example `ACTIVE_HEALTHY`. It is updated on every refresh.
+- `user` (String) Database user to connect as.
+- `version` (String) Postgres version of the branch database.
 
 ## Import
 
