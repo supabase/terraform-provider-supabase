@@ -85,16 +85,41 @@ Optional:
 
 ## Import
 
-Import is supported using the following syntax:
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
+
+~> **Important:** The API doesn't return the database password, so import leaves it out of state. The first apply after import sends the configured `database_password` or `database_password_wo` to the API. Set it to the project's existing password to avoid disrupting clients, or see the last example below to import without sending a password.
+
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
+
+```terraform
+import {
+  to = supabase_project.production
+  id = "<project_ref>"
+}
+```
 
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Projects can be imported using the project reference.
-#
-# - project_ref: Found in the Supabase dashboard under Project Settings -> General,
-#   or in the project's URL: https://supabase.com/dashboard/project/<project_ref>
 terraform import supabase_project.production <project_ref>
 ```
 
-The API doesn't return the database password, so import leaves it out of state. The first apply after import sends the configured `database_password` or `database_password_wo` to the API. Set it to the project's existing password to avoid disrupting clients.
+To import a project without Terraform ever sending a password, ignore changes to `database_password`. The value you set is a placeholder and Terraform doesn't use it. Remove the `ignore_changes` setting when you want Terraform to manage the password:
+
+```terraform
+import {
+  to = supabase_project.production
+  id = "<project_ref>"
+}
+
+resource "supabase_project" "production" {
+  organization_id   = "<organization_id>"
+  name              = "<project_name>"
+  region            = "<region>"
+  database_password = "placeholder"
+
+  lifecycle {
+    ignore_changes = [database_password]
+  }
+}
+```
