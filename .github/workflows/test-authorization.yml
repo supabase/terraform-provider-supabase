@@ -1,5 +1,5 @@
 # Runs the acceptance tests on pull requests, including pull requests from forks, and controls who
-# can start them. They run when either:
+# can start them. A maintainer is anyone with write access to this repository. They run when either:
 #   - a maintainer opened the pull request, or
 #   - the pull request has the `automated-testing` label, and a maintainer added it or pushed the
 #     latest commit.
@@ -31,8 +31,8 @@ jobs:
     outputs:
       approved: ${{ steps.author.outputs.is-maintainer == 'true' || (contains(github.event.pull_request.labels.*.name, 'automated-testing') && steps.sender.outputs.is-maintainer == 'true') }}
     steps:
-      # For pull_request_target this checks out the base branch, which holds the maintainers list.
-      # Never check out the pull request's code in this job.
+      # For pull_request_target this checks out the base branch, which holds the is-maintainer
+      # action. Never check out the pull request's code in this job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

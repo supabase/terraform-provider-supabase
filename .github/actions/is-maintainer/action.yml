@@ -1,18 +1,18 @@
 name: Is maintainer
-description: Checks whether a GitHub user is listed in the maintainers file.
+description: Checks whether a GitHub user has write access to this repository.
 
 inputs:
   username:
     description: GitHub username to look up.
     required: true
-  maintainers-file:
-    description: Path to a file with one maintainer username per line.
+  token:
+    description: Token used to read the user's repository permission.
     required: false
-    default: .github/MAINTAINERS
+    default: ${{ github.token }}
 
 outputs:
   is-maintainer:
-    description: '"true" when the user is listed in the maintainers file, otherwise "false".'
+    description: '"true" when the user has write, maintain or admin access to the repository, otherwise "false".'
     value: ${{ steps.check.outputs.is-maintainer }}
 
 runs:
@@ -22,12 +22,36 @@ runs:
       shell: bash
       env:
         USERNAME: ${{ inputs.username }}
-        MAINTAINERS_FILE: ${{ inputs.maintainers-file }}
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ github.repository }}
       run: |
-        # An empty username would match blank lines, so reject it first.
-        if [ -n "$USERNAME" ] && grep -v '^[[:space:]]*#' "$MAINTAINERS_FILE" | tr -d '[:blank:]\r' | grep -Fxiq -- "$USERNAME"; then
-          echo "is-maintainer=true" >> "$GITHUB_OUTPUT"
-        else
+        # Reject anything that is not a plain login before it goes into an API path. This also
+        # rejects an empty username and bot accounts such as `dependabot[bot]`.
+        if ! [[ "$USERNAME" =~ ^[A-Za-z0-9-]+$ ]]; then
           echo "is-maintainer=false" >> "$GITHUB_OUTPUT"
-          echo "::notice::$USERNAME is not listed in $MAINTAINERS_FILE."
+          echo "::notice::'$USERNAME' is not a valid user login."
+          exit 0
         fi
+
+        # The API answers 404 for users who are not collaborators, which counts as "no access".
+        # Any other failure is an error, so a broken lookup never silently approves or denies.
+        if ! response=$(gh api "repos/$REPO/collaborators/$USERNAME/permission" --jq '.permission' 2>&1); then
+          if [[ "$response" == *"HTTP 404"* ]]; then
+            response=none
+          else
+            echo "::error::Could not look up the permission of $USERNAME: $response"
+            exit 1
+          fi
+        fi
+
+        # The permission is one of admin, write, read or none. Maintain maps to write and triage
+        # to read.
+        case "$response" in
+          admin | write)
+            echo "is-maintainer=true" >> "$GITHUB_OUTPUT"
+            ;;
+          *)
+            echo "is-maintainer=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$USERNAME does not have write access to $REPO."
+            ;;
+        esac
