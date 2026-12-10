@@ -10,14 +10,15 @@ description: |-
 
 {{ .Description | trimspace }}
 
-{{ if .HasExamples -}}
 ## Example Usage
 
-{{- range .ExampleFiles }}
+### Secret key
 
-{{ tffile . }}
-{{- end }}
-{{- end }}
+{{ tffile "examples/resources/supabase_apikey/resource.tf" }}
+
+### Publishable key
+
+{{ tffile "examples/resources/supabase_apikey/publishable.tf" }}
 
 {{ .SchemaMarkdown | trimspace }}
 {{- if or .HasImport .HasImportIDConfig .HasImportIdentityConfig }}

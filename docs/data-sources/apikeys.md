@@ -3,18 +3,24 @@
 page_title: "supabase_apikeys Data Source - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  API Keys data source
+  Reads the API keys of a project: the legacy anon and service_role keys, a publishable key and the secret keys. Use it to hand the keys to other systems, such as an application's environment variables, without managing the keys in Terraform. See API keys https://supabase.com/docs/guides/api/api-keys.
 ---
 
 # supabase_apikeys (Data Source)
 
-API Keys data source
+Reads the API keys of a project: the legacy `anon` and `service_role` keys, a publishable key and the secret keys. Use it to hand the keys to other systems, such as an application's environment variables, without managing the keys in Terraform. See [API keys](https://supabase.com/docs/guides/api/api-keys).
 
 ## Example Usage
 
 ```terraform
+# Reads the keys of a project, for example to pass them to an application.
 data "supabase_apikeys" "production" {
   project_ref = "mayuaycdtijbctgqbycg"
+}
+
+output "publishable_key" {
+  value     = data.supabase_apikeys.production.publishable_key
+  sensitive = true
 }
 ```
 
@@ -23,19 +29,19 @@ data "supabase_apikeys" "production" {
 
 ### Required
 
-- `project_ref` (String) Project reference ID
+- `project_ref` (String) Reference ID of the project to read the keys of. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.
 
 ### Read-Only
 
-- `anon_key` (String, Sensitive) Anonymous API key for the project
-- `publishable_key` (String, Sensitive) Publishable API key for the project
-- `secret_keys` (Attributes List, Sensitive) List of secret API keys for the project (see [below for nested schema](#nestedatt--secret_keys))
-- `service_role_key` (String, Sensitive) Service role API key for the project
+- `anon_key` (String, Sensitive) The legacy `anon` key. Null when the project has no legacy keys, which is the case for new projects. See `legacy_api_keys_enabled` on `supabase_project`.
+- `publishable_key` (String, Sensitive) A publishable key, safe to use in browsers and apps. Null if the project has none. If the project has more than one, only one is returned and which one isn't defined.
+- `secret_keys` (Attributes List, Sensitive) The project's secret keys, for server-side use. Empty when the project has none. (see [below for nested schema](#nestedatt--secret_keys))
+- `service_role_key` (String, Sensitive) The legacy `service_role` key, which bypasses Row Level Security (RLS). Null when the project has no legacy keys, which is the case for new projects.
 
 <a id="nestedatt--secret_keys"></a>
 ### Nested Schema for `secret_keys`
 
 Read-Only:
 
-- `api_key` (String, Sensitive) The secret API key value
-- `name` (String) Name of the secret key
+- `api_key` (String, Sensitive) The secret key value.
+- `name` (String) Name of the secret key.
