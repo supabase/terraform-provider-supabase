@@ -3,20 +3,30 @@
 page_title: "supabase_edge_function Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Edge Function resource
+  Deploys a Supabase Edge Function https://supabase.com/docs/guides/functions from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.
+  Relative paths resolve against the directory Terraform is run from, not the module's directory. Use ${path.module} to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing.
+  This resource doesn't manage verify_jwt. Each deployment uses the API default, true, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment status after uploading.
 ---
 
 # supabase_edge_function (Resource)
 
-Edge Function resource
+Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.
+
+Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing.
+
+This resource doesn't manage `verify_jwt`. Each deployment uses the API default, `true`, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment `status` after uploading.
 
 ## Example Usage
 
 ```terraform
-resource "supabase_edge_function" "foo" {
-  project_ref = "mayuaycdtijbctgqbycg"
-  slug        = "foo"
-  entrypoint  = "supabase/functions/foo/index.ts"
+resource "supabase_edge_function" "hello" {
+  project_ref = "<project_ref>"
+  slug        = "hello"
+  entrypoint  = "${path.module}/functions/hello/index.ts"
+  import_map  = "${path.module}/functions/hello/deno.json"
+  static_files = [
+    "${path.module}/functions/hello/*.json",
+  ]
 }
 ```
 
@@ -25,29 +35,31 @@ resource "supabase_edge_function" "foo" {
 
 ### Required
 
-- `entrypoint` (String) Path to the function entrypoint file
-- `project_ref` (String) Project ref
-- `slug` (String) URL-friendly identifier for the function
+- `entrypoint` (String) Path to the function's entrypoint file, for example `supabase/functions/hello/index.ts`. Only the file's base name is uploaded, so the entrypoint is deployed at the root of the function. Changing the path or the contents redeploys the function in place.
+- `project_ref` (String) The reference ID of the project to deploy the function to. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL. Changing it deletes the function from the old project and deploys it to the new one.
+- `slug` (String) The function's identifier, which also becomes its URL path: `https://<project_ref>.supabase.co/functions/v1/<slug>`. It must start with a letter and contain only letters, digits, hyphens and underscores. Changing it deletes the function and deploys a new one under the new slug, which changes the function's URL.
 
 ### Optional
 
-- `import_map` (String) Path to the import map file
-- `name` (String) Name of the function (defaults to slug if not specified)
-- `static_files` (List of String) List of glob patterns for static files to include
+- `import_map` (String) Path to a [Deno import map](https://supabase.com/docs/guides/functions/dependencies) JSON file. Like the entrypoint, only its base name is uploaded. Changing the path or the contents redeploys the function in place.
+- `name` (String) The display name shown in the Supabase dashboard. Defaults to `slug` when you don't set it. If you set it and later remove it, the previous name is kept. Changing it updates the function in place.
+- `static_files` (List of String) Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `["${path.module}/functions/hello/*.json"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here. Changing the matched files or their contents redeploys the function in place.
 
 ### Read-Only
 
-- `checksum` (String) SHA256 checksum of the deployed function bundle (remote)
-- `created_at` (Number) Timestamp when the function was created
-- `id` (String) Function identifier
-- `local_checksum` (String) SHA256 checksum of local source files before upload
-- `status` (String) Function deployment status
-- `updated_at` (Number) Timestamp when the function was last updated
-- `version` (Number) Currently deployed function version
+- `checksum` (String) The SHA-256 checksum of the bundle that Supabase stored for the deployed function.
+- `created_at` (Number) When the function was created, in milliseconds since the Unix epoch.
+- `id` (String) The function's unique ID, assigned by Supabase.
+- `local_checksum` (String) The SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply.
+- `status` (String) The function's status as reported by Supabase, for example `ACTIVE`. Terraform records it but doesn't wait for or check it.
+- `updated_at` (Number) When the function was last deployed, in milliseconds since the Unix epoch.
+- `version` (Number) The deployed version number. Supabase increments it each time the function is deployed.
 
 ## Import
 
-The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`. The `<slug>` is the function's slug, shown in the dashboard under **Edge Functions**.
+
+Importing downloads the deployed source into `./supabase/functions/<slug>` in the directory Terraform runs from. After an import, `static_files` and `local_checksum` aren't set, so the first plan shows a change that redeploys the function from the files named in your configuration.
 
 In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
 
@@ -58,7 +70,7 @@ import {
 }
 ```
 
-The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can import a function, for example:
 
 ```shell
 terraform import supabase_edge_function.example <project_ref>/<slug>

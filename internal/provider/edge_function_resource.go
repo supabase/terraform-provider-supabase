@@ -150,25 +150,27 @@ func getPartPath(header textproto.MIMEHeader) string {
 
 func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Edge Function resource",
+		MarkdownDescription: "Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.\n\n" +
+			"Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing.\n\n" +
+			"This resource doesn't manage `verify_jwt`. Each deployment uses the API default, `true`, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment `status` after uploading.",
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Project ref",
+				MarkdownDescription: "The reference ID of the project to deploy the function to. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL. Changing it deletes the function from the old project and deploys it to the new one.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"slug": schema.StringAttribute{
-				MarkdownDescription: "URL-friendly identifier for the function",
+				MarkdownDescription: "The function's identifier, which also becomes its URL path: `https://<project_ref>.supabase.co/functions/v1/<slug>`. It must start with a letter and contain only letters, digits, hyphens and underscores. Changing it deletes the function and deploys a new one under the new slug, which changes the function's URL.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Name of the function (defaults to slug if not specified)",
+				MarkdownDescription: "The display name shown in the Supabase dashboard. Defaults to `slug` when you don't set it. If you set it and later remove it, the previous name is kept. Changing it updates the function in place.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
@@ -176,15 +178,15 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				},
 			},
 			"entrypoint": schema.StringAttribute{
-				MarkdownDescription: "Path to the function entrypoint file",
+				MarkdownDescription: "Path to the function's entrypoint file, for example `supabase/functions/hello/index.ts`. Only the file's base name is uploaded, so the entrypoint is deployed at the root of the function. Changing the path or the contents redeploys the function in place.",
 				Required:            true,
 			},
 			"import_map": schema.StringAttribute{
-				MarkdownDescription: "Path to the import map file",
+				MarkdownDescription: "Path to a [Deno import map](https://supabase.com/docs/guides/functions/dependencies) JSON file. Like the entrypoint, only its base name is uploaded. Changing the path or the contents redeploys the function in place.",
 				Optional:            true,
 			},
 			"static_files": schema.ListAttribute{
-				MarkdownDescription: "List of glob patterns for static files to include",
+				MarkdownDescription: "Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `[\"${path.module}/functions/hello/*.json\"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here. Changing the matched files or their contents redeploys the function in place.",
 				Optional:            true,
 				ElementType:         types.StringType,
 				PlanModifiers: []planmodifier.List{
@@ -192,37 +194,37 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				},
 			},
 			"id": schema.StringAttribute{
-				MarkdownDescription: "Function identifier",
+				MarkdownDescription: "The function's unique ID, assigned by Supabase.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"version": schema.Int64Attribute{
-				MarkdownDescription: "Currently deployed function version",
+				MarkdownDescription: "The deployed version number. Supabase increments it each time the function is deployed.",
 				Computed:            true,
 			},
 			"status": schema.StringAttribute{
-				MarkdownDescription: "Function deployment status",
+				MarkdownDescription: "The function's status as reported by Supabase, for example `ACTIVE`. Terraform records it but doesn't wait for or check it.",
 				Computed:            true,
 			},
 			"checksum": schema.StringAttribute{
-				MarkdownDescription: "SHA256 checksum of the deployed function bundle (remote)",
+				MarkdownDescription: "The SHA-256 checksum of the bundle that Supabase stored for the deployed function.",
 				Computed:            true,
 			},
 			"local_checksum": schema.StringAttribute{
-				MarkdownDescription: "SHA256 checksum of local source files before upload",
+				MarkdownDescription: "The SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					localChecksumPlanModifier{},
 				},
 			},
 			"created_at": schema.Int64Attribute{
-				MarkdownDescription: "Timestamp when the function was created",
+				MarkdownDescription: "When the function was created, in milliseconds since the Unix epoch.",
 				Computed:            true,
 			},
 			"updated_at": schema.Int64Attribute{
-				MarkdownDescription: "Timestamp when the function was last updated",
+				MarkdownDescription: "When the function was last deployed, in milliseconds since the Unix epoch.",
 				Computed:            true,
 			},
 		},
