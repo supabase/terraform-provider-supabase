@@ -18,12 +18,11 @@ Works with every Terraform version. Terraform stores `database_password` in stat
 
 ```terraform
 resource "supabase_project" "test" {
-  organization_id         = "continued-brown-smelt"
-  name                    = "foo"
-  database_password       = "barbaz"
-  region                  = "us-east-1"
-  instance_size           = "micro"
-  legacy_api_keys_enabled = false
+  organization_id   = "continued-brown-smelt"
+  name              = "foo"
+  database_password = "barbaz"
+  region            = "us-east-1"
+  instance_size     = "micro"
 }
 ```
 
@@ -67,7 +66,7 @@ resource "supabase_project" "production" {
 - `instance_size` (String) Desired instance size of the project.
 
 -> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).
-- `legacy_api_keys_enabled` (Boolean, Deprecated) Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).
+- `legacy_api_keys_enabled` (Boolean, Deprecated) Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)). New projects start with these keys disabled, and due to an API limitation you can't set this to `false` when creating a project.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only

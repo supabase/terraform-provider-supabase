@@ -394,7 +394,7 @@
               },
               "legacy_api_keys_enabled": {
                 "type": "bool",
-                "description": "Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).",
+                "description": "Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)). New projects start with these keys disabled, and due to an API limitation you can't set this to `false` when creating a project.",
                 "description_kind": "markdown",
                 "deprecated": true,
                 "deprecation_message": "Deprecated. This field will be removed once the transition to publishable and secret keys is complete.",
