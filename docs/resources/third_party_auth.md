@@ -130,18 +130,19 @@ Optional:
 
 ## Import
 
-Import is supported using the following syntax:
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
+
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
+
+```terraform
+import {
+  to = supabase_third_party_auth.custom_oidc
+  id = "<project_ref>/<third_party_auth_id>"
+}
+```
 
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Third-party auth integrations can be imported using the project reference and
-# the third-party auth integration ID, separated by a '/'.
-#
-# - project_ref: Found in the Supabase dashboard under Project Settings -> General,
-#   or in the project's URL: https://supabase.com/dashboard/project/<project_ref>
-# - third_party_auth_id: The UUID of the integration. Find it with the Management
-#   API's list endpoint:
-#   https://supabase.com/docs/reference/api/v1-list-project-tpa-integrations
 terraform import supabase_third_party_auth.custom_oidc <project_ref>/<third_party_auth_id>
 ```
