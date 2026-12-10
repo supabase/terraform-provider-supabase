@@ -3,18 +3,27 @@
 page_title: "supabase_pooler Data Source - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Pooler data source
+  Reads the connection strings of a project's connection pooler https://supabase.com/docs/guides/database/connecting-to-postgres#connection-pooler, which sits in front of the project's primary database. It works with a project or a branch: pass the branch's own project_ref.
+  Only the primary database is included. Poolers of read replicas aren't returned.
 ---
 
 # supabase_pooler (Data Source)
 
-Pooler data source
+Reads the connection strings of a project's [connection pooler](https://supabase.com/docs/guides/database/connecting-to-postgres#connection-pooler), which sits in front of the project's primary database. It works with a project or a branch: pass the branch's own `project_ref`.
+
+Only the primary database is included. Poolers of read replicas aren't returned.
 
 ## Example Usage
 
 ```terraform
+# Looks up the pooler connection strings of a project, for example to pass
+# them to an application. Replace [YOUR-PASSWORD] with the database password.
 data "supabase_pooler" "production" {
   project_ref = "mayuaycdtijbctgqbycg"
+}
+
+output "transaction_pooler_url" {
+  value = lookup(data.supabase_pooler.production.url, "transaction", null)
 }
 ```
 
@@ -23,8 +32,8 @@ data "supabase_pooler" "production" {
 
 ### Required
 
-- `project_ref` (String) Project ref
+- `project_ref` (String) The reference ID of the project or branch to look up. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL.
 
 ### Read-Only
 
-- `url` (Map of String) Map of pooler mode to connection string
+- `url` (Map of String) A map of pooler mode to connection string. The keys are `transaction` and `session`. A project can have only some modes, so a key can be missing: use `lookup(data.supabase_pooler.x.url, "transaction", null)` to read one safely. The strings contain the placeholder `[YOUR-PASSWORD]` instead of the database password. Replace it with the password you set for the project.

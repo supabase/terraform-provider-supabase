@@ -37,15 +37,16 @@ type PoolerDataSourceModel struct {
 func (d *poolerDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
-		MarkdownDescription: "Pooler data source",
+		MarkdownDescription: "Reads the connection strings of a project's [connection pooler](https://supabase.com/docs/guides/database/connecting-to-postgres#connection-pooler), which sits in front of the project's primary database. It works with a project or a branch: pass the branch's own `project_ref`.\n\n" +
+			"Only the primary database is included. Poolers of read replicas aren't returned.",
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Project ref",
+				MarkdownDescription: "The reference ID of the project or branch to look up. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL.",
 				Required:            true,
 			},
 			"url": schema.MapAttribute{
-				MarkdownDescription: "Map of pooler mode to connection string",
+				MarkdownDescription: "A map of pooler mode to connection string. The keys are `transaction` and `session`. A project can have only some modes, so a key can be missing: use `lookup(data.supabase_pooler.x.url, \"transaction\", null)` to read one safely. The strings contain the placeholder `[YOUR-PASSWORD]` instead of the database password. Replace it with the password you set for the project.",
 				Computed:            true,
 				ElementType:         types.StringType,
 			},

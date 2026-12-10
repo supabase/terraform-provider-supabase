@@ -1,7 +1,9 @@
 package provider
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 
@@ -12,33 +14,41 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/supabase/cli/pkg/api"
-	"gopkg.in/h2non/gock.v1"
 
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
-func TestAccNetworkBansDataSource(t *testing.T) {
-	defer gock.OffAll()
-	gock.New(defaultApiEndpoint).
-		Post(networkBansApiPath).
-		Times(3).
-		Reply(http.StatusCreated).
-		JSON(api.NetworkBanResponse{
+// Plans and applies the embedded documentation example against a stand-in API,
+// because a data source reads the API at plan time. The handler fails the test on
+// any request other than the one the data source should make.
+func TestAccNetworkBansDataSource_example(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != networkBansApiPath {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		if err := json.NewEncoder(w).Encode(api.NetworkBanResponse{
 			BannedIpv4Addresses: []string{"1.2.3.4", "5.6.7.8"},
-		})
+		}); err != nil {
+			t.Errorf("encoding reply: %v", err)
+		}
+	}))
+	t.Cleanup(server.Close)
 
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			{
-				Config: examples.NetworkBansDataSourceConfig,
+				Config: providerConfigForEndpoint(server.URL) + examples.NetworkBansDataSourceConfig,
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("data.supabase_network_bans.test", "project_ref", testProjectRef),
-					resource.TestCheckResourceAttr("data.supabase_network_bans.test", "banned_ipv4_addresses.#", "2"),
-					resource.TestCheckTypeSetElemAttr("data.supabase_network_bans.test", "banned_ipv4_addresses.*", "1.2.3.4"),
-					resource.TestCheckTypeSetElemAttr("data.supabase_network_bans.test", "banned_ipv4_addresses.*", "5.6.7.8"),
+					resource.TestCheckResourceAttr("data.supabase_network_bans.current", "project_ref", testProjectRef),
+					resource.TestCheckResourceAttr("data.supabase_network_bans.current", "banned_ipv4_addresses.#", "2"),
+					resource.TestCheckTypeSetElemAttr("data.supabase_network_bans.current", "banned_ipv4_addresses.*", "1.2.3.4"),
+					resource.TestCheckTypeSetElemAttr("data.supabase_network_bans.current", "banned_ipv4_addresses.*", "5.6.7.8"),
 				),
 			},
 		},

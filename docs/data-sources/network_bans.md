@@ -3,18 +3,27 @@
 page_title: "supabase_network_bans Data Source - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Network bans data source
+  Reads the IP addresses that Supabase currently blocks from connecting to a project's database. Supabase manages the list, so this data source is read-only. Only IPv4 addresses are reported.
+  This is different from network restrictions https://supabase.com/docs/guides/platform/network-restrictions, which are an allow list that you set.
 ---
 
 # supabase_network_bans (Data Source)
 
-Network bans data source
+Reads the IP addresses that Supabase currently blocks from connecting to a project's database. Supabase manages the list, so this data source is read-only. Only IPv4 addresses are reported.
+
+This is different from [network restrictions](https://supabase.com/docs/guides/platform/network-restrictions), which are an allow list that you set.
 
 ## Example Usage
 
 ```terraform
-data "supabase_network_bans" "test" {
+# Lists the IPv4 addresses that are currently banned from connecting to the
+# project's database.
+data "supabase_network_bans" "current" {
   project_ref = "mayuaycdtijbctgqbycg"
+}
+
+output "banned_ipv4_addresses" {
+  value = data.supabase_network_bans.current.banned_ipv4_addresses
 }
 ```
 
@@ -23,8 +32,8 @@ data "supabase_network_bans" "test" {
 
 ### Required
 
-- `project_ref` (String) Project reference ID
+- `project_ref` (String) The reference ID of the project. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL.
 
 ### Read-Only
 
-- `banned_ipv4_addresses` (Set of String) List of banned IPv4 addresses
+- `banned_ipv4_addresses` (Set of String) The banned IPv4 addresses, for example `1.2.3.4`. The set is empty when no address is banned.
