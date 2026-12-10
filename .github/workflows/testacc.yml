@@ -75,7 +75,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.acceptance == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 121
+    # Room for setup (about 5 minutes), go test's own 120-minute timeout, and the sweep step's 35
+    # minutes, so a run that uses its full test budget still cleans up after itself.
+    timeout-minutes: 160
     # A new push to a pull request cancels the run for its older commit. Runs on main, whether from
     # a push or the nightly schedule, share one group so they never test the same organization at
     # once. Pull requests get a group each, so one cannot cancel another.
@@ -129,6 +131,8 @@ jobs:
       # created, and only those, because the run ID is part of their names.
       - name: Sweep
         if: ${{ always() && steps.tests.outcome != 'skipped' }}
+        # go test -timeout 30m below, plus time to build the test binary.
+        timeout-minutes: 35
         shell: bash
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
