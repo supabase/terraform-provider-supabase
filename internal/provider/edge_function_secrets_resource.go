@@ -120,26 +120,27 @@ type EdgeFunctionSecretsResourceModel struct {
 
 func (r *edgeFunctionSecretsResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Edge function secrets resource - manages multiple secrets for edge functions",
+		MarkdownDescription: "Manages the secrets of a project's [Edge Functions](https://supabase.com/docs/guides/functions/secrets). Each secret becomes an environment variable that every function in the project can read with `Deno.env.get(\"NAME\")`.\n\n" +
+			"Terraform manages only the secrets you list. Secrets that were added in the dashboard or CLI are left alone, and removing a secret from the list deletes it from the project. Declare all of a project's secrets in one resource.",
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Project reference ID",
+				MarkdownDescription: "The reference ID of the project whose secrets this resource manages. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL. Changing it deletes the secrets from the old project and creates them in the new one.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"secrets": schema.SetNestedAttribute{
-				MarkdownDescription: "Set of secrets for edge functions",
+				MarkdownDescription: "The secrets to set. Adding an entry creates the secret, changing a `value` updates it, and removing an entry deletes it from the project. A project accepts at most 100 secrets in one request, so one resource can manage at most 100.",
 				Required:            true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"name": schema.StringAttribute{
-							MarkdownDescription: "Name of the secret. Must not start with the `SUPABASE_` prefix — such names are reserved internally by Supabase, cannot be created, updated, or deleted via the API, and are automatically filtered out from reads and imports.",
+							MarkdownDescription: "The environment variable name, up to 256 characters. Names that start with `SUPABASE_` are reserved by Supabase and are rejected when you apply. Renaming a secret deletes the old name and creates the new one.",
 							Required:            true,
 						},
 						"value": schema.StringAttribute{
-							MarkdownDescription: "The plaintext secret value. Stored in Terraform state when managed by Terraform. After an import this field will be `null` because the Supabase API only returns SHA-256 digests — see the Import section below.",
+							MarkdownDescription: "The secret's value, up to 24,576 characters. Marked sensitive, so Terraform hides it in plan output. If the value is changed outside Terraform, the next plan shows it changing and apply overwrites it. After an import it is unset until you add it to your configuration.",
 							Required:            true,
 							Sensitive:           true,
 						},
@@ -149,13 +150,13 @@ func (r *edgeFunctionSecretsResource) Schema(ctx context.Context, req resource.S
 			"secret_digests": schema.MapAttribute{
 				ElementType:         types.StringType,
 				Computed:            true,
-				MarkdownDescription: "Map of secret name to the SHA-256 hex digest of the secret value. Computed by the provider at plan time (when plaintext values are known) and updated after each apply. Used to detect drift when a secret has been changed outside of Terraform: if the digest returned by the API no longer matches the locally computed digest, the provider marks the affected secret value as null so Terraform will plan an update.",
+				MarkdownDescription: "A map of each secret's name to the SHA-256 hash of its value, as hex. Supabase never returns a secret's value, so Terraform compares these hashes to notice when a secret was changed outside Terraform.",
 				PlanModifiers: []planmodifier.Map{
 					secretDigestsPlanModifier{},
 				},
 			},
 			"id": schema.StringAttribute{
-				MarkdownDescription: "Project identifier",
+				MarkdownDescription: "The project reference ID. It has the same value as `project_ref`.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
