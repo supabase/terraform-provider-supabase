@@ -39,40 +39,45 @@ type APIKeysDataSourceModel struct {
 
 func (d *apiKeysDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "API Keys data source",
+		MarkdownDescription: "Reads the API keys of a project: the legacy `anon` and `service_role` keys, a publishable key and the secret keys. " +
+			"Use it to hand the keys to other systems, such as an application's environment variables, " +
+			"without managing the keys in Terraform. See [API keys](https://supabase.com/docs/guides/api/api-keys).",
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Project reference ID",
-				Required:            true,
+				MarkdownDescription: "Reference ID of the project to read the keys of. " +
+					"Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.",
+				Required: true,
 			},
 			"anon_key": schema.StringAttribute{
-				MarkdownDescription: "Anonymous API key for the project",
-				Computed:            true,
-				Sensitive:           true,
+				MarkdownDescription: "The legacy `anon` key. Null when the project has no legacy keys, which is the case for new projects. " +
+					"See `legacy_api_keys_enabled` on `supabase_project`.",
+				Computed:  true,
+				Sensitive: true,
 			},
 			"service_role_key": schema.StringAttribute{
-				MarkdownDescription: "Service role API key for the project",
+				MarkdownDescription: "The legacy `service_role` key, which bypasses Row Level Security (RLS). Null when the project has no legacy keys, which is the case for new projects.",
 				Computed:            true,
 				Sensitive:           true,
 			},
 			"publishable_key": schema.StringAttribute{
-				MarkdownDescription: "Publishable API key for the project",
-				Computed:            true,
-				Sensitive:           true,
+				MarkdownDescription: "A publishable key, safe to use in browsers and apps. Null if the project has none. " +
+					"If the project has more than one, only one is returned and which one isn't defined.",
+				Computed:  true,
+				Sensitive: true,
 			},
 			"secret_keys": schema.ListNestedAttribute{
-				MarkdownDescription: "List of secret API keys for the project",
+				MarkdownDescription: "The project's secret keys, for server-side use. Empty when the project has none.",
 				Computed:            true,
 				Sensitive:           true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"name": schema.StringAttribute{
-							MarkdownDescription: "Name of the secret key",
+							MarkdownDescription: "Name of the secret key.",
 							Computed:            true,
 						},
 						"api_key": schema.StringAttribute{
-							MarkdownDescription: "The secret API key value",
+							MarkdownDescription: "The secret key value.",
 							Computed:            true,
 							Sensitive:           true,
 						},
