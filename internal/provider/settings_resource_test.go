@@ -2190,14 +2190,14 @@ func TestNetworkConfigRoundTrip(t *testing.T) {
 			var storedV4, storedV6 *[]string
 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != networkRestrictionsApiPath {
-					t.Errorf("unexpected path %s %s", r.Method, r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-					return
-				}
 				w.Header().Set("Content-Type", "application/json")
 				switch r.Method {
 				case http.MethodPost:
+					if r.URL.Path != networkRestrictionsApiPath+"/apply" {
+						t.Errorf("unexpected path %s %s", r.Method, r.URL.Path)
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
 					var req api.NetworkRestrictionsRequest
 					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 						t.Fatalf("decode POST body: %v", err)
@@ -2224,6 +2224,11 @@ func TestNetworkConfigRoundTrip(t *testing.T) {
 						},
 					})
 				case http.MethodGet:
+					if r.URL.Path != networkRestrictionsApiPath {
+						t.Errorf("unexpected path %s %s", r.Method, r.URL.Path)
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
 					mu.Lock()
 					v4, v6 := storedV4, storedV6
 					mu.Unlock()
