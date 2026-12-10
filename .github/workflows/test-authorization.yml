@@ -6,6 +6,10 @@
 # or added the label) must be a maintainer. The label is removed again when anyone else adds it or
 # pushes to the pull request, so it never covers commits that no maintainer has seen.
 #
+# Dependabot pull requests also run, when Dependabot both opened the pull request and triggered the
+# run, and the branch is in this repository. bot-pr-auto-merge.yml trusts them on the same terms,
+# and the same dependency code runs with these credentials on main once it merges.
+#
 # The acceptance tests use real credentials, so this workflow uses pull_request_target. It runs
 # the base branch's copy of the workflow, so a pull request cannot change these checks. It never
 # runs the pull request's code until a maintainer has approved it, and then only the commit that
@@ -48,13 +52,19 @@ jobs:
       # Tests run only when a maintainer triggered this run, and either a maintainer authored the
       # pull request or a maintainer has labeled it. This stops someone else from pushing to a
       # maintainer's branch, or reopening it, to get a run with secrets.
+      #
+      # Dependabot pull requests run too, on the same terms as bot-pr-auto-merge.yml: Dependabot is
+      # both the author and the sender, and the branch is in this repository. A human pushing to a
+      # Dependabot branch is the sender, so they still need to be a maintainer. Don't match on
+      # user.type == 'Bot' instead: that is true for every GitHub App, not just Dependabot.
       - id: decide
         env:
           AUTHOR_IS_MAINTAINER: ${{ steps.author.outputs.is-maintainer }}
           SENDER_IS_MAINTAINER: ${{ steps.sender.outputs.is-maintainer }}
           LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'automated-testing') }}
+          FROM_DEPENDABOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && github.event.sender.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
-          if [ "$SENDER_IS_MAINTAINER" = true ] && { [ "$AUTHOR_IS_MAINTAINER" = true ] || [ "$LABELED" = true ]; }; then
+          if [ "$FROM_DEPENDABOT" = true ] || { [ "$SENDER_IS_MAINTAINER" = true ] && { [ "$AUTHOR_IS_MAINTAINER" = true ] || [ "$LABELED" = true ]; }; }; then
             echo "approved=true" >> "$GITHUB_OUTPUT"
           else
             echo "approved=false" >> "$GITHUB_OUTPUT"
