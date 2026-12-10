@@ -34,6 +34,7 @@ resource "supabase_edge_function" "foo" {
 - `import_map` (String) Path to the import map file
 - `name` (String) Name of the function (defaults to slug if not specified)
 - `static_files` (List of String) List of glob patterns for static files to include
+- `verify_jwt` (Boolean) Whether to validate JWT tokens of incoming requests. Set to `false` for e.g. webhook receivers that verify requests themselves. If unset, new functions verify JWTs and existing functions keep their setting.
 
 ### Read-Only
 
