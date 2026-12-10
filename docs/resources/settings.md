@@ -3,12 +3,15 @@
 page_title: "supabase_settings Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Settings resource
+  Settings resource.
+  -> Plan requirements: Some settings are only available on certain plans or incur additional cost, and the API may reject them on a plan that doesn't include them. See Supabase pricing https://supabase.com/pricing for what each plan includes.
 ---
 
 # supabase_settings (Resource)
 
-Settings resource
+Settings resource.
+
+-> **Plan requirements:** Some settings are only available on certain plans or incur additional cost, and the API may reject them on a plan that doesn't include them. See [Supabase pricing](https://supabase.com/pricing) for what each plan includes.
 
 ## Example Usage
 
@@ -60,7 +63,7 @@ resource "supabase_settings" "production" {
 
 ### Required
 
-- `project_ref` (String) Project reference ID
+- `project_ref` (String) Project reference ID. Changing this forces a new resource to be created.
 
 ### Optional
 
@@ -69,7 +72,7 @@ resource "supabase_settings" "production" {
 
 ~> Several fields are returned as a hash by the API rather than plaintext. The provider preserves these fields from prior state, so out-of-band changes will not appear in `terraform plan`.
 
-Affected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_secret`, `security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, `external_figma_secret`, `external_github_secret`, `external_gitlab_secret`, `external_google_secret`, `external_kakao_secret`, `external_keycloak_secret`, `external_linkedin_oidc_secret`, `external_notion_secret`, `external_slack_oidc_secret`, `external_slack_secret`, `external_spotify_secret`, `external_twitch_secret`, `external_twitter_secret`, `external_workos_secret`, `external_x_secret`, `external_zoom_secret`, `hook_custom_access_token_secrets`, `hook_mfa_verification_attempt_secrets`, `hook_password_verification_attempt_secrets`, `hook_send_email_secrets`, `hook_send_sms_secrets`.
+Affected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_secret`, `security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, `external_figma_secret`, `external_github_secret`, `external_gitlab_secret`, `external_google_secret`, `external_kakao_secret`, `external_keycloak_secret`, `external_linkedin_oidc_secret`, `external_notion_secret`, `external_slack_oidc_secret`, `external_slack_secret`, `external_spotify_secret`, `external_twitch_secret`, `external_twitter_secret`, `external_workos_secret`, `external_x_secret`, `external_zoom_secret`, `hook_after_user_created_secrets`, `hook_before_user_created_secrets`, `hook_custom_access_token_secrets`, `hook_mfa_verification_attempt_secrets`, `hook_password_verification_attempt_secrets`, `hook_send_email_secrets`, `hook_send_sms_secrets`, `nimbus_oauth_client_secret`.
 - `database` (String) Database settings as [serialised JSON](https://api.supabase.com/api/v1#/projects%20config/updateConfig)
 - `network` (String) Network settings as serialised JSON
 - `pooler` (String) Pooler settings as serialised JSON
@@ -93,17 +96,21 @@ Optional:
 
 ## Import
 
-Import is supported using the following syntax:
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
+
+Import reads every settings category (API, auth, and so on) from the API, including read-only values. You can then manage only the settings you need in your configuration.
+
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
+
+```terraform
+import {
+  to = supabase_settings.production
+  id = "<project_ref>"
+}
+```
 
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Settings can be imported using the project reference.
-#
-# - project_ref: Found in the Supabase dashboard under Project Settings -> General,
-#   or in the project's URL: https://supabase.com/dashboard/project/<project_ref>
-#
-# On import, all setting categories (API, auth, etc.) are fetched from the API.
-# You can then selectively manage specific settings in your Terraform configuration.
 terraform import supabase_settings.production <project_ref>
 ```

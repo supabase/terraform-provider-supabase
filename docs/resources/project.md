@@ -12,14 +12,37 @@ Project resource
 
 ## Example Usage
 
+### Inline password
+
+Works with every Terraform version. Terraform stores `database_password` in state.
+
 ```terraform
 resource "supabase_project" "test" {
-  organization_id         = "continued-brown-smelt"
-  name                    = "foo"
-  database_password       = "barbaz"
-  region                  = "us-east-1"
-  instance_size           = "micro"
-  legacy_api_keys_enabled = false
+  organization_id   = "continued-brown-smelt"
+  name              = "foo"
+  database_password = "barbaz"
+  region            = "us-east-1"
+  instance_size     = "micro"
+}
+```
+
+### Write-only password
+
+Requires Terraform 1.11 or later. Terraform sends `database_password_wo` to the API but doesn't store it in state. To change the password, set the new value and increment `database_password_wo_version`.
+
+```terraform
+variable "database_password" {
+  type      = string
+  sensitive = true
+}
+
+resource "supabase_project" "production" {
+  organization_id              = "continued-brown-smelt"
+  name                         = "foo"
+  database_password_wo         = var.database_password
+  database_password_wo_version = 1
+  region                       = "us-east-1"
+  instance_size                = "micro"
 }
 ```
 
@@ -28,15 +51,22 @@ resource "supabase_project" "test" {
 
 ### Required
 
-- `database_password` (String, Sensitive) Password for the project database
 - `name` (String) Name of the project
-- `organization_id` (String) Organization slug (found in the Supabase dashboard URL or organization settings)
+- `organization_id` (String) Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings)
 - `region` (String) Region where the project is located
 
 ### Optional
 
-- `instance_size` (String) Desired instance size of the project
-- `legacy_api_keys_enabled` (Boolean, Deprecated) Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `database_password` (String, Sensitive) Password for the project database. Exactly one of `database_password` or `database_password_wo` must be set. This value is persisted in Terraform state in plaintext; prefer `database_password_wo` to keep it out of state.
+- `database_password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only password for the project database. Use a stable, retrievable secret source, such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, which is what triggers a rotation.
+- `database_password_wo_version` (Number) Version counter for `database_password_wo`. Increment it to rotate the database password. A write-only value is absent from state, so this counter is what the provider compares to detect a rotation. Switching from `database_password` or applying write-only configuration after import sends the configured password to the API on the next apply. Use the existing password to avoid disrupting clients.
+- `force_destroy` (Boolean) When `true`, destroying a project that was recently created, restored, restarted or paused makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). Defaults to `false`, in which case destroy fails until the project is ready.
+- `instance_size` (String) Desired instance size of the project.
+
+-> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).
+- `legacy_api_keys_enabled` (Boolean, Deprecated) Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)). New projects start with these keys disabled, and due to an API limitation you can't set this to `false` when creating a project.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
@@ -49,18 +79,46 @@ resource "supabase_project" "test" {
 Optional:
 
 - `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+- `delete` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
 - `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
 ## Import
 
-Import is supported using the following syntax:
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
+
+~> **Important:** The API doesn't return the database password, so import leaves it out of state. The first apply after import sends the configured `database_password` or `database_password_wo` to the API. Set it to the project's existing password to avoid disrupting clients, or see the last example below to import without sending a password.
+
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
+
+```terraform
+import {
+  to = supabase_project.production
+  id = "<project_ref>"
+}
+```
 
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Projects can be imported using the project reference.
-#
-# - project_ref: Found in the Supabase dashboard under Project Settings -> General,
-#   or in the project's URL: https://supabase.com/dashboard/project/<project_ref>
 terraform import supabase_project.production <project_ref>
+```
+
+To import a project without Terraform ever sending a password, ignore changes to `database_password`. The value you set is a placeholder and Terraform doesn't use it. Remove the `ignore_changes` setting when you want Terraform to manage the password:
+
+```terraform
+import {
+  to = supabase_project.production
+  id = "<project_ref>"
+}
+
+resource "supabase_project" "production" {
+  organization_id   = "<organization_id>"
+  name              = "<project_name>"
+  region            = "<region>"
+  database_password = "placeholder"
+
+  lifecycle {
+    ignore_changes = [database_password]
+  }
+}
 ```

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -17,22 +18,26 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &BranchResource{}
-	_ resource.ResourceWithImportState = &BranchResource{}
+	_ resource.Resource                = &branchResource{}
+	_ resource.ResourceWithImportState = &branchResource{}
 )
 
 func NewBranchResource() resource.Resource {
-	return &BranchResource{}
+	r := branchResource{}
+	r.SetName("branch")
+	return &r
 }
 
-// BranchResource defines the resource implementation.
-type BranchResource struct {
-	client *api.ClientWithResponses
+// branchResource defines the resource implementation.
+type branchResource struct {
+	framework.ResourceWithConfigure
 }
 
 type BranchDatabaseModel struct {
@@ -61,22 +66,28 @@ func (m BranchDatabaseModel) AttributeTypes() map[string]attr.Type {
 
 // BranchResourceModel describes the resource data model.
 type BranchResourceModel struct {
-	GitBranch        types.String `tfsdk:"git_branch"`
-	ParentProjectRef types.String `tfsdk:"parent_project_ref"`
-	Region           types.String `tfsdk:"region"`
-	Persistent       types.Bool   `tfsdk:"persistent"`
-	Database         types.Object `tfsdk:"database"`
-	Id               types.String `tfsdk:"id"`
+	GitBranch        types.String   `tfsdk:"git_branch"`
+	ParentProjectRef types.String   `tfsdk:"parent_project_ref"`
+	Region           types.String   `tfsdk:"region"`
+	Persistent       types.Bool     `tfsdk:"persistent"`
+	Database         types.Object   `tfsdk:"database"`
+	Id               types.String   `tfsdk:"id"`
+	Timeouts         timeouts.Value `tfsdk:"timeouts"`
 }
 
-func (r *BranchResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_branch"
-}
-
-func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
-		MarkdownDescription: "Branch database resource",
+		MarkdownDescription: "Branch database resource.\n\n" +
+			"-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.\n\n" +
+			"Creating a branch waits until its database is healthy, which usually takes a few minutes. Set `timeouts.create` to change how long to wait (default `5m`).",
+
+		Blocks: map[string]schema.Block{
+			"timeouts": timeouts.Block(ctx, timeouts.Opts{
+				Create:            true,
+				CreateDescription: "Defaults to 5m",
+			}),
+		},
 
 		Attributes: map[string]schema.Attribute{
 			"git_branch": schema.StringAttribute{
@@ -84,8 +95,11 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Required:            true,
 			},
 			"parent_project_ref": schema.StringAttribute{
-				MarkdownDescription: "Parent project ref",
+				MarkdownDescription: "Parent project ref. Changing this forces a new resource to be created.",
 				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Database region",
@@ -154,13 +168,7 @@ func (r *BranchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	}
 }
 
-func (r *BranchResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
-	}
-}
-
-func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform plan data into the model
@@ -169,20 +177,43 @@ func (r *BranchResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(createBranch(ctx, &data, r.client)...)
+	createTimeout, diags := data.Timeouts.Create(ctx, defaultWaitTimeout)
+	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// Write logs using the tflog package
-	// Documentation: https://terraform.io/plugin/log
+	resp.Diagnostics.Append(createBranch(ctx, &data, r.Client())...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Set the id first so Terraform taints the branch if waiting for it fails.
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), data.Id)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// The API returns the branch before its database is provisioned, so wait for it and keep the details of the
+	// healthy branch.
+	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := setBranchDatabase(ctx, &data, branch); err != nil {
+		resp.Diagnostics.AddError("Client Error", err.Error())
+		return
+	}
+
 	tflog.Trace(ctx, "created a resource")
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *branchResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform prior state data into the model
@@ -191,7 +222,7 @@ func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	err := readBranch(ctx, &data, r.client)
+	err := readBranch(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "branch not found. Removing from state.")
 		resp.State.RemoveResource(ctx)
@@ -207,7 +238,7 @@ func (r *BranchResource) Read(ctx context.Context, req resource.ReadRequest, res
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *branchResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform plan data into the model
@@ -216,7 +247,7 @@ func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(updateBranch(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(updateBranch(ctx, &data, r.Client())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -225,7 +256,7 @@ func (r *BranchResource) Update(ctx context.Context, req resource.UpdateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *branchResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data BranchResourceModel
 
 	// Read Terraform prior state data into the model
@@ -234,7 +265,7 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	err := deleteBranch(ctx, &data, r.client)
+	err := deleteBranch(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		return
 	}
@@ -244,8 +275,15 @@ func (r *BranchResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
-func (r *BranchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+func (r *branchResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	projectRef, id, diags := parseProjectScopedImportID(req.ID, "branch_id")
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("parent_project_ref"), projectRef)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
 
 func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -267,7 +305,7 @@ func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	plan.GitBranch = types.StringPointerValue(httpResp.JSON200.GitBranch)
 	plan.Persistent = types.BoolValue(httpResp.JSON200.Persistent)
 	if err := readBranchDatabase(ctx, plan, client); err != nil {
-		tflog.Warn(ctx, fmt.Sprintf("Client Error: %s", err))
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
 	}
 	return nil
 }
@@ -277,10 +315,12 @@ func readBranch(ctx context.Context, state *BranchResourceModel, client *api.Cli
 	if err := readBranchDatabase(ctx, state, client); err != nil {
 		return err
 	}
-	return readBranchPersistent(ctx, state, client)
+	return readBranchFromList(ctx, state, client)
 }
 
-func readBranchPersistent(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
+// readBranchFromList refreshes git_branch and persistent from the parent project's branch list, the only response
+// that includes them.
+func readBranchFromList(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
 	if state.ParentProjectRef.IsNull() || state.Id.IsNull() {
 		return nil
 	}
@@ -293,6 +333,7 @@ func readBranchPersistent(ctx context.Context, state *BranchResourceModel, clien
 	}
 	for _, branch := range *httpResp.JSON200 {
 		if branch.Id.String() == state.Id.ValueString() {
+			state.GitBranch = types.StringPointerValue(branch.GitBranch)
 			state.Persistent = types.BoolValue(branch.Persistent)
 			return nil
 		}
@@ -312,16 +353,20 @@ func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client 
 	if httpResp.JSON200 == nil {
 		return fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
+	return setBranchDatabase(ctx, state, httpResp.JSON200)
+}
 
+// setBranchDatabase sets the database block of state from the branch details.
+func setBranchDatabase(ctx context.Context, state *BranchResourceModel, branch *api.BranchDetailResponse) error {
 	database := BranchDatabaseModel{
-		Id:        types.StringValue(httpResp.JSON200.Ref),
-		Host:      types.StringValue(httpResp.JSON200.DbHost),
-		Port:      types.Int64Value(int64(httpResp.JSON200.DbPort)),
-		User:      types.StringPointerValue(httpResp.JSON200.DbUser),
-		Password:  types.StringPointerValue(httpResp.JSON200.DbPass),
-		JwtSecret: types.StringPointerValue(httpResp.JSON200.JwtSecret),
-		Version:   types.StringValue(httpResp.JSON200.PostgresVersion),
-		Status:    types.StringValue(string(httpResp.JSON200.Status)),
+		Id:        types.StringValue(branch.Ref),
+		Host:      types.StringValue(branch.DbHost),
+		Port:      types.Int64Value(int64(branch.DbPort)),
+		User:      types.StringPointerValue(branch.DbUser),
+		Password:  types.StringPointerValue(branch.DbPass),
+		JwtSecret: types.StringPointerValue(branch.JwtSecret),
+		Version:   types.StringValue(branch.PostgresVersion),
+		Status:    types.StringValue(string(branch.Status)),
 	}
 	db, diags := types.ObjectValueFrom(ctx, database.AttributeTypes(), database)
 	state.Database = db
@@ -375,9 +420,6 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	// Update computed fields
 	plan.Id = types.StringValue(httpResp.JSON201.Id.String())
 	plan.Persistent = types.BoolValue(httpResp.JSON201.Persistent)
-	if err := readBranchDatabase(ctx, plan, client); err != nil {
-		tflog.Warn(ctx, fmt.Sprintf("Client Error: %s", err))
-	}
 	return nil
 }
 

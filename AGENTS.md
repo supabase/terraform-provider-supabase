@@ -5,9 +5,11 @@ Instructions for AI coding agents working in this repository. It collects what m
 ## Repository map
 
 - `internal/provider/`: all provider code, one file per resource or data source (`<name>_resource.go`, `<name>_data_source.go`) with tests alongside (`<name>_resource_test.go`).
-- `internal/provider/provider.go`: provider config, HTTP client with GET retries, and the `Resources()` / `DataSources()` registration lists.
+- `internal/provider/provider.go`: provider config, HTTP client with retries, and the provider entry point. `Resources()` / `DataSources()` return the generated `registry_gen.go` lists.
 - `internal/provider/utils.go`: shared helpers (`NullableToString`, `waitForProjectActive`, `waitForServicesActive`, `waitForAuthServiceActive`).
 - `internal/errs/`: typed errors shared across resources (`NewNotFoundErr`, `NotFound`).
+- `internal/framework/`: embeddable structs, `ResourceWithConfigure` and `DataSourceWithConfigure`. They provide `Configure`, `Metadata`, `Client()`, `SetName()` and `SetClient()`.
+- `internal/client/`: `ExtractClient`, which the embedded structs use to pull the API client out of provider data.
 - `internal/validators/`: Terraform Plugin Framework validators shared across resources, such as `URL`. Check `terraform-plugin-framework-validators` first, and add a validator here only when it has no equivalent.
 - `internal/planmodifiers/`: plan modifiers shared across resources, such as `RequiresReplaceIfJSONChanged`. Check the framework's built-in modifiers (`stringplanmodifier` and others) first.
 - `internal/jsonvalue/`: helpers for attributes whose values are JSON strings, such as `Equal`, which compares two documents ignoring formatting.
@@ -17,7 +19,7 @@ Instructions for AI coding agents working in this repository. It collects what m
 - `internal/provider/resource_test_helpers_test.go`: helpers for unit tests that call resource methods directly (`testResourceSchema`, `testObjectValue`).
 - `internal/provider/test-fixtures/`: Terraform configurations for the live acceptance tests.
 - `examples/`: Terraform snippets used in the docs, embedded by `examples/examples.go` for tests.
-- `templates/`: optional tfplugindocs templates.
+- `templates/`: optional tfplugindocs templates. Guides are `templates/guides/<name>.md.tmpl`, and their snippets are files in `examples/guides/<name>/`, embedded with `tffile`.
 - `docs/`: GENERATED. Never edit by hand.
 
 Reference implementation: `internal/provider/third_party_auth_resource.go` and its test. Read both before writing a new resource or changing CRUD logic.
@@ -27,16 +29,27 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 | Task                                      | Command                                                                           |
 | ----------------------------------------- | --------------------------------------------------------------------------------- |
 | Everything required before finishing      | `make check`                                                                      |
-| All tests                                 | `make test`                                                                       |
-| Some tests                                | `make test TESTARGS="-run TestAccThirdPartyAuthResource -v"`                      |
-| Live acceptance tests, in parallel        | `make testacc` (needs `SUPABASE_ACCESS_TOKEN` and `ORGANIZATION_ID`)              |
+| Unit tests (no `TestAcc*` tests)          | `make test`                                                                       |
+| Some unit tests                           | `make test TESTARGS="-run TestResolveAPIKeyImportID"`                                  |
+| Acceptance tests for one resource         | `make testacc TESTARGS="-run TestAccThirdPartyAuthResource_"` (see below)         |
+| Register new resources and data sources   | `make register`                                                                   |
 | Lint                                      | `make lint`                                                                       |
 | Regenerate `docs/` and `docs/schema.json` | `make generate`                                                                   |
 | Find API client methods                   | `go doc github.com/supabase/cli/pkg/api ClientWithResponses \| grep -i <keyword>` |
 
-- If you run `go test` directly, ALWAYS set `TF_ACC=1`. Without it, some of the tests are skipped and `go test` still prints `ok`.
+- `make test` sets `TF_ACC=0`, so it skips every test that runs through `resource.Test` or `resource.ParallelTest` (`TestAcc*`) and still prints `ok`. That includes the offline gock and example-plan `TestAcc*` tests. `make check` runs `make test`, so it does not run them either. If you run `go test` directly, set `TF_ACC=1` to include them.
+- `make testacc` sets `TF_ACC=1` and runs everything in `internal/provider`, with `-v`, `-parallel $(PARALLEL)` (default 3) and a 120 minute timeout. Without `ORGANIZATION_ID`, the live tests skip themselves and only the offline `TestAcc*` tests run. With it set, every live test runs.
 - Live acceptance tests run against the Management API and create and delete real projects. They are skipped unless `ORGANIZATION_ID` is set, so don't set it unless you mean to run them. Unit tests and the remaining gock-based `TestAcc*` tests need no credentials or network.
 - `make check` may modify files under `docs/`. Commit those changes. CI fails when committed docs differ from generated ones.
+
+### Running acceptance tests for your change
+
+When you change a resource, data source or shared helper, run the acceptance tests that cover it, in addition to `make check`:
+
+1. Offline tests only (no credentials, no network): `make testacc TESTARGS="-run TestAccSettingsResource_"`. Use this for a resource that still has gock tests.
+2. Live tests for the resource you changed: set `SUPABASE_ACCESS_TOKEN` and `ORGANIZATION_ID`, then scope the run with `-run`, for example `make testacc TESTARGS="-run TestAccThirdPartyAuthResource_"`. The `_` stops the pattern from matching other resources whose names start the same way. Use `-run="TestAccBranchResource_|TestAccApiKeyResource_"` for several, quoting the pattern so the shell doesn't read `|` as a pipe.
+3. Never run `make testacc` with `ORGANIZATION_ID` set and no `-run`. It runs every live test, which takes a long time and creates many real projects. If a live run is interrupted, clean up with `make sweep`.
+4. If you have no credentials, say in your summary that you ran only the offline tests, and name the live tests the maintainer should run.
 
 ## Workflow
 
@@ -45,6 +58,7 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 3. Write or update a test that fails without your change. For bug fixes, reproduce the bug in a test first.
 4. Make the change.
 5. Run `make check` and fix every failure. Commit generated `docs/` changes.
+6. Run the acceptance tests for the resource you changed (see "Running acceptance tests for your change"). `make check` doesn't run them.
 
 ## Scope
 
@@ -59,11 +73,11 @@ Follow `third_party_auth_resource.go`:
 - Interface assertions at the top of the file, one per interface implemented:
   ```go
   var (
-      _ resource.Resource                = &ThirdPartyAuthResource{}
-      _ resource.ResourceWithImportState = &ThirdPartyAuthResource{}
+      _ resource.Resource                = &thirdPartyAuthResource{}
+      _ resource.ResourceWithImportState = &thirdPartyAuthResource{}
   )
   ```
-- `Configure` uses `extractClient(req.ProviderData, &resp.Diagnostics)`.
+- Embed `framework.ResourceWithConfigure` (data sources: `framework.DataSourceWithConfigure`) instead of writing `Configure` and `Metadata`. Call `SetName("<name>")` in the constructor, which gives the type name `supabase_<name>`, and read the client with `r.Client()`.
 - Put API calls in helpers (`createX`, `readX`, `deleteX`) that return an `error`. The CRUD method turns it into a diagnostic with `resp.Diagnostics.AddError("Client Error", err.Error())`.
 - `readX` returns `errs.NewNotFoundErr("<kind>", id)` from `internal/errs` on 404, so callers can tell "gone" from "failed".
 - `Read` handles out-of-band deletion. On 404, remove the resource from state instead of erroring or keeping old state:
@@ -122,7 +136,8 @@ A resource has two kinds of tests. `third_party_auth_resource_test.go` shows bot
 
 - Make them plain Go tests that call the code directly and use `t.Parallel()`, usually as table tests keyed by case name. Don't start their names with `TestAcc`: that prefix is for tests that run through `resource.Test` or `resource.ParallelTest`.
 - To call resource methods such as `ImportState` or `Update`, build the request with `testResourceSchema` and `testObjectValue`. Pass a nil client when the method shouldn't call the API.
-- If a unit test needs HTTP, use `httptest.NewServer` with a client pointed at `server.URL`. The handler checks the method, path and body of every request and fails the test on anything unexpected, so the test catches the provider sending the wrong thing. GETs that get a 408, 429 or 5xx are retried up to 3 times (`getOnlyRetryPolicy` in `provider.go`), so a handler that fails a GET is called four times; writes aren't retried. Don't combine a real server with `testing/synctest`: keep-alive connections block fake time and the test hangs.
+- If a unit test needs HTTP, use `httptest.NewServer` with a client pointed at `server.URL`. The handler checks the method, path and body of every request and fails the test on anything unexpected, so the test catches the provider sending the wrong thing. The client retries (`retryPolicy` in `provider.go`): GETs that get a 408, a 500, 502, 503 or 504, or a recoverable transport error are retried up to 3 times, so a handler that fails a GET is called four times, while writes that fail that way aren't retried. Any request that gets a 429 is retried for up to 2 minutes, so a handler that keeps returning 429 makes the test wait; send `Retry-After: 0` to keep retries fast. Don't combine a real server with `testing/synctest`: keep-alive connections block fake time and the test hangs.
+- To point a resource or data source at an `httptest` server, build it with `new(XResource)` and call `r.SetClient(client)`. The embedded `client` field is unexported, so struct literals like `XResource{client: c}` don't compile.
 
 **gock** is being actively phased out. Many resources still have offline `TestAcc*` tests that mock the API with gock; they're not examples to follow. Don't add gock mocks or copy those tests. When you change a resource that's tested with gock, cover your change with a unit test or a live acceptance test. Touch an existing gock test only as much as your change requires, or replace it with the live and unit tests above. If you do edit one: gock intercepts `http.DefaultClient` for the whole process, so those tests can't call `t.Parallel()`; it matches paths as regular expressions, so register mocks for sub-paths like `/health` before the project mock; and a failing GET mock needs `Times(4)` because of the retries. `testAccPreCheck` sets environment variables with `t.Setenv`, so a test that uses it can't call `t.Parallel()`.
 
@@ -135,7 +150,7 @@ Also:
 ## Adding a resource or data source
 
 1. `internal/provider/<name>_resource.go` (or `_data_source.go`), modeled on the reference.
-2. Register the constructor in `Resources()` or `DataSources()` in `provider.go`.
+2. Run `make register` to add the constructor to `registry_gen.go`. Any top-level `NewX() resource.Resource` or `NewX() datasource.DataSource` is picked up automatically; commit the result.
 3. `examples/resources/supabase_<name>/resource.tf` and `import.sh` (data sources: `examples/data-sources/supabase_<name>/data-source.tf`).
 4. Embed the example in `examples/examples.go`.
 5. `internal/provider/<name>_resource_test.go` and `test-fixtures/<Name>/`, following the test rules above.
@@ -144,7 +159,7 @@ Also:
 ## Docs
 
 - `MarkdownDescription` is user-facing docs. Write for a Terraform user who doesn't know the Management API: say where values come from in the Supabase dashboard, and give units for sizes and durations.
-- `README.md`, `docs/tutorial.md` and `docs/schema.json` are republished on supabase.com. Write them for Terraform users, not contributors.
+- A snippet in a guide is a file in `examples/guides/<name>/`, embedded in `examples/examples.go` and planned by a test in `internal/provider/guide_getting_started_test.go`. Inline a snippet only when no test covers it, and say so in a template comment.
 
 ## Commits and pull requests
 

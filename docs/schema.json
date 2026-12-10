@@ -37,7 +37,7 @@
               },
               "description": {
                 "type": "string",
-                "description": "Description of the API key",
+                "description": "Description of the API key.",
                 "description_kind": "markdown",
                 "optional": true
               },
@@ -49,13 +49,13 @@
               },
               "name": {
                 "type": "string",
-                "description": "Name of the API key",
+                "description": "Name of the API key: 4 to 64 characters, made of lowercase letters, digits and underscores, starting with a letter or an underscore. `anon` and `service_role` are reserved for the legacy keys.",
                 "description_kind": "markdown",
                 "required": true
               },
               "project_ref": {
                 "type": "string",
-                "description": "Project reference ID",
+                "description": "Project reference ID. Changing this forces a new resource to be created.",
                 "description_kind": "markdown",
                 "required": true
               },
@@ -77,8 +77,9 @@
               },
               "type": {
                 "type": "string",
-                "description": "Type of the API key",
+                "description": "Type of the API key: `secret` for server-side use, or `publishable` for use in browsers and apps. New keys are `secret` when `type` is not set. Changing `type` replaces the key; removing it from the configuration keeps the current type.",
                 "description_kind": "markdown",
+                "optional": true,
                 "computed": true
               }
             },
@@ -164,7 +165,7 @@
               },
               "parent_project_ref": {
                 "type": "string",
-                "description": "Parent project ref",
+                "description": "Parent project ref. Changing this forces a new resource to be created.",
                 "description_kind": "markdown",
                 "required": true
               },
@@ -182,7 +183,23 @@
                 "optional": true
               }
             },
-            "description": "Branch database resource",
+            "block_types": {
+              "timeouts": {
+                "nesting_mode": "single",
+                "block": {
+                  "attributes": {
+                    "create": {
+                      "type": "string",
+                      "description": "Defaults to 5m",
+                      "description_kind": "plain",
+                      "optional": true
+                    }
+                  },
+                  "description_kind": "plain"
+                }
+              }
+            },
+            "description": "Branch database resource.\n\n-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.\n\nCreating a branch waits until its database is healthy, which usually takes a few minutes. Set `timeouts.create` to change how long to wait (default `5m`).",
             "description_kind": "markdown"
           }
         },
@@ -336,10 +353,31 @@
             "attributes": {
               "database_password": {
                 "type": "string",
-                "description": "Password for the project database",
+                "description": "Password for the project database. Exactly one of `database_password` or `database_password_wo` must be set. This value is persisted in Terraform state in plaintext; prefer `database_password_wo` to keep it out of state.",
                 "description_kind": "markdown",
-                "required": true,
+                "optional": true,
                 "sensitive": true
+              },
+              "database_password_wo": {
+                "type": "string",
+                "description": "Write-only password for the project database. Use a stable, retrievable secret source, such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, which is what triggers a rotation.",
+                "description_kind": "markdown",
+                "optional": true,
+                "sensitive": true,
+                "write_only": true
+              },
+              "database_password_wo_version": {
+                "type": "number",
+                "description": "Version counter for `database_password_wo`. Increment it to rotate the database password. A write-only value is absent from state, so this counter is what the provider compares to detect a rotation. Switching from `database_password` or applying write-only configuration after import sends the configured password to the API on the next apply. Use the existing password to avoid disrupting clients.",
+                "description_kind": "markdown",
+                "optional": true
+              },
+              "force_destroy": {
+                "type": "bool",
+                "description": "When `true`, destroying a project that was recently created, restored, restarted or paused makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). Defaults to `false`, in which case destroy fails until the project is ready.",
+                "description_kind": "markdown",
+                "optional": true,
+                "computed": true
               },
               "id": {
                 "type": "string",
@@ -349,14 +387,14 @@
               },
               "instance_size": {
                 "type": "string",
-                "description": "Desired instance size of the project",
+                "description": "Desired instance size of the project.\n\n-> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).",
                 "description_kind": "markdown",
                 "optional": true,
                 "computed": true
               },
               "legacy_api_keys_enabled": {
                 "type": "bool",
-                "description": "Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).",
+                "description": "Controls whether `anon` and `service_role` JWT-based api keys should be enabled. Please note: these keys are no longer recommended ([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)). New projects start with these keys disabled, and due to an API limitation you can't set this to `false` when creating a project.",
                 "description_kind": "markdown",
                 "deprecated": true,
                 "deprecation_message": "Deprecated. This field will be removed once the transition to publishable and secret keys is complete.",
@@ -371,7 +409,7 @@
               },
               "organization_id": {
                 "type": "string",
-                "description": "Organization slug (found in the Supabase dashboard URL or organization settings)",
+                "description": "Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings)",
                 "description_kind": "markdown",
                 "required": true
               },
@@ -390,6 +428,12 @@
                     "create": {
                       "type": "string",
                       "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours).",
+                      "description_kind": "plain",
+                      "optional": true
+                    },
+                    "delete": {
+                      "type": "string",
+                      "description": "A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as \"30s\" or \"2h45m\". Valid time units are \"s\" (seconds), \"m\" (minutes), \"h\" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.",
                       "description_kind": "plain",
                       "optional": true
                     },
@@ -420,7 +464,7 @@
               },
               "auth": {
                 "type": "string",
-                "description": "Auth settings as [serialised JSON](https://api.supabase.com/api/v1#/projects%20config/updateV1AuthConfig).\n\n~> Several fields are returned as a hash by the API rather than plaintext. The provider preserves these fields from prior state, so out-of-band changes will not appear in `terraform plan`.\n\nAffected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_secret`, `security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, `external_figma_secret`, `external_github_secret`, `external_gitlab_secret`, `external_google_secret`, `external_kakao_secret`, `external_keycloak_secret`, `external_linkedin_oidc_secret`, `external_notion_secret`, `external_slack_oidc_secret`, `external_slack_secret`, `external_spotify_secret`, `external_twitch_secret`, `external_twitter_secret`, `external_workos_secret`, `external_x_secret`, `external_zoom_secret`, `hook_custom_access_token_secrets`, `hook_mfa_verification_attempt_secrets`, `hook_password_verification_attempt_secrets`, `hook_send_email_secrets`, `hook_send_sms_secrets`.",
+                "description": "Auth settings as [serialised JSON](https://api.supabase.com/api/v1#/projects%20config/updateV1AuthConfig).\n\n~> Several fields are returned as a hash by the API rather than plaintext. The provider preserves these fields from prior state, so out-of-band changes will not appear in `terraform plan`.\n\nAffected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_secret`, `security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, `external_figma_secret`, `external_github_secret`, `external_gitlab_secret`, `external_google_secret`, `external_kakao_secret`, `external_keycloak_secret`, `external_linkedin_oidc_secret`, `external_notion_secret`, `external_slack_oidc_secret`, `external_slack_secret`, `external_spotify_secret`, `external_twitch_secret`, `external_twitter_secret`, `external_workos_secret`, `external_x_secret`, `external_zoom_secret`, `hook_after_user_created_secrets`, `hook_before_user_created_secrets`, `hook_custom_access_token_secrets`, `hook_mfa_verification_attempt_secrets`, `hook_password_verification_attempt_secrets`, `hook_send_email_secrets`, `hook_send_sms_secrets`, `nimbus_oauth_client_secret`.",
                 "description_kind": "markdown",
                 "optional": true
               },
@@ -450,7 +494,7 @@
               },
               "project_ref": {
                 "type": "string",
-                "description": "Project reference ID",
+                "description": "Project reference ID. Changing this forces a new resource to be created.",
                 "description_kind": "markdown",
                 "required": true
               },
@@ -489,7 +533,7 @@
                 }
               }
             },
-            "description": "Settings resource",
+            "description": "Settings resource.\n\n-> **Plan requirements:** Some settings are only available on certain plans or incur additional cost, and the API may reject them on a plan that doesn't include them. See [Supabase pricing](https://supabase.com/pricing) for what each plan includes.",
             "description_kind": "markdown"
           }
         },
@@ -681,7 +725,7 @@
                 "required": true
               }
             },
-            "description": "Branch data source",
+            "description": "Branch data source.\n\n-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.",
             "description_kind": "markdown"
           }
         },

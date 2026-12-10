@@ -34,6 +34,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
+
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
@@ -383,7 +384,7 @@ func TestThirdPartyAuthResource_ConfigValidatorsRequireExactlyOneSource(t *testi
 			t.Parallel()
 			req := fwresource.ValidateConfigRequest{Config: tfsdk.Config{Schema: s, Raw: testObjectValue(t, s, tc.attrs)}}
 			resp := &fwresource.ValidateConfigResponse{}
-			for _, v := range (&ThirdPartyAuthResource{}).ConfigValidators(t.Context()) {
+			for _, v := range (&thirdPartyAuthResource{}).ConfigValidators(t.Context()) {
 				v.ValidateResource(t.Context(), req, resp)
 			}
 			if got := resp.Diagnostics.HasError(); got != tc.wantErr {
@@ -563,7 +564,7 @@ func TestThirdPartyAuthResource_UpdateOnlyAcceptsFormattingChanges(t *testing.T)
 			resp := &fwresource.UpdateResponse{State: tfsdk.State{Schema: s, Raw: stateRaw}}
 
 			// A nil client proves Update never calls the API.
-			(&ThirdPartyAuthResource{}).Update(t.Context(), req, resp)
+			(&thirdPartyAuthResource{}).Update(t.Context(), req, resp)
 
 			if tc.wantErr {
 				if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Update Not Supported" {
@@ -612,51 +613,6 @@ func TestSameJSONValue(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Fatalf("sameJSONValue() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestThirdPartyAuthResource_ImportState(t *testing.T) {
-	t.Parallel()
-	s := testResourceSchema(t, NewThirdPartyAuthResource())
-
-	testCases := map[string]struct {
-		id      string
-		wantErr bool
-	}{
-		"valid":             {id: testProjectRef + "/" + testThirdPartyAuthUUID},
-		"valid with spaces": {id: " " + testProjectRef + " / " + testThirdPartyAuthUUID + " "},
-		"empty":             {id: "", wantErr: true},
-		"no slash":          {id: testProjectRef, wantErr: true},
-		"empty ID":          {id: testProjectRef + "/", wantErr: true},
-		"empty project ref": {id: "/" + testThirdPartyAuthUUID, wantErr: true},
-		"blank project ref": {id: "  /" + testThirdPartyAuthUUID, wantErr: true},
-		"ID not a UUID":     {id: testProjectRef + "/not-a-uuid", wantErr: true},
-		"extra segment":     {id: testProjectRef + "/" + testThirdPartyAuthUUID + "/extra", wantErr: true},
-	}
-
-	for name, tc := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: testObjectValue(t, s, nil)}}
-			// A nil client proves ImportState never calls the API: Terraform calls Read afterwards.
-			(&ThirdPartyAuthResource{}).ImportState(t.Context(), fwresource.ImportStateRequest{ID: tc.id}, resp)
-
-			if tc.wantErr {
-				if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Invalid Import ID" {
-					t.Fatalf("expected Invalid Import ID for %q, got %v", tc.id, resp.Diagnostics)
-				}
-				return
-			}
-			var id, projectRef types.String
-			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("id"), &id)...)
-			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("project_ref"), &projectRef)...)
-			if resp.Diagnostics.HasError() {
-				t.Fatalf("unexpected error: %v", resp.Diagnostics)
-			}
-			if id.ValueString() != testThirdPartyAuthUUID || projectRef.ValueString() != testProjectRef {
-				t.Fatalf("state id = %q, project_ref = %q; want %q and %q", id.ValueString(), projectRef.ValueString(), testThirdPartyAuthUUID, testProjectRef)
 			}
 		})
 	}

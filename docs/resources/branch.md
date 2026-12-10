@@ -3,12 +3,18 @@
 page_title: "supabase_branch Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  Branch database resource
+  Branch database resource.
+  -> Plan requirements: Branching is available on the Pro plan and above. See Supabase pricing https://supabase.com/pricing for details.
+  Creating a branch waits until its database is healthy, which usually takes a few minutes. Set timeouts.create to change how long to wait (default 5m).
 ---
 
 # supabase_branch (Resource)
 
-Branch database resource
+Branch database resource.
+
+-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.
+
+Creating a branch waits until its database is healthy, which usually takes a few minutes. Set `timeouts.create` to change how long to wait (default `5m`).
 
 ## Example Usage
 
@@ -25,17 +31,26 @@ resource "supabase_branch" "new" {
 ### Required
 
 - `git_branch` (String) Git branch
-- `parent_project_ref` (String) Parent project ref
+- `parent_project_ref` (String) Parent project ref. Changing this forces a new resource to be created.
 
 ### Optional
 
 - `persistent` (Boolean) Branch persistency
 - `region` (String) Database region
+- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
 
 - `database` (Attributes) Database connection details (see [below for nested schema](#nestedatt--database))
 - `id` (String) Branch identifier
+
+<a id="nestedblock--timeouts"></a>
+### Nested Schema for `timeouts`
+
+Optional:
+
+- `create` (String) Defaults to 5m
+
 
 <a id="nestedatt--database"></a>
 ### Nested Schema for `database`
@@ -53,16 +68,21 @@ Read-Only:
 
 ## Import
 
-Import is supported using the following syntax:
+The `<parent_project_ref>` in an import ID is the reference ID of the branch's parent project. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<parent_project_ref>`.
+
+The `<branch_id>` is the branch's UUID. Run `supabase branches list` to find it.
+
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
+
+```terraform
+import {
+  to = supabase_branch.development
+  id = "<parent_project_ref>/<branch_id>"
+}
+```
 
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Branches can be imported using the branch ID.
-#
-# - branch_id: The UUID of the branch. Run `supabase branches list` to find it.
-#
-# For a persistent branch, set `persistent = true` in the resource configuration before the first plan or apply after import.
-# Import cannot currently determine the branch's existing persistence setting.
-terraform import supabase_branch.development <branch_id>
+terraform import supabase_branch.development <parent_project_ref>/<branch_id>
 ```

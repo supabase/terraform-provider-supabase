@@ -1,12 +1,21 @@
-# See GitHub's documentation for more information on this file:
-# https://docs.github.com/en/code-security/supply-chain-security/keeping-your-dependencies-updated-automatically/configuration-options-for-dependency-updates
 version: 2
 updates:
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
       interval: "daily"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps): "
     groups:
+      # Listed first so it wins over go-minor: a dependency joins the first group it matches.
+      hashicorp:
+        patterns:
+          - "github.com/hashicorp/*"
+        update-types:
+          - minor
+          - patch
       go-minor:
         update-types:
           - minor
@@ -15,12 +24,20 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+    cooldown:
+      default-days: 7
+      exclude:
+        - "supabase/sdk*"
+        - "supabase/actions*"
+    commit-message:
+      prefix: "chore(ci): "
     groups:
-      action-major:
+      actions-minor-patch:
+        patterns:
+          - "*"
         update-types:
           - minor
           - patch
-          - major
   # Developer tools (govulncheck, tfplugindocs, changie) are tracked in their own module
   # so they do not affect the provider's go.mod. Only the tool modules themselves are
   # updated; their transitive dependencies are left alone.
@@ -28,6 +45,10 @@ updates:
     directory: "/tools"
     schedule:
       interval: "daily"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(tools): "
     allow:
       - dependency-name: "golang.org/x/vuln"
       - dependency-name: "github.com/hashicorp/terraform-plugin-docs"

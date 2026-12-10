@@ -42,7 +42,6 @@ func sweeperClient() (*api.ClientWithResponses, error) {
 			req.Header.Set("Authorization", "Bearer "+token)
 			return nil
 		}),
-		api.WithRequestEditorFn(stashRequestMethod),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create API client: %w", err)

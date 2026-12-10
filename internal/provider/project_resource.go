@@ -2,59 +2,78 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
+)
+
+const (
+	// projectNotReadyForDeletionMessage is the API error text, in all its variants, returned when a project can't be deleted yet.
+	projectNotReadyForDeletionMessage = "not ready for deletion"
+
+	// defaultDeleteRetryInterval is how long force_destroy waits between delete attempts.
+	defaultDeleteRetryInterval = 5 * time.Second
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &ProjectResource{}
-	_ resource.ResourceWithImportState = &ProjectResource{}
+	_ resource.Resource                = &projectResource{}
+	_ resource.ResourceWithImportState = &projectResource{}
+	_ resource.ResourceWithModifyPlan  = &projectResource{}
 )
 
 func NewProjectResource() resource.Resource {
-	return &ProjectResource{}
+	r := projectResource{}
+	r.SetName("project")
+	return &r
 }
 
-// ProjectResource defines the resource implementation.
-type ProjectResource struct {
-	client *api.ClientWithResponses
+// projectResource defines the resource implementation.
+type projectResource struct {
+	framework.ResourceWithConfigure
+
+	// deleteRetryInterval overrides defaultDeleteRetryInterval. It is only set by tests.
+	deleteRetryInterval time.Duration
 }
 
 // ProjectResourceModel describes the resource data model.
 type ProjectResourceModel struct {
-	OrganizationId       types.String   `tfsdk:"organization_id"`
-	Name                 types.String   `tfsdk:"name"`
-	DatabasePassword     types.String   `tfsdk:"database_password"`
-	Region               types.String   `tfsdk:"region"`
-	InstanceSize         types.String   `tfsdk:"instance_size"`
-	Id                   types.String   `tfsdk:"id"`
-	LegacyApiKeysEnabled types.Bool     `tfsdk:"legacy_api_keys_enabled"`
-	Timeouts             timeouts.Value `tfsdk:"timeouts"`
+	OrganizationId            types.String   `tfsdk:"organization_id"`
+	Name                      types.String   `tfsdk:"name"`
+	DatabasePassword          types.String   `tfsdk:"database_password"`
+	DatabasePasswordWo        types.String   `tfsdk:"database_password_wo"`
+	DatabasePasswordWoVersion types.Int64    `tfsdk:"database_password_wo_version"`
+	ForceDestroy              types.Bool     `tfsdk:"force_destroy"`
+	Region                    types.String   `tfsdk:"region"`
+	InstanceSize              types.String   `tfsdk:"instance_size"`
+	Id                        types.String   `tfsdk:"id"`
+	LegacyApiKeysEnabled      types.Bool     `tfsdk:"legacy_api_keys_enabled"`
+	Timeouts                  timeouts.Value `tfsdk:"timeouts"`
 }
 
-func (r *ProjectResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_project"
-}
-
-func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Project resource",
 
@@ -62,11 +81,12 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
 				Create: true,
 				Update: true,
+				Delete: true,
 			}),
 		},
 		Attributes: map[string]schema.Attribute{
 			"organization_id": schema.StringAttribute{
-				MarkdownDescription: "Organization slug (found in the Supabase dashboard URL or organization settings)",
+				MarkdownDescription: "Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings)",
 				Required:            true,
 			},
 			"name": schema.StringAttribute{
@@ -74,19 +94,58 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Required:            true,
 			},
 			"database_password": schema.StringAttribute{
-				MarkdownDescription: "Password for the project database",
-				Required:            true,
-				Sensitive:           true,
-				Validators:          []validator.String{stringvalidator.LengthAtLeast(4)},
+				MarkdownDescription: "Password for the project database. Exactly one of `database_password` or " +
+					"`database_password_wo` must be set. This value is persisted in Terraform state in plaintext; " +
+					"prefer `database_password_wo` to keep it out of state.",
+				Optional:  true,
+				Sensitive: true,
+				Validators: []validator.String{
+					stringvalidator.LengthAtLeast(4),
+					stringvalidator.ExactlyOneOf(path.MatchRoot("database_password_wo")),
+					stringvalidator.PreferWriteOnlyAttribute(path.MatchRoot("database_password_wo")),
+				},
+			},
+			"database_password_wo": schema.StringAttribute{
+				MarkdownDescription: "Write-only password for the project database. Use a stable, retrievable secret source, " +
+					"such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. " +
+					"Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` " +
+					"this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, " +
+					"which is what triggers a rotation.",
+				Optional:  true,
+				Sensitive: true,
+				WriteOnly: true,
+				Validators: []validator.String{
+					stringvalidator.LengthAtLeast(4),
+					stringvalidator.AlsoRequires(path.MatchRoot("database_password_wo_version")),
+				},
+			},
+			"database_password_wo_version": schema.Int64Attribute{
+				MarkdownDescription: "Version counter for `database_password_wo`. Increment it to rotate the database password. " +
+					"A write-only value is absent from state, so this counter is what the provider compares to detect a rotation. " +
+					"Switching from `database_password` or applying write-only configuration after import sends the configured " +
+					"password to the API on the next apply. Use the existing password to avoid disrupting clients.",
+				Optional: true,
+				Validators: []validator.Int64{
+					int64validator.AlsoRequires(path.MatchRoot("database_password_wo")),
+				},
+			},
+			"force_destroy": schema.BoolAttribute{
+				MarkdownDescription: "When `true`, destroying a project that was recently created, restored, restarted or paused " +
+					"makes Terraform retry the delete until the API accepts it (up to the `delete` timeout). " +
+					"Defaults to `false`, in which case destroy fails until the project is ready.",
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
 			},
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Region where the project is located",
 				Required:            true,
 			},
 			"instance_size": schema.StringAttribute{
-				MarkdownDescription: "Desired instance size of the project",
-				Optional:            true,
-				Computed:            true,
+				MarkdownDescription: "Desired instance size of the project.\n\n" +
+					"-> **Plan requirements:** `nano` is the Free plan size and can only be set when a project is created. Paid plans can't create `nano` projects, and an existing project can't be resized to `nano`. Choose `micro` or larger. See [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk).",
+				Optional: true,
+				Computed: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
@@ -124,7 +183,8 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"legacy_api_keys_enabled": schema.BoolAttribute{
 				MarkdownDescription: "Controls whether `anon` and `service_role` JWT-based api keys should be enabled. " +
 					"Please note: these keys are no longer recommended " +
-					"([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)).",
+					"([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)). " +
+					"New projects start with these keys disabled, and due to an API limitation you can't set this to `false` when creating a project.",
 				DeprecationMessage: "Deprecated. This field will be removed once the transition to publishable and secret keys is complete.",
 				Optional:           true,
 				Computed:           true,
@@ -136,13 +196,35 @@ func (r *ProjectResource) Schema(ctx context.Context, req resource.SchemaRequest
 	}
 }
 
-func (r *ProjectResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		r.client = client
+// ModifyPlan rejects legacy_api_keys_enabled = false when creating a project.
+//
+// New projects start with the legacy API keys disabled, and the update endpoint rejects a request
+// that wouldn't change anything. Without this check the create fails after the project exists, and
+// Terraform keeps the new project in state, tainted.
+func (r *projectResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// A create has no prior state, and a destroy has no planned state.
+	if !req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
 	}
+
+	var legacyKeysEnabled types.Bool
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("legacy_api_keys_enabled"), &legacyKeysEnabled)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if legacyKeysEnabled.IsNull() || legacyKeysEnabled.IsUnknown() || legacyKeysEnabled.ValueBool() {
+		return
+	}
+
+	resp.Diagnostics.AddAttributeError(
+		path.Root("legacy_api_keys_enabled"),
+		"Legacy API Keys Are Already Disabled",
+		"New projects start with the legacy anon and service_role API keys disabled, and due to an API limitation legacy_api_keys_enabled can't be set to false when creating a project. "+
+			"Remove the attribute, or set it to true to enable the legacy keys.",
+	)
 }
 
-func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform plan data into the model
@@ -157,8 +239,14 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
+	dbPass, diags := resolveDatabasePassword(ctx, req.Config, &data)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	tflog.Trace(ctx, "create project")
-	resp.Diagnostics.Append(createProject(ctx, &data, r.client)...)
+	resp.Diagnostics.Append(createProject(ctx, &data, r.Client(), dbPass)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -167,20 +255,20 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.State.SetAttribute(ctx, path.Root("id"), data.Id.ValueString())
 
 	// Wait for project to be fully provisioned
-	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.client, createTimeout)...)
+	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	if !data.LegacyApiKeysEnabled.IsNull() && !data.LegacyApiKeysEnabled.IsUnknown() {
-		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &data, r.client)...)
+		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &data, r.Client())...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
 	}
 
 	tflog.Trace(ctx, "read up to date project")
-	if err := readProject(ctx, &data, r.client); err != nil {
+	if err := readProject(ctx, &data, r.Client()); err != nil {
 		resp.Diagnostics.AddError("Client Error", err.Error())
 		return
 	}
@@ -189,7 +277,7 @@ func (r *ProjectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform prior state data into the model
@@ -200,7 +288,7 @@ func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, re
 
 	tflog.Trace(ctx, "read project")
 
-	err := readProject(ctx, &data, r.client)
+	err := readProject(ctx, &data, r.Client())
 	if errs.NotFound(err) {
 		tflog.Info(ctx, "project not found. Removing from state.")
 		resp.State.RemoveResource(ctx)
@@ -216,7 +304,7 @@ func (r *ProjectResource) Read(ctx context.Context, req resource.ReadRequest, re
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state ProjectResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -233,10 +321,15 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	// required attributes
 	if !plan.Name.Equal(state.Name) {
-		resp.Diagnostics.Append(updateName(ctx, &plan, r.client)...)
+		resp.Diagnostics.Append(updateName(ctx, &plan, r.Client())...)
 	}
-	if !plan.DatabasePassword.Equal(state.DatabasePassword) {
-		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.client)...)
+	if databasePasswordChanged(&plan, &state) {
+		dbPass, diags := resolveDatabasePassword(ctx, req.Config, &plan)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.Client(), dbPass)...)
 	}
 	if !plan.Region.Equal(state.Region) {
 		resp.Diagnostics.AddAttributeError(path.Root("region"), "Client Error", "Update is not supported for this attribute")
@@ -249,10 +342,10 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 
 	// optional attributes
 	if !plan.InstanceSize.IsNull() && !plan.InstanceSize.Equal(state.InstanceSize) {
-		resp.Diagnostics.Append(updateInstanceSize(ctx, &plan, r.client, updateTimeout)...)
+		resp.Diagnostics.Append(updateInstanceSize(ctx, &plan, r.Client(), updateTimeout)...)
 	}
 	if !plan.LegacyApiKeysEnabled.IsNull() && !plan.LegacyApiKeysEnabled.Equal(state.LegacyApiKeysEnabled) {
-		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &plan, r.client)...)
+		resp.Diagnostics.Append(updateLegacyAPIKeysEnabled(ctx, &plan, r.Client())...)
 	}
 
 	if resp.Diagnostics.HasError() {
@@ -261,7 +354,7 @@ func (r *ProjectResource) Update(ctx context.Context, req resource.UpdateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data ProjectResourceModel
 
 	// Read Terraform prior state data into the model
@@ -270,7 +363,20 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 
-	err := deleteProject(ctx, &data, r.client)
+	var err error
+	if data.ForceDestroy.ValueBool() {
+		deleteTimeout, diags := data.Timeouts.Delete(ctx, defaultWaitTimeout)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
+		err = deleteProjectWhenReady(ctx, &data, r.Client(), deleteTimeout, r.retryInterval())
+	} else {
+		err = deleteProject(ctx, &data, r.Client())
+	}
+
 	if errs.NotFound(err) {
 		tflog.Trace(ctx, fmt.Sprintf("project not found: %s", data.Id.ValueString()))
 		return
@@ -282,16 +388,20 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 
 	tflog.Trace(ctx, "delete project")
-
-	// Save data into Terraform state
-	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *ProjectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *projectResource) retryInterval() time.Duration {
+	if r.deleteRetryInterval > 0 {
+		return r.deleteRetryInterval
+	}
+	return defaultDeleteRetryInterval
+}
+
+func (r *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-func createProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func createProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses, dbPass string) diag.Diagnostics {
 	regionSelection := api.V1CreateProjectBodyRegionSelection0{
 		Type: api.Specific,
 		Code: api.V1CreateProjectBodyRegionSelection0Code(data.Region.ValueString()),
@@ -307,7 +417,7 @@ func createProject(ctx context.Context, data *ProjectResourceModel, client *api.
 	body := api.V1CreateAProjectJSONRequestBody{
 		OrganizationSlug: data.OrganizationId.ValueString(),
 		Name:             data.Name.ValueString(),
-		DbPass:           data.DatabasePassword.ValueString(),
+		DbPass:           dbPass,
 		RegionSelection:  &region,
 	}
 	if !data.InstanceSize.IsUnknown() && !data.InstanceSize.IsNull() {
@@ -349,7 +459,9 @@ func readProject(ctx context.Context, data *ProjectResourceModel, client *api.Cl
 	data.OrganizationId = types.StringValue(project.OrganizationId)
 	data.Name = types.StringValue(project.Name)
 	data.Region = types.StringValue(project.Region)
-	data.InstanceSize = types.StringNull()
+	// Nano is the base compute size and has no addon, so it is the default
+	// when no compute_instance addon is selected.
+	data.InstanceSize = types.StringValue(string(api.V1CreateProjectBodyDesiredInstanceSizeNano))
 
 	legacyKeysResp, err := client.V1GetProjectLegacyApiKeysWithResponse(ctx, project.Id)
 	if err != nil {
@@ -405,10 +517,44 @@ func deleteProject(ctx context.Context, data *ProjectResourceModel, client *api.
 	}
 
 	if httpResp.JSON200 == nil {
+		if httpResp.StatusCode() == http.StatusBadRequest {
+			return fmt.Errorf("unable to delete project: %w", &errs.BadRequestErr{
+				Resource:   "project",
+				ID:         data.Id.ValueString(),
+				Message:    string(httpResp.Body),
+				StatusCode: httpResp.StatusCode(),
+			})
+		}
+
 		return fmt.Errorf("unable to delete project, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
 	return nil
+}
+
+// deleteProjectWhenReady deletes the project, re-issuing the request while the API reports that the project is not
+// ready for deletion. It gives up when the timeout expires or ctx is cancelled and returns the last error.
+func deleteProjectWhenReady(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses, timeout, interval time.Duration) error {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+
+	for {
+		err := deleteProject(ctx, data, client)
+		if e, ok := errors.AsType[*errs.BadRequestErr](err); !ok || !strings.Contains(e.Message, projectNotReadyForDeletionMessage) {
+			return err
+		}
+
+		wait := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return fmt.Errorf("gave up waiting for project to become deletable: %w", ctx.Err())
+		case <-deadline.C:
+			wait.Stop()
+			return fmt.Errorf("project still not ready for deletion after %s: %w", timeout, err)
+		case <-wait.C:
+		}
+	}
 }
 
 func updateInstanceSize(ctx context.Context, plan *ProjectResourceModel, client *api.ClientWithResponses, timeout time.Duration) diag.Diagnostics {
@@ -477,9 +623,9 @@ func updateName(ctx context.Context, plan *ProjectResourceModel, client *api.Cli
 	return nil
 }
 
-func updateDatabasePassword(ctx context.Context, plan *ProjectResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+func updateDatabasePassword(ctx context.Context, plan *ProjectResourceModel, client *api.ClientWithResponses, dbPass string) diag.Diagnostics {
 	httpResp, err := client.V1UpdateDatabasePasswordWithResponse(ctx, plan.Id.ValueString(), api.V1UpdatePasswordBody{
-		Password: plan.DatabasePassword.ValueString(),
+		Password: dbPass,
 	})
 	if err != nil {
 		msg := fmt.Sprintf("Unable to update database password, got error: %s", err)
@@ -492,4 +638,26 @@ func updateDatabasePassword(ctx context.Context, plan *ProjectResourceModel, cli
 	}
 
 	return nil
+}
+
+// databasePasswordChanged reports whether the project password must be pushed to
+// the API. A write-only value is absent from state, so the _wo path is driven by
+// its version counter instead of by comparing the secret itself.
+func databasePasswordChanged(plan, state *ProjectResourceModel) bool {
+	if !plan.DatabasePasswordWoVersion.IsNull() {
+		return !plan.DatabasePasswordWoVersion.Equal(state.DatabasePasswordWoVersion)
+	}
+	return !plan.DatabasePassword.Equal(state.DatabasePassword)
+}
+
+// resolveDatabasePassword returns the password to send to the API. Write-only
+// attributes are nulled out in plan and state by the framework, so the _wo value
+// can only be read from config.
+func resolveDatabasePassword(ctx context.Context, cfg tfsdk.Config, data *ProjectResourceModel) (string, diag.Diagnostics) {
+	var wo types.String
+	diags := cfg.GetAttribute(ctx, path.Root("database_password_wo"), &wo)
+	if !wo.IsNull() {
+		return wo.ValueString(), diags
+	}
+	return data.DatabasePassword.ValueString(), diags
 }

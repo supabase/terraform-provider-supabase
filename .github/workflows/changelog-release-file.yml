@@ -1,0 +1,39 @@
+# Check that release changelog files in .changes/ are named <x.y.z>.md, without
+# a leading "v". The release workflow maps the tag `v1.2.3` to `.changes/1.2.3.md`,
+# so a file named `v1.2.3.md` would break the release.
+name: Changelog release file
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release-file-name:
+    name: Release file name
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check release file names
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          status=0
+          # Added, copied, modified and renamed files directly in .changes/. The
+          # changie header template is not a release file. This job runs on every
+          # PR, so it can be a required check; it passes when nothing matches.
+          files=$(git diff --name-only --diff-filter=ACMR "$BASE_SHA"...HEAD -- '.changes/*.md' ':!.changes/header.tpl.md' | grep -E '^\.changes/[^/]+$' || true)
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            name=$(basename "$file")
+            if ! [[ "$name" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.md$ ]]; then
+              echo "::error file=$file::'$name' is not a valid release file name. Name it <x.y.z>.md without a leading 'v', for example 1.2.3.md."
+              status=1
+            fi
+          done <<< "$files"
+          exit $status

@@ -10,18 +10,22 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
+
+	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
-var _ datasource.DataSource = &PoolerDataSource{}
+var _ datasource.DataSource = &poolerDataSource{}
 
 func NewPoolerDataSource() datasource.DataSource {
-	return &PoolerDataSource{}
+	d := poolerDataSource{}
+	d.SetName("pooler")
+	return &d
 }
 
-// PoolerDataSource defines the data source implementation.
-type PoolerDataSource struct {
-	client *api.ClientWithResponses
+// poolerDataSource defines the data source implementation.
+type poolerDataSource struct {
+	framework.DataSourceWithConfigure
 }
 
 // PoolerDataSourceModel describes the data source data model.
@@ -30,11 +34,7 @@ type PoolerDataSourceModel struct {
 	Url        types.MapType `tfsdk:"url"`
 }
 
-func (d *PoolerDataSource) Metadata(ctx context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_pooler"
-}
-
-func (d *PoolerDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+func (d *poolerDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
 		MarkdownDescription: "Pooler data source",
@@ -53,13 +53,7 @@ func (d *PoolerDataSource) Schema(ctx context.Context, req datasource.SchemaRequ
 	}
 }
 
-func (d *PoolerDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
-	if client, ok := extractClient(req.ProviderData, &resp.Diagnostics); ok {
-		d.client = client
-	}
-}
-
-func (d *PoolerDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+func (d *poolerDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
 	var projectRef types.String
 
 	// Read Terraform configuration data into the model
@@ -70,7 +64,7 @@ func (d *PoolerDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 
 	// If applicable, this is a great opportunity to initialize any necessary
 	// provider client data and make a call using it.
-	httpResp, err := d.client.V1GetPoolerConfigWithResponse(ctx, projectRef.ValueString())
+	httpResp, err := d.Client().V1GetPoolerConfigWithResponse(ctx, projectRef.ValueString())
 	if err != nil {
 		msg := fmt.Sprintf("Unable to read pooler, got error: %s", err)
 		resp.Diagnostics.AddError("Client Error", msg)

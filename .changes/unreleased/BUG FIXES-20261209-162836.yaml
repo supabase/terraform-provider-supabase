@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_project: Reject legacy_api_keys_enabled = false at plan time when creating a project, because new projects start with the legacy API keys disabled and the create otherwise failed after the project existed'
+time: 2026-12-09T16:28:36-05:00
+custom:
+    PR: "490"
