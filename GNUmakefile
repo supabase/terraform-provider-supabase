@@ -4,28 +4,6 @@ default: help
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "\033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-define MAINTF
-terraform {
-  required_providers {
-    supabase = {
-      source  = "supabase/supabase"
-      version = "~> 1.0"
-    }
-  }
-}
-endef
-
-define TERRAFORMRC
-provider_installation {
-  dev_overrides {
-	"supabase/supabase" = "$$PWD"
-  }
-}
-endef
-
-export MAINTF
-export TERRAFORMRC
-
 # Maximum number of tests to run at once. Override it with, for example, make testacc PARALLEL=7.
 PARALLEL ?= 3
 
@@ -65,29 +43,6 @@ lint: ## Run golangci-lint
 .PHONY: check
 check: lint test generate ## Run everything to do before opening a pull request
 
-.PHONY: generate-json
-generate-json: ## Regenerate docs/schema.json
-
-	@echo "Generating docs/schema.json"
-
-	@mkdir temp
-
-	@echo "  - Generating temporary build"
-	@go build -o ./temp
-
-	@echo "  - Creating temporary terraform config and definition"
-	@echo "$$TERRAFORMRC" > ./temp/local.tfrc.tpl
-	@echo "$$MAINTF" > ./temp/main.tf
-	@cd temp; envsubst '$${PWD}' < local.tfrc.tpl > local.tfrc
-
-	@echo "  - Writing terraform schema to JSON"
-	@cd temp; export TF_CLI_CONFIG_FILE="$$PWD/local.tfrc" && \
-		terraform providers schema -json > schema.json && \
-		jq . schema.json > ../docs/schema.json	
-
-	@echo "Cleaning up"
-	@rm -r temp
-
 .PHONY: generate-docs
 generate-docs: ## Regenerate the docs in docs/
 	@go generate ./...
@@ -97,7 +52,7 @@ register: ## Regenerate the resource and data source registry (internal/provider
 	go generate -run registry .
 
 .PHONY: generate
-generate: generate-docs generate-json ## Regenerate the docs and docs/schema.json
+generate: generate-docs ## Regenerate the docs
 
 .PHONY: changelog
 changelog: ## Add a changelog entry for the current change (interactive)
