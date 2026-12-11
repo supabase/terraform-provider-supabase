@@ -17,9 +17,10 @@ import (
 	"github.com/supabase/cli/pkg/api"
 )
 
-// TestMain enables the -sweep flags so registered sweepers can be run.
+// TestMain enables the -sweep flags so registered sweepers can be run. When it runs the tests instead, it deletes
+// the shared test project once they have all finished.
 func TestMain(m *testing.M) {
-	sdkresource.TestMain(m)
+	sdkresource.TestMain(runWithSharedProjectCleanup{m: m})
 }
 
 // sweeperClient builds an API client from the same environment variables the
