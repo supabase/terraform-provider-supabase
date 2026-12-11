@@ -48,7 +48,6 @@ You also need a few other tools:
 - [make](https://www.gnu.org/software/make/) runs the common tasks. It comes with the Xcode command line tools on macOS, and with `build-essential` or your distribution's equivalent on Linux.
 - [Terraform](https://developer.hashicorp.com/terraform/install) generates the docs and lets you try your build by hand.
 - [golangci-lint](https://golangci-lint.run/welcome/install/) v2 lints the code.
-- `jq` and `envsubst` help generate `docs/schema.json`. If your package manager doesn't list `envsubst` by name, install `gettext`, which includes it.
 
 Use the latest releases of Terraform and golangci-lint, because CI uses them too, and older versions can produce slightly different results.
 
@@ -177,11 +176,9 @@ The pages in `docs/resources/`, `docs/data-sources/` and `docs/guides/` are gene
 make generate
 ```
 
-This rewrites the docs pages and `docs/schema.json`, and you commit the results with your change. CI checks that the committed docs match the code, so an edit made by hand to a generated page will fail a check.
+This rewrites the docs pages, and you commit the results with your change. CI checks that the committed docs match the code, so an edit made by hand to a generated page will fail a check.
 
 When a page needs a section the generator can't produce, such as notes on how a resource behaves, add a template to `templates/`, the way [`edge_function_secrets.md.tmpl`](templates/resources/edge_function_secrets.md.tmpl) does. Use a template only when the description, the example and `import.sh` can't express what you need.
-
-The Supabase docs site builds the [Terraform provider reference](https://supabase.com/docs/guides/deployment/terraform/reference) from `docs/schema.json`, and it republishes `README.md` and `docs/guides/tutorial.md`, so write those three for Terraform users rather than contributors.
 
 ## Review
 
