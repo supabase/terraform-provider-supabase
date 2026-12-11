@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Preserve empty `network.restrictions` (`[]` instead of `null`) and configured CIDR ordering across refreshes. Updating `network` now requires `restrictions` to be set (use `[]` instead of omitting it) and rejects duplicate CIDRs (remove duplicates, including equivalent IPv6 forms).'
+time: 2026-12-10T19:00:21.000000+05:30
+custom:
+    PR: "492"
