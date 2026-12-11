@@ -10,14 +10,15 @@ description: |-
 
 {{ .Description | trimspace }}
 
-{{ if .HasExamples -}}
 ## Example Usage
 
-{{- range .ExampleFiles }}
+### Branch for a Git branch
 
-{{ tffile . }}
-{{- end }}
-{{- end }}
+{{ tffile "examples/resources/supabase_branch/resource.tf" }}
+
+### Persistent branch
+
+{{ tffile "examples/resources/supabase_branch/persistent.tf" }}
 
 {{ .SchemaMarkdown | trimspace }}
 {{- if or .HasImport .HasImportIDConfig .HasImportIdentityConfig }}

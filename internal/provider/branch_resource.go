@@ -78,87 +78,99 @@ type BranchResourceModel struct {
 func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
-		MarkdownDescription: "Branch database resource.\n\n" +
-			"-> **Plan requirements:** Branching is available on the Pro plan and above. See [Supabase pricing](https://supabase.com/pricing) for details.\n\n" +
-			"Creating a branch waits until its database is healthy, which usually takes a few minutes. Set `timeouts.create` to change how long to wait (default `5m`).",
+		MarkdownDescription: "Creates and manages a database branch of a Supabase project: a separate project with its own database, " +
+			"for development, testing or previews. See [Branching](https://supabase.com/docs/guides/deployment/branching).\n\n" +
+			"-> **Plan requirements:** Branching is available on the Pro plan and above. On a Free plan, creating a branch fails. See [Supabase pricing](https://supabase.com/pricing) for details.\n\n" +
+			"Creating a branch waits until its database is healthy. Set `timeouts.create` to change how long to wait (default `5m`). " +
+			"The first branch you create for a project also turns branching on for it, which creates the project's default `Production` branch. " +
+			"Destroying a branch deletes its database.\n\n" +
+			"~> **Note:** `database.password` and `database.jwt_secret` are stored in Terraform state in plaintext. " +
+			"See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).",
 
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
 				Create:            true,
-				CreateDescription: "Defaults to 5m",
+				CreateDescription: "Defaults to `5m`. How long to wait for the branch database to become healthy.",
 			}),
 		},
 
 		Attributes: map[string]schema.Attribute{
 			"git_branch": schema.StringAttribute{
-				MarkdownDescription: "Git branch",
-				Required:            true,
+				MarkdownDescription: "Name of the Git branch the database branch is for, for example `develop`. " +
+					"It's also the branch's name in the dashboard. Changing it renames the branch in place.",
+				Required: true,
 			},
 			"parent_project_ref": schema.StringAttribute{
-				MarkdownDescription: "Parent project ref. Changing this forces a new resource to be created.",
-				Required:            true,
+				MarkdownDescription: "Reference ID of the project to branch from, for example `abcdefghijklmnopqrst`. " +
+					"Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. " +
+					"Changing it replaces the branch.",
+				Required: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"region": schema.StringAttribute{
-				MarkdownDescription: "Database region",
-				Optional:            true,
+				MarkdownDescription: "Region where the branch database runs, for example `us-east-1`. " +
+					"See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. " +
+					"If you leave it out, Supabase chooses the region. Changing it replaces the branch.",
+				Optional: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"persistent": schema.BoolAttribute{
-				MarkdownDescription: "Branch persistency",
-				Optional:            true,
-				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				MarkdownDescription: "Whether the branch is persistent. A persistent branch stays until you delete it, " +
+					"instead of being cleaned up with its Git branch, which suits long-lived environments such as staging. " +
+					"Defaults to `false`. Setting it to `true` fails on plans that don't include persistent branches.",
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
 			},
 			"database": schema.SingleNestedAttribute{
-				MarkdownDescription: "Database connection details",
+				MarkdownDescription: "Connection details of the branch database, filled in by Supabase.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.Object{
 					objectplanmodifier.UseStateForUnknown(),
 				},
 				Attributes: map[string]schema.Attribute{
 					"host": schema.StringAttribute{
-						MarkdownDescription: "Host",
+						MarkdownDescription: "Hostname of the branch database.",
 						Computed:            true,
 					},
 					"port": schema.Int64Attribute{
-						MarkdownDescription: "Port",
+						MarkdownDescription: "Port of the branch database.",
 						Computed:            true,
 					},
 					"user": schema.StringAttribute{
-						MarkdownDescription: "User",
+						MarkdownDescription: "Database user to connect as.",
 						Computed:            true,
 					},
 					"password": schema.StringAttribute{
-						MarkdownDescription: "Password",
+						MarkdownDescription: "Password of the database user.",
 						Sensitive:           true,
 						Computed:            true,
 					},
 					"jwt_secret": schema.StringAttribute{
-						MarkdownDescription: "JWT secret",
+						MarkdownDescription: "Secret the branch uses to sign and verify JSON Web Tokens (JWTs).",
 						Sensitive:           true,
 						Computed:            true,
 					},
 					"version": schema.StringAttribute{
-						MarkdownDescription: "Postgres version",
+						MarkdownDescription: "Postgres version of the branch database.",
 						Computed:            true,
 					},
 					"status": schema.StringAttribute{
-						MarkdownDescription: "Status",
+						MarkdownDescription: "Current status of the branch database, for example `ACTIVE_HEALTHY`. It is updated on every refresh.",
 						Computed:            true,
 					},
 					"id": schema.StringAttribute{
-						MarkdownDescription: "Branch project ref",
+						MarkdownDescription: "Reference ID of the branch's own project. A branch is a separate project, so pass this as `project_ref` to resources and data sources that should target the branch. It is not the same as `id`.",
 						Computed:            true,
 					},
 				},
 			},
 			"id": schema.StringAttribute{
-				MarkdownDescription: "Branch identifier",
+				MarkdownDescription: "UUID of the branch, not its project reference (use `database.id` for that). It's the second part of the import ID.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),

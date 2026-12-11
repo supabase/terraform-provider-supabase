@@ -48,6 +48,18 @@ provider "supabase" {
 }
 `
 
+// providerConfigForEndpoint configures the provider in HCL to talk to a stand-in
+// API, such as an httptest server, so a test can plan data sources that read the
+// API at plan time and still use resource.ParallelTest.
+func providerConfigForEndpoint(endpoint string) string {
+	return fmt.Sprintf(`
+provider "supabase" {
+  access_token = "test"
+  endpoint     = %q
+}
+`, endpoint)
+}
+
 func testAccPreCheck(t *testing.T) {
 	// You can add code here to run prior to any test case execution, for example assertions
 	// about the appropriate environment variables being set are common to see in a pre-check
