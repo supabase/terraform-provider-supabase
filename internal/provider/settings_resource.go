@@ -1035,6 +1035,9 @@ func parseNetworkConfig(field jsontypes.Normalized, resp *api.NetworkRestriction
 }
 
 func equalCIDRSets(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
 	return maps.Equal(cidrSet(a), cidrSet(b))
 }
 
@@ -1043,7 +1046,7 @@ func cidrSet(cidrs []string) map[string]struct{} {
 	for _, cidr := range cidrs {
 		key := cidr
 		if prefix, err := netip.ParsePrefix(cidr); err == nil {
-			key = prefix.String()
+			key = prefix.Masked().String()
 		}
 		set[key] = struct{}{}
 	}
@@ -1055,13 +1058,20 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 	if diags := plan.Network.Unmarshal(&network); diags.HasError() {
 		return diags
 	}
+	if network.Restrictions == nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic(
+			"Invalid Attribute Value",
+			"network.restrictions must be set to a list of CIDRs; use [] to block all connections",
+		)}
+	}
 
 	body := api.NetworkRestrictionsRequest{
 		DbAllowedCidrs:   &[]string{},
 		DbAllowedCidrsV6: &[]string{},
 	}
+	seen := make(map[string]struct{}, len(network.Restrictions))
 	for _, cidr := range network.Restrictions {
-		ip, _, err := net.ParseCIDR(cidr)
+		ip, ipNet, err := net.ParseCIDR(cidr)
 		if err != nil {
 			msg := fmt.Sprintf("Invalid CIDR provided for network restrictions: %s", err)
 			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
@@ -1070,6 +1080,12 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 			msg := fmt.Sprintf("Private IP provided for network restrictions: %s", cidr)
 			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 		}
+		canonical := ipNet.String()
+		if _, dup := seen[canonical]; dup {
+			msg := fmt.Sprintf("Duplicate entry in network restrictions: %s", cidr)
+			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		}
+		seen[canonical] = struct{}{}
 		if ip.To4() != nil {
 			*body.DbAllowedCidrs = append(*body.DbAllowedCidrs, cidr)
 		} else {
