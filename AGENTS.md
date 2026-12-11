@@ -5,17 +5,18 @@ Instructions for AI coding agents working in this repository. It collects what m
 ## Repository map
 
 - `internal/provider/`: all provider code, one file per resource or data source (`<name>_resource.go`, `<name>_data_source.go`) with tests alongside (`<name>_resource_test.go`).
-- `internal/provider/provider.go`: provider config, HTTP client with retries, and the provider entry point. `Resources()` / `DataSources()` return the generated `registry_gen.go` lists.
+- `internal/provider/provider.go`: provider config, the API client, and the provider entry point. `Resources()` / `DataSources()` return the generated `registry_gen.go` lists.
 - `internal/provider/utils.go`: shared helpers (`NullableToString`, `waitForProjectActive`, `waitForServicesActive`, `waitForAuthServiceActive`).
 - `internal/errs/`: typed errors shared across resources (`NewNotFoundErr`, `NotFound`).
 - `internal/framework/`: embeddable structs, `ResourceWithConfigure` and `DataSourceWithConfigure`. They provide `Configure`, `Metadata`, `Client()`, `SetName()` and `SetClient()`.
-- `internal/client/`: `ExtractClient`, which the embedded structs use to pull the API client out of provider data.
+- `internal/client/`: `ExtractClient`, which the embedded structs use to pull the API client out of provider data, and `NewRetryableClient`, the HTTP client with retries that every API client uses.
 - `internal/validators/`: Terraform Plugin Framework validators shared across resources, such as `URL`. Check `terraform-plugin-framework-validators` first, and add a validator here only when it has no equivalent.
 - `internal/planmodifiers/`: plan modifiers shared across resources, such as `RequiresReplaceIfJSONChanged`. Check the framework's built-in modifiers (`stringplanmodifier` and others) first.
 - `internal/jsonvalue/`: helpers for attributes whose values are JSON strings, such as `Equal`, which compares two documents ignoring formatting.
 - `internal/provider/constants_test.go`: shared test fixtures (`testProjectRef`, `testThirdPartyAuthUUID`) and the API paths the remaining gock tests use.
 - `internal/provider/provider_test.go`: provider factories for tests, `testAccPreCheck` and `offlineProviderConfig`.
-- `internal/provider/sweep_test.go`: `sweeperClient()`, an API client for live tests that need to call the API directly, and the sweepers that clean up leftover test projects.
+- `internal/acctest/`: helpers for live tests: `RandomName` for test resource names, and `Client()`, an API client for live tests and sweepers that need to call the API directly.
+- `internal/provider/sweep_test.go`: the sweepers that clean up leftover test projects.
 - `internal/provider/resource_test_helpers_test.go`: helpers for unit tests that call resource methods directly (`testResourceSchema`, `testObjectValue`).
 - `internal/provider/test-fixtures/`: Terraform configurations for the live acceptance tests.
 - `examples/`: Terraform snippets used in the docs, embedded by `examples/examples.go` for tests.
@@ -127,8 +128,8 @@ A resource has two kinds of tests. `third_party_auth_resource_test.go` shows bot
 
 - Name them `TestAcc<Name>Resource_<case>`, skip them unless `ORGANIZATION_ID` is set, and use `testAccProtoV6ProviderFactoriesActual`.
 - Use `resource.ParallelTest` unless the resource can't be tested in parallel; say why in a comment if not.
-- Keep configurations in `test-fixtures/<Name>/` and pass values with `ConfigVariables`. Each test creates the project it needs.
-- Cover create, every attribute in state, import with `ImportStateVerify`, replacement on changes that require it, and deletion outside Terraform (delete the object with `sweeperClient()` in a step's `PreConfig`, then expect a plan that creates it again).
+- Keep configurations in `test-fixtures/<Name>/` and pass values with `ConfigVariables`. A test that only needs a project to put its objects in uses the shared project: call `testAccSharedProject` (`shared_project_test.go`) before `resource.ParallelTest` and pass the ref as a variable. Give its objects unique names. A test that changes project-wide state, such as the project's settings or default keys, creates its own project.
+- Cover create, every attribute in state, import with `ImportStateVerify`, replacement on changes that require it, and deletion outside Terraform (delete the object with `acctest.Client()` in a step's `PreConfig`, then expect a plan that creates it again).
 - Import steps use `ImportStateVerify`, which compares every attribute, not a subset. List an attribute in `ImportStateVerifyIgnore` only when the API can't return it, such as a write-only secret or a local file path, and say why in a comment.
 - The one acceptance test that doesn't call the API plans the embedded example: `Config: offlineProviderConfig + examples.<Name>ResourceConfig` with `PlanOnly: true` and `ExpectNonEmptyPlan: true`. `offlineProviderConfig` points the provider at a closed local port so the test can never reach a real API. This only works when planning makes no API calls: not for data sources, or for resources whose `ModifyPlan` reads from the API. Skip it there.
 
@@ -136,7 +137,7 @@ A resource has two kinds of tests. `third_party_auth_resource_test.go` shows bot
 
 - Make them plain Go tests that call the code directly and use `t.Parallel()`, usually as table tests keyed by case name. Don't start their names with `TestAcc`: that prefix is for tests that run through `resource.Test` or `resource.ParallelTest`.
 - To call resource methods such as `ImportState` or `Update`, build the request with `testResourceSchema` and `testObjectValue`. Pass a nil client when the method shouldn't call the API.
-- If a unit test needs HTTP, use `httptest.NewServer` with a client pointed at `server.URL`. The handler checks the method, path and body of every request and fails the test on anything unexpected, so the test catches the provider sending the wrong thing. The client retries (`retryPolicy` in `provider.go`): GETs that get a 408, a 500, 502, 503 or 504, or a recoverable transport error are retried up to 3 times, so a handler that fails a GET is called four times, while writes that fail that way aren't retried. Any request that gets a 429 is retried for up to 2 minutes, so a handler that keeps returning 429 makes the test wait; send `Retry-After: 0` to keep retries fast. Don't combine a real server with `testing/synctest`: keep-alive connections block fake time and the test hangs.
+- If a unit test needs HTTP, use `httptest.NewServer` with a client pointed at `server.URL`. The handler checks the method, path and body of every request and fails the test on anything unexpected, so the test catches the provider sending the wrong thing. The client retries (`retryPolicy` in `internal/client/retry.go`): GETs that get a 408, a 500, 502, 503 or 504, or a recoverable transport error are retried up to 3 times, so a handler that fails a GET is called four times, while writes that fail that way aren't retried. Any request that gets a 429 is retried for up to 2 minutes, so a handler that keeps returning 429 makes the test wait; send `Retry-After: 0` to keep retries fast. Don't combine a real server with `testing/synctest`: keep-alive connections block fake time and the test hangs.
 - To point a resource or data source at an `httptest` server, build it with `new(XResource)` and call `r.SetClient(client)`. The embedded `client` field is unexported, so struct literals like `XResource{client: c}` don't compile.
 
 **gock** is being actively phased out. Many resources still have offline `TestAcc*` tests that mock the API with gock; they're not examples to follow. Don't add gock mocks or copy those tests. When you change a resource that's tested with gock, cover your change with a unit test or a live acceptance test. Touch an existing gock test only as much as your change requires, or replace it with the live and unit tests above. If you do edit one: gock intercepts `http.DefaultClient` for the whole process, so those tests can't call `t.Parallel()`; it matches paths as regular expressions, so register mocks for sub-paths like `/health` before the project mock; and a failing GET mock needs `Times(4)` because of the retries. `testAccPreCheck` sets environment variables with `t.Setenv`, so a test that uses it can't call `t.Parallel()`.

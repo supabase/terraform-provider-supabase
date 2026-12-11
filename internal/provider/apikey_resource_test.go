@@ -19,7 +19,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -255,6 +254,8 @@ func TestApiKeyResourceValidation(t *testing.T) {
 		"name service_role is reserved":    {attribute: "name", value: types.StringValue("service_role"), expectErr: true},
 		"name with uppercase":              {attribute: "name", value: types.StringValue("CiKey"), expectErr: true},
 		"name starting with a digit":       {attribute: "name", value: types.StringValue("2_ci_key"), expectErr: true},
+		// Live tests that share a project name their keys with testAccApiKeyName.
+		"name for a live test": {attribute: "name", value: types.StringValue(testAccApiKeyName("test_key"))},
 	}
 
 	for name, tt := range tests {
@@ -539,18 +540,31 @@ func newApiKeyTestClient(t *testing.T, requests []apiKeyRequest) *api.ClientWith
 	return client
 }
 
-func testAccApiKeyImportStateID(projectResource, apiKeyResource string) resource.ImportStateIdFunc {
+// testAccApiKeyImportStateID returns the import ID of the key, made of its project ref and its ID.
+func testAccApiKeyImportStateID(apiKeyResource string) resource.ImportStateIdFunc {
 	return func(s *terraform.State) (string, error) {
-		project, ok := s.RootModule().Resources[projectResource]
-		if !ok {
-			return "", fmt.Errorf("resource %s not found in state", projectResource)
-		}
 		key, ok := s.RootModule().Resources[apiKeyResource]
 		if !ok {
 			return "", fmt.Errorf("resource %s not found in state", apiKeyResource)
 		}
-		return fmt.Sprintf("%s/%s", project.Primary.ID, key.Primary.ID), nil
+		return fmt.Sprintf("%s/%s", key.Primary.Attributes["project_ref"], key.Primary.ID), nil
 	}
+}
+
+// testAccApiKeyName returns a key name made of prefix and a random suffix, so tests that share a project don't
+// create keys with the same name.
+func testAccApiKeyName(prefix string) string {
+	return prefix + "_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+}
+
+// testAccApiKeySharedVariables returns the variables of the test-fixtures/ApiKey/shared_project configuration.
+func testAccApiKeySharedVariables(projectRef, name string, extra config.Variables) config.Variables {
+	vars := config.Variables{
+		"project_ref": config.StringVariable(projectRef),
+		"name":        config.StringVariable(name),
+	}
+	maps.Copy(vars, extra)
+	return vars
 }
 
 func testAccApiKeyLiveVariables(organizationID, projectName, name string, extra config.Variables) config.Variables {
@@ -569,18 +583,17 @@ func TestAccApiKeyResource_basic(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
-	projectResourceName := "supabase_project.test"
 	resourceName := "supabase_apikey.test"
-	projectName := acctest.RandomName()
-	keyName := "test_key"
+	projectRef := testAccSharedProject(t, organizationID)
+	keyName := testAccApiKeyName("test_key")
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Create and Read testing
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -588,11 +601,7 @@ func TestAccApiKeyResource_basic(t *testing.T) {
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
-					statecheck.CompareValuePairs(
-						resourceName, tfjsonpath.New("project_ref"),
-						projectResourceName, tfjsonpath.New("id"),
-						compare.ValuesSame(),
-					),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("project_ref"), knownvalue.StringExact(projectRef)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("name"), knownvalue.StringExact(keyName)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("secret")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("api_key"), knownvalue.NotNull()),
@@ -604,12 +613,12 @@ func TestAccApiKeyResource_basic(t *testing.T) {
 			},
 			// ImportState testing
 			{
-				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables:   testAccApiKeyLiveVariables(organizationID, projectName, keyName, nil),
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables:   testAccApiKeySharedVariables(projectRef, keyName, nil),
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
-				ImportStateIdFunc: testAccApiKeyImportStateID(projectResourceName, resourceName),
+				ImportStateIdFunc: testAccApiKeyImportStateID(resourceName),
 			},
 		},
 	})
@@ -621,18 +630,17 @@ func TestAccApiKeyResource_update(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
-	projectResourceName := "supabase_project.test"
 	resourceName := "supabase_apikey.test"
-	projectName := acctest.RandomName()
-	keyName := "test_key"
+	projectRef := testAccSharedProject(t, organizationID)
+	keyName := testAccApiKeyName("test_key")
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Create without description
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -646,8 +654,8 @@ func TestAccApiKeyResource_update(t *testing.T) {
 			},
 			// Add description
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, config.Variables{
 					"description": config.StringVariable("Service key for test"),
 				}),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -663,8 +671,8 @@ func TestAccApiKeyResource_update(t *testing.T) {
 			},
 			// Update description
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, config.Variables{
 					"description": config.StringVariable("Updated description"),
 				}),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -678,8 +686,8 @@ func TestAccApiKeyResource_update(t *testing.T) {
 			},
 			// Remove description
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -690,12 +698,12 @@ func TestAccApiKeyResource_update(t *testing.T) {
 				},
 			},
 			{
-				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables:   testAccApiKeyLiveVariables(organizationID, projectName, keyName, nil),
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables:   testAccApiKeySharedVariables(projectRef, keyName, nil),
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
-				ImportStateIdFunc: testAccApiKeyImportStateID(projectResourceName, resourceName),
+				ImportStateIdFunc: testAccApiKeyImportStateID(resourceName),
 			},
 		},
 	})
@@ -707,10 +715,9 @@ func TestAccApiKeyResource_publishable(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
-	projectResourceName := "supabase_project.test"
 	resourceName := "supabase_apikey.test"
-	projectName := acctest.RandomName()
-	keyName := "web_key"
+	projectRef := testAccSharedProject(t, organizationID)
+	keyName := testAccApiKeyName("web_key")
 	publishable := config.Variables{"type": config.StringVariable("publishable")}
 
 	resource.ParallelTest(t, resource.TestCase{
@@ -718,8 +725,8 @@ func TestAccApiKeyResource_publishable(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create a publishable key.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, publishable),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, publishable),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -727,11 +734,7 @@ func TestAccApiKeyResource_publishable(t *testing.T) {
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
-					statecheck.CompareValuePairs(
-						resourceName, tfjsonpath.New("project_ref"),
-						projectResourceName, tfjsonpath.New("id"),
-						compare.ValuesSame(),
-					),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("project_ref"), knownvalue.StringExact(projectRef)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("name"), knownvalue.StringExact(keyName)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact("publishable")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("api_key"), knownvalue.NotNull()),
@@ -742,18 +745,18 @@ func TestAccApiKeyResource_publishable(t *testing.T) {
 				},
 			},
 			{
-				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables:   testAccApiKeyLiveVariables(organizationID, projectName, keyName, publishable),
+				ConfigDirectory:   config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables:   testAccApiKeySharedVariables(projectRef, keyName, publishable),
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
-				ImportStateIdFunc: testAccApiKeyImportStateID(projectResourceName, resourceName),
+				ImportStateIdFunc: testAccApiKeyImportStateID(resourceName),
 			},
 			// The description of a publishable key changes in place. The API rejects any JWT template in this
 			// update, even null, so this also checks the provider doesn't send one.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, config.Variables{
 					"type":        config.StringVariable("publishable"),
 					"description": config.StringVariable("Key for the browser"),
 				}),
@@ -769,8 +772,8 @@ func TestAccApiKeyResource_publishable(t *testing.T) {
 			},
 			// Removing type from the config keeps the key.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, config.Variables{
 					"description": config.StringVariable("Key for the browser"),
 				}),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -784,8 +787,8 @@ func TestAccApiKeyResource_publishable(t *testing.T) {
 			},
 			// Changing the type replaces the key.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
-				ConfigVariables: testAccApiKeyLiveVariables(organizationID, projectName, keyName, config.Variables{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: testAccApiKeySharedVariables(projectRef, keyName, config.Variables{
 					"type":        config.StringVariable("secret"),
 					"description": config.StringVariable("Key for the browser"),
 				}),
@@ -809,14 +812,14 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 	}
 
 	resourceName := "supabase_apikey.test"
-	vars := testAccApiKeyLiveVariables(organizationID, acctest.RandomName(), "test_key", nil)
+	vars := testAccApiKeySharedVariables(testAccSharedProject(t, organizationID), testAccApiKeyName("test_key"), nil)
 	var projectRef, keyID string
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
 				ConfigVariables: vars,
 				Check: func(s *terraform.State) error {
 					rs, ok := s.RootModule().Resources[resourceName]
@@ -831,7 +834,7 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 			// create it again.
 			{
 				PreConfig: func() {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -843,7 +846,7 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 						t.Fatalf("deleting the API key outside Terraform: got status %d: %s", resp.StatusCode(), resp.Body)
 					}
 				},
-				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
 				ConfigVariables: vars,
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PostApplyPostRefresh: []plancheck.PlanCheck{
@@ -859,6 +862,7 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 
 // The provider creates only the key in the configuration. It used to also create a publishable key named "default"
 // whenever the project had none. New projects come with one, so the test deletes it before creating a key.
+// Deleting it changes the whole project, so this test creates its own project instead of using the shared one.
 func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
@@ -887,7 +891,7 @@ func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
 			// Delete the default publishable key, and the test's key so that Terraform creates it again.
 			{
 				PreConfig: func() {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -901,7 +905,7 @@ func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
 				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
 				ConfigVariables: vars,
 				Check: func(*terraform.State) error {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						return err
 					}
