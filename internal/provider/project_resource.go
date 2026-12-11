@@ -86,8 +86,12 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 		},
 		Attributes: map[string]schema.Attribute{
 			"organization_id": schema.StringAttribute{
-				MarkdownDescription: "Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings)",
-				Required:            true,
+				MarkdownDescription: "Organization ID, the short identifier after `/org/` in the Supabase dashboard URL (also shown in Organization Settings). " +
+					"Changing it replaces the project.",
+				Required: true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"name": schema.StringAttribute{
 				MarkdownDescription: "Name of the project",
@@ -138,8 +142,11 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Default:  booldefault.StaticBool(false),
 			},
 			"region": schema.StringAttribute{
-				MarkdownDescription: "Region where the project is located",
+				MarkdownDescription: "Region where the project is located. Changing it replaces the project.",
 				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"instance_size": schema.StringAttribute{
 				MarkdownDescription: "Desired instance size of the project.\n\n" +
@@ -330,14 +337,6 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 			return
 		}
 		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.Client(), dbPass)...)
-	}
-	if !plan.Region.Equal(state.Region) {
-		resp.Diagnostics.AddAttributeError(path.Root("region"), "Client Error", "Update is not supported for this attribute")
-		return
-	}
-	if !plan.OrganizationId.Equal(state.OrganizationId) {
-		resp.Diagnostics.AddAttributeError(path.Root("organization_id"), "Client Error", "Update is not supported for this attribute")
-		return
 	}
 
 	// optional attributes
