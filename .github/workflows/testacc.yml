@@ -118,6 +118,9 @@ jobs:
           ORGANIZATION_ID: ${{ secrets.ORGANIZATION_ID }}
           SUPABASE_API_ENDPOINT: ${{ secrets.SUPABASE_API_ENDPOINT }}
         run: |
+          # The live tests skip themselves without ORGANIZATION_ID, so say so rather than let a
+          # green run look like a passing one.
+          [ -n "$ORGANIZATION_ID" ] || echo "::notice::ORGANIZATION_ID is not set, so the live tests will skip."
           echo "$ACC_TEST_CMD -parallel $PARALLEL -run '$RUN'" > "$RUNNER_TEMP/testacc.cmd"
           $ACC_TEST_CMD -parallel "$PARALLEL" -run "$RUN" 2>&1 | tee "$RUNNER_TEMP/testacc.log"
       - name: Write results to the job summary
