@@ -252,7 +252,7 @@ func TestAccSettingsResource_basic(t *testing.T) {
 // for a settings endpoint to return 404 as well.
 func testAccDeleteProject(t *testing.T, projectRef string) {
 	t.Helper()
-	client, err := sweeperClient()
+	client, err := acctest.Client()
 	if err != nil {
 		t.Fatal(err)
 	}

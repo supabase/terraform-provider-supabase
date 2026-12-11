@@ -834,7 +834,7 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 			// create it again.
 			{
 				PreConfig: func() {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -891,7 +891,7 @@ func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
 			// Delete the default publishable key, and the test's key so that Terraform creates it again.
 			{
 				PreConfig: func() {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -905,7 +905,7 @@ func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
 				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/basic/"),
 				ConfigVariables: vars,
 				Check: func(*terraform.State) error {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						return err
 					}

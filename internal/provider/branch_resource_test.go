@@ -209,7 +209,7 @@ func TestAccBranchResource_deletedOutOfBand(t *testing.T) {
 			// create it again.
 			{
 				PreConfig: func() {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						t.Fatal(err)
 					}

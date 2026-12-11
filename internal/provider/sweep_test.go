@@ -2,11 +2,7 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -21,34 +17,6 @@ import (
 // the shared test project once they have all finished.
 func TestMain(m *testing.M) {
 	sdkresource.TestMain(runWithSharedProjectCleanup{m: m})
-}
-
-// sweeperClient builds an API client from the same environment variables the
-// provider reads.
-func sweeperClient() (*api.ClientWithResponses, error) {
-	token := strings.TrimSpace(os.Getenv("SUPABASE_ACCESS_TOKEN"))
-	if token == "" {
-		return nil, errors.New("SUPABASE_ACCESS_TOKEN must be set to run sweepers")
-	}
-
-	endpoint := strings.TrimSpace(os.Getenv("SUPABASE_API_ENDPOINT"))
-	if endpoint == "" {
-		endpoint = defaultApiEndpoint
-	}
-
-	client, err := api.NewClientWithResponses(
-		endpoint,
-		api.WithHTTPClient(newRetryableClient(nil)),
-		api.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
-			req.Header.Set("Authorization", "Bearer "+token)
-			return nil
-		}),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("unable to create API client: %w", err)
-	}
-
-	return client, nil
 }
 
 // deleteWithResource runs the Delete method of the resource built by newResource

@@ -42,7 +42,7 @@ func testAccSharedProject(t *testing.T, organizationID string) string {
 // createSharedProject creates the shared project and waits until it is healthy. When the project is created but
 // never becomes healthy, it returns the ref with the error, so that TestMain still deletes it.
 func createSharedProject(ctx context.Context, organizationID string) (string, error) {
-	client, err := sweeperClient()
+	client, err := acctest.Client()
 	if err != nil {
 		return "", err
 	}
@@ -73,7 +73,7 @@ func deleteSharedProject() error {
 		return nil
 	}
 
-	client, err := sweeperClient()
+	client, err := acctest.Client()
 	if err != nil {
 		return err
 	}

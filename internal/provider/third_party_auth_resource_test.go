@@ -172,7 +172,7 @@ func TestAccThirdPartyAuthResource_basic(t *testing.T) {
 			// Delete treating a 404 as success.
 			{
 				PreConfig: func() {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						t.Fatal(err)
 					}
