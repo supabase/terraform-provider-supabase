@@ -39,11 +39,11 @@ func (d *networkBansDataSource) Schema(ctx context.Context, req datasource.Schem
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "The reference ID of the project. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL.",
+				MarkdownDescription: "Reference ID of the project, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.",
 				Required:            true,
 			},
 			"banned_ipv4_addresses": schema.SetAttribute{
-				MarkdownDescription: "The banned IPv4 addresses, for example `1.2.3.4`. The set is empty when no address is banned.",
+				MarkdownDescription: "Banned IPv4 addresses, for example `1.2.3.4`. The set is empty when no address is banned.",
 				Computed:            true,
 				ElementType:         types.StringType,
 			},

@@ -32,8 +32,8 @@ output "banned_ipv4_addresses" {
 
 ### Required
 
-- `project_ref` (String) The reference ID of the project. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL.
+- `project_ref` (String) Reference ID of the project, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.
 
 ### Read-Only
 
-- `banned_ipv4_addresses` (Set of String) The banned IPv4 addresses, for example `1.2.3.4`. The set is empty when no address is banned.
+- `banned_ipv4_addresses` (Set of String) Banned IPv4 addresses, for example `1.2.3.4`. The set is empty when no address is banned.

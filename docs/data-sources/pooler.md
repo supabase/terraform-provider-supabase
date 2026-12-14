@@ -32,8 +32,8 @@ output "transaction_pooler_url" {
 
 ### Required
 
-- `project_ref` (String) The reference ID of the project or branch to look up. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL.
+- `project_ref` (String) Reference ID of the project or branch to look up, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project` (or the `database.id` of a `supabase_branch`).
 
 ### Read-Only
 
-- `url` (Map of String) A map of pooler mode to connection string. The keys are `transaction` and `session`. A project can have only some modes, so a key can be missing: use `lookup(data.supabase_pooler.x.url, "transaction", null)` to read one safely. The strings contain the placeholder `[YOUR-PASSWORD]` instead of the database password. Replace it with the password you set for the project.
+- `url` (Map of String) Map of pooler mode to connection string. The keys are `transaction` and `session`. A project can have only some modes, so a key can be missing: use `lookup(data.supabase_pooler.x.url, "transaction", null)` to read one safely. The strings contain the placeholder `[YOUR-PASSWORD]` instead of the database password. Replace it with the password you set for the project.
