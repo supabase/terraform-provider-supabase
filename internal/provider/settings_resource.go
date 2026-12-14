@@ -34,9 +34,10 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &settingsResource{}
-	_ resource.ResourceWithImportState = &settingsResource{}
-	_ resource.ResourceWithModifyPlan  = &settingsResource{}
+	_ resource.Resource                   = &settingsResource{}
+	_ resource.ResourceWithImportState    = &settingsResource{}
+	_ resource.ResourceWithModifyPlan     = &settingsResource{}
+	_ resource.ResourceWithValidateConfig = &settingsResource{}
 )
 
 // Backend returns this 400 body fragment for unsupported projects.
@@ -147,6 +148,54 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 				},
 			},
 		},
+	}
+}
+
+// ValidateConfig checks that network sets restrictions to a list without duplicate CIDRs.
+func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var network jsontypes.Normalized
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("network"), &network)...)
+	if resp.Diagnostics.HasError() || network.IsNull() || network.IsUnknown() {
+		return
+	}
+	if !json.Valid([]byte(network.ValueString())) {
+		return
+	}
+
+	var cfg NetworkConfig
+	if err := json.Unmarshal([]byte(network.ValueString()), &cfg); err != nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("network"),
+			"Invalid Network Restrictions",
+			fmt.Sprintf("network must be a JSON object with a restrictions list: %s", err),
+		)
+		return
+	}
+	if cfg.Restrictions == nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("network"),
+			"Invalid Network Restrictions",
+			"network.restrictions must be set to a list of CIDRs; use [] to block all connections.",
+		)
+		return
+	}
+
+	seen := make(map[string]string, len(cfg.Restrictions))
+	for _, cidr := range cfg.Restrictions {
+		_, ipNet, err := net.ParseCIDR(cidr)
+		if err != nil {
+			continue
+		}
+		canonical := ipNet.String()
+		if first, dup := seen[canonical]; dup {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("network"),
+				"Invalid Network Restrictions",
+				fmt.Sprintf("network.restrictions lists the same network twice: %s and %s. Remove one of them.", first, cidr),
+			)
+			continue
+		}
+		seen[canonical] = cidr
 	}
 }
 
@@ -1058,20 +1107,13 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 	if diags := plan.Network.Unmarshal(&network); diags.HasError() {
 		return diags
 	}
-	if network.Restrictions == nil {
-		return diag.Diagnostics{diag.NewErrorDiagnostic(
-			"Invalid Attribute Value",
-			"network.restrictions must be set to a list of CIDRs; use [] to block all connections",
-		)}
-	}
 
 	body := api.NetworkRestrictionsRequest{
 		DbAllowedCidrs:   &[]string{},
 		DbAllowedCidrsV6: &[]string{},
 	}
-	seen := make(map[string]struct{}, len(network.Restrictions))
 	for _, cidr := range network.Restrictions {
-		ip, ipNet, err := net.ParseCIDR(cidr)
+		ip, _, err := net.ParseCIDR(cidr)
 		if err != nil {
 			msg := fmt.Sprintf("Invalid CIDR provided for network restrictions: %s", err)
 			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
@@ -1080,12 +1122,6 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 			msg := fmt.Sprintf("Private IP provided for network restrictions: %s", cidr)
 			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 		}
-		canonical := ipNet.String()
-		if _, dup := seen[canonical]; dup {
-			msg := fmt.Sprintf("Duplicate entry in network restrictions: %s", cidr)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-		}
-		seen[canonical] = struct{}{}
 		if ip.To4() != nil {
 			*body.DbAllowedCidrs = append(*body.DbAllowedCidrs, cidr)
 		} else {

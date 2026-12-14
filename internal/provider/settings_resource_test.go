@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -2152,37 +2154,118 @@ func TestParseNetworkConfig(t *testing.T) {
 	}
 }
 
-func TestUpdateNetworkConfigValidation(t *testing.T) {
+func TestSettingsResource_ValidateConfig(t *testing.T) {
+	t.Parallel()
+
+	r := new(settingsResource)
+	s := testResourceSchema(t, r)
+
+	testCases := map[string]struct {
+		network     string
+		nullNetwork bool
+		unknown     bool
+		wantErrors  []string
+	}{
+		"null network": {
+			nullNetwork: true,
+		},
+		"unknown network": {
+			unknown: true,
+		},
+		"empty restrictions": {
+			network: `{"restrictions":[]}`,
+		},
+		"valid restrictions": {
+			network: `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+		},
+		"missing restrictions": {
+			network:    `{}`,
+			wantErrors: []string{"network.restrictions must be set to a list of CIDRs"},
+		},
+		"null restrictions": {
+			network:    `{"restrictions":null}`,
+			wantErrors: []string{"network.restrictions must be set to a list of CIDRs"},
+		},
+		"misspelled key": {
+			network:    `{"restriction":["203.0.113.1/32"]}`,
+			wantErrors: []string{"network.restrictions must be set to a list of CIDRs"},
+		},
+		"null network document": {
+			network:    `null`,
+			wantErrors: []string{"network.restrictions must be set to a list of CIDRs"},
+		},
+		"non-list restrictions": {
+			network:    `{"restrictions":"203.0.113.1/32"}`,
+			wantErrors: []string{"network must be a JSON object with a restrictions list"},
+		},
+		"duplicate IPv4 CIDR": {
+			network:    `{"restrictions":["203.0.113.1/32","203.0.113.1/32"]}`,
+			wantErrors: []string{"203.0.113.1/32 and 203.0.113.1/32"},
+		},
+		"duplicate non-canonical IPv6 CIDR": {
+			network:    `{"restrictions":["2001:db8::/48","2001:0db8::/48"]}`,
+			wantErrors: []string{"2001:db8::/48 and 2001:0db8::/48"},
+		},
+		"multiple duplicate pairs": {
+			network: `{"restrictions":["2001:db8::/48","2001:0db8::/48","203.0.113.1/32","203.0.113.1/32"]}`,
+			wantErrors: []string{
+				"2001:db8::/48 and 2001:0db8::/48",
+				"203.0.113.1/32 and 203.0.113.1/32",
+			},
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			attrs := map[string]string{"project_ref": testProjectRef}
+			if !tc.nullNetwork && !tc.unknown {
+				attrs["network"] = tc.network
+			}
+			raw := testObjectValue(t, s, attrs)
+			if tc.unknown {
+				vals := map[string]tftypes.Value{}
+				if err := raw.As(&vals); err != nil {
+					t.Fatal(err)
+				}
+				vals["network"] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+				raw = tftypes.NewValue(raw.Type(), vals)
+			}
+
+			req := fwresource.ValidateConfigRequest{
+				Config: tfsdk.Config{Schema: s, Raw: raw},
+			}
+			resp := &fwresource.ValidateConfigResponse{}
+			r.ValidateConfig(t.Context(), req, resp)
+
+			errs := resp.Diagnostics.Errors()
+			if len(errs) != len(tc.wantErrors) {
+				t.Fatalf("got %d errors (%v), want %d (%v)", len(errs), errs, len(tc.wantErrors), tc.wantErrors)
+			}
+			for i, want := range tc.wantErrors {
+				if errs[i].Summary() != "Invalid Network Restrictions" {
+					t.Errorf("error[%d] summary = %q, want %q", i, errs[i].Summary(), "Invalid Network Restrictions")
+				}
+				if !strings.Contains(errs[i].Detail(), want) {
+					t.Errorf("error[%d] detail = %q, want it to contain %q", i, errs[i].Detail(), want)
+				}
+				withPath, ok := errs[i].(diag.DiagnosticWithPath)
+				if !ok || !withPath.Path().Equal(path.Root("network")) {
+					t.Errorf("error[%d] path = %v, want network", i, withPath)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateNetworkConfigCIDRErrors(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
 		network string
 		wantErr string
 	}{
-		"missing restrictions": {
-			network: `{}`,
-			wantErr: "network.restrictions must be set to a list of CIDRs",
-		},
-		"null restrictions": {
-			network: `{"restrictions":null}`,
-			wantErr: "network.restrictions must be set to a list of CIDRs",
-		},
-		"misspelled key": {
-			network: `{"restriction":["203.0.113.1/32"]}`,
-			wantErr: "network.restrictions must be set to a list of CIDRs",
-		},
-		"null network document": {
-			network: `null`,
-			wantErr: "network.restrictions must be set to a list of CIDRs",
-		},
-		"duplicate IPv4 CIDR": {
-			network: `{"restrictions":["203.0.113.1/32","203.0.113.1/32"]}`,
-			wantErr: "Duplicate entry in network restrictions",
-		},
-		"duplicate non-canonical IPv6 CIDR": {
-			network: `{"restrictions":["2001:db8::/48","2001:0db8::/48"]}`,
-			wantErr: "Duplicate entry in network restrictions",
-		},
 		"invalid CIDR": {
 			network: `{"restrictions":["not-a-cidr"]}`,
 			wantErr: "Invalid CIDR",
