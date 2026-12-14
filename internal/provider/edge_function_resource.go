@@ -16,9 +16,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	tfpath "github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -62,7 +64,7 @@ func (m localChecksumPlanModifier) PlanModifyString(ctx context.Context, req pla
 		return
 	}
 
-	if entrypoint.IsUnknown() || entrypoint.IsNull() {
+	if entrypoint.IsNull() {
 		return
 	}
 
@@ -77,6 +79,13 @@ func (m localChecksumPlanModifier) PlanModifyString(ctx context.Context, req pla
 	diags = req.Plan.GetAttribute(ctx, tfpath.Root("static_files"), &staticFiles)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// The checksum can only be computed from files whose paths are known. When a path comes from another resource,
+	// leave the checksum unknown so that it is computed when the function is deployed.
+	if hasUnknownChecksumInputs(entrypoint, importMap, staticFiles) {
+		resp.PlanValue = types.StringUnknown()
 		return
 	}
 
@@ -151,7 +160,7 @@ func getPartPath(header textproto.MIMEHeader) string {
 func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.\n\n" +
-			"Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing.\n\n" +
+			"Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.\n\n" +
 			"This resource doesn't manage `verify_jwt`. Each deployment uses the API default, `true`, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment `status` after uploading.",
 
 		Attributes: map[string]schema.Attribute{
@@ -213,7 +222,7 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				Computed:            true,
 			},
 			"local_checksum": schema.StringAttribute{
-				MarkdownDescription: "SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply.",
+				MarkdownDescription: "SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply, and shows as known after apply in a plan when a file path comes from another resource.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					localChecksumPlanModifier{},
@@ -812,6 +821,14 @@ func downloadFunctionSource(ctx context.Context, data *EdgeFunctionResourceModel
 
 	tflog.Info(ctx, fmt.Sprintf("downloaded function source to %s", outputDir))
 	return nil
+}
+
+// hasUnknownChecksumInputs reports whether any file path that goes into the local checksum is unknown.
+func hasUnknownChecksumInputs(entrypoint, importMap types.String, staticFiles types.List) bool {
+	if entrypoint.IsUnknown() || importMap.IsUnknown() || staticFiles.IsUnknown() {
+		return true
+	}
+	return slices.ContainsFunc(staticFiles.Elements(), func(v attr.Value) bool { return v.IsUnknown() })
 }
 
 // Computes a SHA256 checksum of all local source files.
