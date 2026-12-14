@@ -72,7 +72,7 @@ Required:
 
 ### Changes made outside Terraform
 
-Terraform manages only the secrets named in `secrets`. A secret that exists in the project but isn't in your configuration is ignored: it isn't shown in a plan and Terraform never deletes it.
+Terraform manages only the secrets it tracks in state: the ones you declare in `secrets`, plus any you [import](#import). A secret that exists in the project but isn't tracked is ignored: it isn't shown in a plan and Terraform never deletes it. Once a secret is tracked, removing it from `secrets` deletes it from the project.
 
 Supabase never returns a secret's value, so Terraform compares hashes of the values (`secret_digests`) to notice changes. If someone changes a managed secret in the dashboard or CLI, the next plan shows that secret's `value` changing, and applying restores the value in your configuration. If someone deletes a managed secret, the next plan creates it again.
 
@@ -86,7 +86,9 @@ Declare all of a project's secrets in a single resource. If two resources manage
 
 ### An empty `secrets` set
 
-`secrets = []` manages no secrets. Terraform removes any secrets it created earlier and leaves the others alone.
+`secrets = []` manages no secrets. Terraform deletes every secret it currently tracks, including secrets you imported, and leaves the ones it doesn't track alone.
+
+Because an import tracks every secret in the project, applying a configuration that omits some of them deletes those secrets. Declare each secret you want to keep before you apply.
 
 ## Import
 
