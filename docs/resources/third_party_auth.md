@@ -103,7 +103,7 @@ resource "supabase_third_party_auth" "custom_oidc" {
 
 ### Required
 
-- `project_ref` (String) Reference ID of the Supabase project, for example `abcdefghijklmnopqrst`. Find it in the project's dashboard URL or under **Project Settings** > **General**. Changing it replaces the integration.
+- `project_ref` (String) Reference ID of the project, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. Changing it replaces the integration.
 
 ### Optional
 
@@ -126,7 +126,7 @@ resource "supabase_third_party_auth" "custom_oidc" {
 
 Optional:
 
-- `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+- `create` (String) Defaults to `5m`. How long to wait for the project and its Auth service to be healthy before the integration is created. This only matters when the project isn't ready yet, for example because the same configuration just created it. If they aren't healthy in time, the create fails.
 
 ## Import
 
