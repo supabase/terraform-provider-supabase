@@ -77,7 +77,9 @@ func mockMultipartBodyResponse(t *testing.T, projectRef, slug, entrypointPath st
 
 const testAccEdgeFunctionSlug = "test-function"
 
-func testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint string, name *string) config.Variables {
+// testAccEdgeFunctionLiveVariables builds the basic fixture's variables. A nil
+// name or verifyJwt leaves that argument unset.
+func testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint string, name *string, verifyJwt *bool) config.Variables {
 	vars := config.Variables{
 		"organization_id": config.StringVariable(organizationID),
 		"project_name":    config.StringVariable(projectName),
@@ -87,11 +89,9 @@ func testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint st
 	if name != nil {
 		vars["name"] = config.StringVariable(*name)
 	}
-	return vars
-}
-
-func withVerifyJwt(vars config.Variables, verifyJwt bool) config.Variables {
-	vars["verify_jwt"] = config.BoolVariable(verifyJwt)
+	if verifyJwt != nil {
+		vars["verify_jwt"] = config.BoolVariable(*verifyJwt)
+	}
 	return vars
 }
 
@@ -122,7 +122,7 @@ func TestAccEdgeFunctionResource_basic(t *testing.T) {
 			// Create and Read testing
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -167,6 +167,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 	slug := testAccEdgeFunctionSlug
 	entrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Hello"));`)
 	updatedEntrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Updated"));`)
+	anotherEntrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Again"));`)
 	updatedName := "Renamed function"
 
 	resource.ParallelTest(t, resource.TestCase{
@@ -175,7 +176,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			// Create
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -188,7 +189,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			// Update entrypoint (new source deploys a new version)
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, nil),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -203,7 +204,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			// Update name
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -217,7 +218,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			// Disable JWT verification (deploys a new version)
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: withVerifyJwt(testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName), false),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName, new(false)),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -230,7 +231,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			// Removing the argument keeps the current setting
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
@@ -240,10 +241,23 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(false)),
 				},
 			},
+			// Removing the argument while the source changes still redeploys with false.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, anotherEntrypoint, &updatedName, nil),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(false)),
+				},
+			},
 			// Re-enable JWT verification
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: withVerifyJwt(testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName), true),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName, new(true)),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -296,7 +310,7 @@ func TestAccEdgeFunctionResource_import(t *testing.T) {
 	entrypoint := writeTestEntrypoint(t, entrypointContent)
 	fixture := testAccEdgeFunctionFixtureDir(t)
 	// A non-default verify_jwt checks that import reads it back from the API.
-	vars := withVerifyJwt(testAccEdgeFunctionLiveVariables(organizationID, acctest.RandomName(), entrypoint, nil), false)
+	vars := testAccEdgeFunctionLiveVariables(organizationID, acctest.RandomName(), entrypoint, nil, new(false))
 
 	// chdir to a temp directory so downloaded files don't pollute the repo
 	t.Chdir(t.TempDir())
@@ -354,7 +368,7 @@ func TestAccEdgeFunctionResource_importWithExistingFiles(t *testing.T) {
 	originalContent := "// original content - must not be overwritten"
 	entrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Downloaded"));`)
 	fixture := testAccEdgeFunctionFixtureDir(t)
-	vars := testAccEdgeFunctionLiveVariables(organizationID, acctest.RandomName(), entrypoint, nil)
+	vars := testAccEdgeFunctionLiveVariables(organizationID, acctest.RandomName(), entrypoint, nil, nil)
 
 	t.Chdir(t.TempDir())
 
@@ -747,7 +761,7 @@ func TestAccEdgeFunctionResource_generatedInputs(t *testing.T) {
 	staticFile := write("data.json", `{"greeting":"hello"}`)
 
 	variables := func(importMapPath string) config.Variables {
-		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil)
+		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil, nil)
 		vars["import_map"] = config.StringVariable(importMapPath)
 		vars["static_file"] = config.StringVariable(staticFile)
 		return vars

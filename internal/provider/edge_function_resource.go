@@ -208,7 +208,8 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 			"verify_jwt": schema.BoolAttribute{
 				MarkdownDescription: "Whether to validate JWT tokens of incoming requests. " +
 					"Set to `false` for e.g. webhook receivers that verify requests themselves. " +
-					"If unset, new functions verify JWTs and existing functions keep their setting.",
+					"If unset, new functions verify JWTs. Removing the argument stops Terraform managing the setting " +
+					"and keeps the last known value.",
 				Optional: true,
 				Computed: true,
 				PlanModifiers: []planmodifier.Bool{
