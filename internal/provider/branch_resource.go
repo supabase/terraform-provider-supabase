@@ -103,7 +103,7 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			"parent_project_ref": schema.StringAttribute{
 				MarkdownDescription: "Reference ID of the project to branch from, for example `abcdefghijklmnopqrst`. " +
 					"Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. " +
-					"Changing it replaces the branch.",
+					"Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one.",
 				Required: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
@@ -112,7 +112,8 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Region where the branch database runs, for example `us-east-1`. " +
 					"See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. " +
-					"If you leave it out, Supabase chooses the region. Changing it replaces the branch.",
+					"If you leave it out, Supabase chooses the region. " +
+					"Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one.",
 				Optional: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),

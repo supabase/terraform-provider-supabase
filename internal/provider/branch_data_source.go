@@ -47,7 +47,7 @@ func (d *branchDataSource) Schema(ctx context.Context, req datasource.SchemaRequ
 
 		Attributes: map[string]schema.Attribute{
 			"parent_project_ref": schema.StringAttribute{
-				MarkdownDescription: "Reference ID of the project to list the branches of. " +
+				MarkdownDescription: "Reference ID of the project to list the branches of, for example `abcdefghijklmnopqrst`. " +
 					"Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.",
 				Required: true,
 			},

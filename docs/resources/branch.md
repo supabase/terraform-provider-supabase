@@ -55,12 +55,12 @@ resource "supabase_branch" "staging" {
 ### Required
 
 - `git_branch` (String) Name of the Git branch the database branch is for, for example `develop`. It's also the branch's name in the dashboard. Changing it renames the branch in place.
-- `parent_project_ref` (String) Reference ID of the project to branch from, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. Changing it replaces the branch.
+- `parent_project_ref` (String) Reference ID of the project to branch from, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one.
 
 ### Optional
 
 - `persistent` (Boolean) Whether the branch is persistent. A persistent branch stays until you delete it, instead of being cleaned up with its Git branch, which suits long-lived environments such as staging. Defaults to `false`. Setting it to `true` fails on plans that don't include persistent branches.
-- `region` (String) Region where the branch database runs, for example `us-east-1`. See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. If you leave it out, Supabase chooses the region. Changing it replaces the branch.
+- `region` (String) Region where the branch database runs, for example `us-east-1`. See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. If you leave it out, Supabase chooses the region. Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
