@@ -156,21 +156,21 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "The reference ID of the project to deploy the function to. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL. Changing it deletes the function from the old project and deploys it to the new one.",
+				MarkdownDescription: "Reference ID of the project to deploy the function to, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. Changing it deletes the function from the old project and deploys it to the new one.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"slug": schema.StringAttribute{
-				MarkdownDescription: "The function's identifier, which also becomes its URL path: `https://<project_ref>.supabase.co/functions/v1/<slug>`. It must start with a letter and contain only letters, digits, hyphens and underscores. Changing it deletes the function and deploys a new one under the new slug, which changes the function's URL.",
+				MarkdownDescription: "Identifier of the function, which also becomes its URL path: `https://<project_ref>.supabase.co/functions/v1/<slug>`. It must start with a letter and contain only letters, digits, hyphens and underscores. Changing it deletes the function and deploys a new one under the new slug, which changes the function's URL.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 			},
 			"name": schema.StringAttribute{
-				MarkdownDescription: "The display name shown in the Supabase dashboard. Defaults to `slug` when you don't set it. If you set it and later remove it, the previous name is kept. Changing it updates the function in place.",
+				MarkdownDescription: "Display name shown in the dashboard. Defaults to `slug` when you don't set it. If you set it and later remove it, the previous name is kept. Changing it updates the function in place.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
@@ -194,26 +194,26 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				},
 			},
 			"id": schema.StringAttribute{
-				MarkdownDescription: "The function's unique ID, assigned by Supabase.",
+				MarkdownDescription: "Unique ID of the function, assigned by Supabase.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"version": schema.Int64Attribute{
-				MarkdownDescription: "The deployed version number. Supabase increments it each time the function is deployed.",
+				MarkdownDescription: "Deployed version number. Supabase increments it each time the function is deployed.",
 				Computed:            true,
 			},
 			"status": schema.StringAttribute{
-				MarkdownDescription: "The function's status as reported by Supabase, for example `ACTIVE`. Terraform records it but doesn't wait for or check it.",
+				MarkdownDescription: "Status of the function as reported by Supabase, for example `ACTIVE`. Terraform records it but doesn't wait for or check it.",
 				Computed:            true,
 			},
 			"checksum": schema.StringAttribute{
-				MarkdownDescription: "The SHA-256 checksum of the bundle that Supabase stored for the deployed function.",
+				MarkdownDescription: "SHA-256 checksum of the bundle that Supabase stored for the deployed function.",
 				Computed:            true,
 			},
 			"local_checksum": schema.StringAttribute{
-				MarkdownDescription: "The SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply.",
+				MarkdownDescription: "SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					localChecksumPlanModifier{},
