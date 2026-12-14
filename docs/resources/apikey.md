@@ -91,7 +91,7 @@ import {
 
 Key names are unique only within a key type, so a publishable key and a secret key in the same project can share a name. If a name matches more than one key, import fails as ambiguous. Use the UUID, or add the key's type (`publishable` or `secret`) to the ID as `<project_ref>/<api_key_name>/<api_key_type>`.
 
-The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can import a key by its UUID, for example:
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used with the key's UUID, for example:
 
 ```shell
 terraform import supabase_apikey.example <project_ref>/<api_key_id>

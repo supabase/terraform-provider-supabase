@@ -29,7 +29,7 @@ output "publishable_key" {
 
 ### Required
 
-- `project_ref` (String) Reference ID of the project to read the keys of. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.
+- `project_ref` (String) Reference ID of the project to read the keys of, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.
 
 ### Read-Only
 

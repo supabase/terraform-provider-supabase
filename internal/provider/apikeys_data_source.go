@@ -45,7 +45,7 @@ func (d *apiKeysDataSource) Schema(ctx context.Context, req datasource.SchemaReq
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Reference ID of the project to read the keys of. " +
+				MarkdownDescription: "Reference ID of the project to read the keys of, for example `abcdefghijklmnopqrst`. " +
 					"Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.",
 				Required: true,
 			},
