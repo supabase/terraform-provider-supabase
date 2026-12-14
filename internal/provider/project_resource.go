@@ -119,12 +119,11 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"database_password_wo": schema.StringAttribute{
-				MarkdownDescription: "Write-only password for the project database. Use a stable, retrievable secret source, " +
-					"such as an ephemeral secret-manager read. Save generated passwords in a secret manager so clients can retrieve them. " +
-					"Must be at least 4 characters. " +
-					"Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password` " +
-					"this value is never persisted to Terraform state. Must be paired with `database_password_wo_version`, " +
-					"which is what triggers a rotation.",
+				MarkdownDescription: "Write-only password for the project database. Must be at least 4 characters. " +
+					"Exactly one of `database_password` or `database_password_wo` must be set. Unlike `database_password`, " +
+					"this value is never stored in Terraform state. Pair it with `database_password_wo_version`, " +
+					"which is what triggers a rotation. " +
+					"Read the password from a secret manager, for example with an ephemeral resource, and save generated passwords there so clients can retrieve them.",
 				Optional:  true,
 				Sensitive: true,
 				WriteOnly: true,
@@ -206,10 +205,10 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 				},
 			},
 			"legacy_api_keys_enabled": schema.BoolAttribute{
-				MarkdownDescription: "Controls whether `anon` and `service_role` JWT-based api keys should be enabled. " +
-					"Please note: these keys are no longer recommended " +
-					"([more information here](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended)). " +
-					"New projects start with these keys disabled, and due to an API limitation you can't set this to `false` when creating a project.",
+				MarkdownDescription: "Whether the legacy `anon` and `service_role` JWT-based API keys are enabled. " +
+					"Supabase no longer recommends them: see [why](https://supabase.com/docs/guides/api/api-keys#why-are-anon-and-servicerole-jwt-based-keys-no-longer-recommended). " +
+					"Use `supabase_apikey` to manage publishable and secret keys instead. " +
+					"New projects start with the legacy keys disabled, and due to an API limitation you can't set this to `false` when creating a project.",
 				DeprecationMessage: "Deprecated. This field will be removed once the transition to publishable and secret keys is complete.",
 				Optional:           true,
 				Computed:           true,
