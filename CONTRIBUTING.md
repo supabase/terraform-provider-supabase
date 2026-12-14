@@ -48,7 +48,6 @@ You also need a few other tools:
 - [make](https://www.gnu.org/software/make/) runs the common tasks. It comes with the Xcode command line tools on macOS, and with `build-essential` or your distribution's equivalent on Linux.
 - [Terraform](https://developer.hashicorp.com/terraform/install) generates the docs and lets you try your build by hand.
 - [golangci-lint](https://golangci-lint.run/welcome/install/) v2 lints the code.
-- `jq` and `envsubst` help generate `docs/schema.json`. If your package manager doesn't list `envsubst` by name, install `gettext`, which includes it.
 
 Use the latest releases of Terraform and golangci-lint, because CI uses them too, and older versions can produce slightly different results.
 
@@ -141,12 +140,18 @@ If you try your build against the real Management API, a failed run can leave pr
 
 Sweepers are the one thing in this repository that talks to the real API. They're destructive and can't be undone, so check which account your access token belongs to before you run one.
 
-Name the projects you create for testing so that they start with `acc-test`, such as `acc-test-my-change`. The project sweeper deletes only projects with that prefix, so it leaves your other projects alone. It also skips projects that are already removed.
+Name the projects you create for testing so that they start with `acc-test-`, such as `acc-test-my-change`. The project sweeper deletes only projects with that prefix, so it leaves your other projects alone. It also skips projects that are already removed.
 
 To run the sweepers, run the following command:
 
 ```shell
 SUPABASE_ACCESS_TOKEN=<access-token> make sweep
+```
+
+To delete only the projects from one test run, set `ACC_TEST_RUN_ID`. Tests then name their projects `acc-test-<run ID>-<random>`, and the sweeper deletes only projects that start with `acc-test-<run ID>-`. CI sets it to the GitHub run ID and attempt number, so each run cleans up after itself without touching other runs' projects.
+
+```shell
+ACC_TEST_RUN_ID=my-run SUPABASE_ACCESS_TOKEN=<access-token> make sweep
 ```
 
 The sweeper prints the name and ID of each project as it deletes it. If a delete fails, the sweeper reports the failure and carries on with the remaining projects. To run a single sweeper, pass `-sweep-run` through `SWEEPARGS`:
@@ -177,11 +182,9 @@ The pages in `docs/resources/`, `docs/data-sources/` and `docs/guides/` are gene
 make generate
 ```
 
-This rewrites the docs pages and `docs/schema.json`, and you commit the results with your change. CI checks that the committed docs match the code, so an edit made by hand to a generated page will fail a check.
+This rewrites the docs pages, and you commit the results with your change. CI checks that the committed docs match the code, so an edit made by hand to a generated page will fail a check.
 
 When a page needs a section the generator can't produce, such as notes on how a resource behaves, add a template to `templates/`, the way [`edge_function_secrets.md.tmpl`](templates/resources/edge_function_secrets.md.tmpl) does. Use a template only when the description, the example and `import.sh` can't express what you need.
-
-The Supabase docs site builds the [Terraform provider reference](https://supabase.com/docs/guides/deployment/terraform/reference) from `docs/schema.json`, and it republishes `README.md` and `docs/guides/tutorial.md`, so write those three for Terraform users rather than contributors.
 
 ## Review
 

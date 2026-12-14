@@ -96,17 +96,21 @@ Optional:
 
 ## Import
 
-Import is supported using the following syntax:
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
+
+Import reads every settings category (API, auth, and so on) from the API, including read-only values. You can then manage only the settings you need in your configuration.
+
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
+
+```terraform
+import {
+  to = supabase_settings.production
+  id = "<project_ref>"
+}
+```
 
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Settings can be imported using the project reference.
-#
-# - project_ref: Found in the Supabase dashboard under Project Settings -> General,
-#   or in the project's URL: https://supabase.com/dashboard/project/<project_ref>
-#
-# On import, all setting categories (API, auth, etc.) are fetched from the API.
-# You can then selectively manage specific settings in your Terraform configuration.
 terraform import supabase_settings.production <project_ref>
 ```

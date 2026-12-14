@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'docs: Render the Import section of each resource as prose, with an import block and a terraform import command, instead of shell comments'
+time: 2026-12-09T15:40:01-05:00
+custom:
+    PR: "489"

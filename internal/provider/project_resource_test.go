@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -171,40 +170,6 @@ func TestAccProjectResource_update(t *testing.T) {
 
 				// database_password and force_destroy are not returned by the API
 				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
-			},
-		},
-	})
-}
-
-func TestAccProjectResource_legacyAPIKeysDeprecated(t *testing.T) {
-	organizationID := os.Getenv("ORGANIZATION_ID")
-	if organizationID == "" {
-		t.Skip("Organization ID not set")
-	}
-
-	rName := acctest.RandomName()
-
-	// legacyAPIKeysAlreadyDisabledRegex matches the error returned when legacy API keys
-	// were already disabled, e.g.:
-	//
-	//	Unable to update legacy api keys, got error: {"message":"JWT based legacy (anon, service_role) API keys were already disabled on 2026-11-06T15:26:22.165832+00:00"}
-	//
-	// Terraform wraps long diagnostics across lines, so whitespace is matched with \s+.
-	var legacyAPIKeysAlreadyDisabledRegex = regexp.MustCompile(
-		`Unable\s+to\s+update\s+legacy\s+api\s+keys,\s+got\s+error:\s+\{"message":"JWT\s+based\s+legacy\s+\(anon,\s+service_role\)\s+API\s+keys\s+were\s+already\s+disabled\s+on\s+[^"]+"\}`,
-	)
-
-	resource.ParallelTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
-		Steps: []resource.TestStep{
-			// Toggle legacy API keys
-			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Project/legacykeys/"),
-				ConfigVariables: config.Variables{
-					"name":            config.StringVariable(rName),
-					"organization_id": config.StringVariable(organizationID),
-				},
-				ExpectError: legacyAPIKeysAlreadyDisabledRegex,
 			},
 		},
 	})
@@ -919,6 +884,80 @@ func TestDatabasePasswordChanged(t *testing.T) {
 			t.Parallel()
 			if got := databasePasswordChanged(&tt.plan, &tt.state); got != tt.want {
 				t.Errorf("databasePasswordChanged() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// New projects start with the legacy API keys disabled, and the API rejects disabling keys that are
+// already disabled. Creating a project with legacy_api_keys_enabled = false would fail at apply
+// time after the project exists, so the plan rejects it instead.
+func TestProjectResource_modifyPlanLegacyAPIKeys(t *testing.T) {
+	t.Parallel()
+
+	type value = tftypes.Value
+	boolValue := func(b *bool) value {
+		if b == nil {
+			return tftypes.NewValue(tftypes.Bool, nil)
+		}
+		return tftypes.NewValue(tftypes.Bool, *b)
+	}
+	ptr := func(b bool) *bool { return &b }
+
+	tests := map[string]struct {
+		config  value
+		create  bool // No prior state.
+		destroy bool // No planned state.
+		wantErr bool
+	}{
+		"create with false":   {config: boolValue(ptr(false)), create: true, wantErr: true},
+		"create with true":    {config: boolValue(ptr(true)), create: true},
+		"create when not set": {config: boolValue(nil), create: true},
+		"create with unknown": {config: tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue), create: true},
+		// The change is only a problem for a new project: an existing project can have its keys
+		// disabled, and a project already in state can be left at false.
+		"update to false": {config: boolValue(ptr(false))},
+		"destroy":         {config: boolValue(ptr(false)), destroy: true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r := new(projectResource)
+			s := testResourceSchema(t, r)
+			base := testObjectValue(t, s, map[string]string{"id": testProjectRef, "name": "foo"})
+			withLegacy := func(v value) value {
+				vals := map[string]value{}
+				if err := base.As(&vals); err != nil {
+					t.Fatal(err)
+				}
+				vals["legacy_api_keys_enabled"] = v
+				return tftypes.NewValue(base.Type(), vals)
+			}
+			null := tftypes.NewValue(base.Type(), nil)
+
+			req := fwresource.ModifyPlanRequest{
+				Config: tfsdk.Config{Schema: s, Raw: withLegacy(tc.config)},
+				Plan:   tfsdk.Plan{Schema: s, Raw: withLegacy(tc.config)},
+				State:  tfsdk.State{Schema: s, Raw: base},
+			}
+			if tc.create {
+				req.State.Raw = null
+			}
+			if tc.destroy {
+				req.Plan.Raw = null
+			}
+			resp := &fwresource.ModifyPlanResponse{Plan: req.Plan}
+			r.ModifyPlan(t.Context(), req, resp)
+
+			if got := resp.Diagnostics.HasError(); got != tc.wantErr {
+				t.Fatalf("error = %v, want error %t", resp.Diagnostics, tc.wantErr)
+			}
+			if tc.wantErr {
+				if got := resp.Diagnostics.Errors()[0]; !strings.Contains(got.Detail(), "legacy_api_keys_enabled") {
+					t.Errorf("error detail = %q, want it to name legacy_api_keys_enabled", got.Detail())
+				}
 			}
 		})
 	}

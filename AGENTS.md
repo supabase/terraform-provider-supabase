@@ -34,7 +34,7 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 | Acceptance tests for one resource         | `make testacc TESTARGS="-run TestAccThirdPartyAuthResource_"` (see below)         |
 | Register new resources and data sources   | `make register`                                                                   |
 | Lint                                      | `make lint`                                                                       |
-| Regenerate `docs/` and `docs/schema.json` | `make generate`                                                                   |
+| Regenerate `docs/`                        | `make generate`                                                                   |
 | Find API client methods                   | `go doc github.com/supabase/cli/pkg/api ClientWithResponses \| grep -i <keyword>` |
 
 - `make test` sets `TF_ACC=0`, so it skips every test that runs through `resource.Test` or `resource.ParallelTest` (`TestAcc*`) and still prints `ok`. That includes the offline gock and example-plan `TestAcc*` tests. `make check` runs `make test`, so it does not run them either. If you run `go test` directly, set `TF_ACC=1` to include them.

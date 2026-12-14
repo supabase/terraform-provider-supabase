@@ -11,12 +11,14 @@ var (
 	ProjectResourceWriteOnlyConfig string
 	//go:embed resources/supabase_branch/resource.tf
 	BranchResourceConfig string
-	//go:embed resources/supabase_edge_function/resource.tf
-	EdgeFunctionResourceConfig string
+	//go:embed resources/supabase_branch/persistent.tf
+	BranchResourcePersistentConfig string
 	//go:embed resources/supabase_edge_function_secrets/resource.tf
 	EdgeFunctionSecretsResourceConfig string
 	//go:embed resources/supabase_apikey/resource.tf
 	ApiKeyResourceConfig string
+	//go:embed resources/supabase_apikey/publishable.tf
+	ApiKeyResourcePublishableConfig string
 	//go:embed resources/supabase_third_party_auth/resource.tf
 	ThirdPartyAuthResourceConfig string
 	//go:embed resources/supabase_third_party_auth/firebase.tf

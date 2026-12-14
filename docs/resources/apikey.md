@@ -3,21 +3,37 @@
 page_title: "supabase_apikey Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
-  API Key resource
+  Creates and manages an API key for a Supabase project. Use a secret key in server-side code, where it has elevated privileges and bypasses Row Level Security (RLS), and a publishable key in browsers and apps, where RLS applies. See API keys https://supabase.com/docs/guides/api/api-keys. This resource manages publishable and secret keys. To turn the legacy anon and service_role keys on or off, use legacy_api_keys_enabled on supabase_project.
 ---
 
 # supabase_apikey (Resource)
 
-API Key resource
+Creates and manages an API key for a Supabase project. Use a `secret` key in server-side code, where it has elevated privileges and bypasses Row Level Security (RLS), and a `publishable` key in browsers and apps, where RLS applies. See [API keys](https://supabase.com/docs/guides/api/api-keys). This resource manages publishable and secret keys. To turn the legacy `anon` and `service_role` keys on or off, use `legacy_api_keys_enabled` on `supabase_project`.
 
 ## Example Usage
 
+### Secret key
+
 ```terraform
-resource "supabase_apikey" "new" {
+# A secret key for server-side code, such as a backend service.
+resource "supabase_apikey" "backend" {
   project_ref = "mayuaycdtijbctgqbycg"
-  name        = "test"
+  name        = "backend"
+  description = "Used by the backend service"
 }
 
+# Pass the key to the system that needs it. Keep the output sensitive.
+output "backend_key" {
+  value     = supabase_apikey.backend.api_key
+  sensitive = true
+}
+```
+
+### Publishable key
+
+```terraform
+# A publishable key for browsers and apps. Row Level Security (RLS) applies to
+# requests made with it.
 resource "supabase_apikey" "browser" {
   project_ref = "mayuaycdtijbctgqbycg"
   name        = "browser"
@@ -30,50 +46,53 @@ resource "supabase_apikey" "browser" {
 
 ### Required
 
-- `name` (String) Name of the API key: 4 to 64 characters, made of lowercase letters, digits and underscores, starting with a letter or an underscore. `anon` and `service_role` are reserved for the legacy keys.
-- `project_ref` (String) Project reference ID. Changing this forces a new resource to be created.
+- `name` (String) Name of the API key: 4 to 64 characters, made of lowercase letters, digits and underscores, starting with a letter or an underscore. `anon` and `service_role` are reserved for the legacy keys. Changing the name renames the key in place.
+- `project_ref` (String) Reference ID of the project the key belongs to, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. Changing it replaces the key.
 
 ### Optional
 
-- `description` (String) Description of the API key.
+- `description` (String) Free-text description of what the key is for. Changing it updates the key in place.
 - `type` (String) Type of the API key: `secret` for server-side use, or `publishable` for use in browsers and apps. New keys are `secret` when `type` is not set. Changing `type` replaces the key; removing it from the configuration keeps the current type.
 
 ### Read-Only
 
-- `api_key` (String, Sensitive) API key
-- `id` (String) API key identifier
-- `secret_jwt_template` (Attributes) Secret JWT template (see [below for nested schema](#nestedatt--secret_jwt_template))
+- `api_key` (String, Sensitive) The key value, to give to your application, for example in an environment variable. Secret keys start with `sb_secret_` and publishable keys with `sb_publishable_`. Treat a secret key like a password.
+- `id` (String) UUID of the key, as shown by `supabase projects api-keys`. It isn't the key value, which is `api_key`. It can be used in the import ID.
+- `secret_jwt_template` (Attributes) How the key authenticates to the project's services. Set by Supabase and read-only. (see [below for nested schema](#nestedatt--secret_jwt_template))
 
 <a id="nestedatt--secret_jwt_template"></a>
 ### Nested Schema for `secret_jwt_template`
 
 Read-Only:
 
-- `role` (String) Role of the secret JWT template
+- `role` (String) Postgres role the key acts as: `service_role` for secret keys. Null for publishable keys.
 
 ## Import
 
-Import is supported using the following syntax:
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
 
-The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute to import a key by its UUID. The `id` field in the output of `supabase projects api-keys --output json --project-ref <project_ref>` is the UUID:
+
+```terraform
+import {
+  to = supabase_apikey.example
+  id = "<project_ref>/<api_key_id>"
+}
+```
+
+You can also import a key by its name:
+
+```terraform
+import {
+  to = supabase_apikey.example
+  id = "<project_ref>/<api_key_name>"
+}
+```
+
+Key names are unique only within a key type, so a publishable key and a secret key in the same project can share a name. If a name matches more than one key, import fails as ambiguous. Use the UUID, or add the key's type (`publishable` or `secret`) to the ID as `<project_ref>/<api_key_name>/<api_key_type>`.
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used with the key's UUID, for example:
 
 ```shell
-# API keys can be imported using the project reference and the key's name,
-# separated by a '/'.
-#
-# - project_ref: Found in the Supabase dashboard under Project Settings -> General,
-#   or in the project's URL: https://supabase.com/dashboard/project/<project_ref>
-# - api_key_name: Found in the Supabase dashboard under Project Settings -> API Keys.
-terraform import supabase_apikey.example <project_ref>/<api_key_name>
-
-# If multiple keys in the project share the same name, a type must also be provided.
-#
-# - api_key_type: The `type` of the target key (publishable or secret).
-terraform import supabase_apikey.example <project_ref>/<api_key_name>/<api_key_type>
-
-# Alternatively, the key's UUID can be used instead of its name.
-#
-# - api_key_id: The `id` field of the target key from the JSON output of:
-#     supabase projects api-keys --output json --project-ref <project_ref>
 terraform import supabase_apikey.example <project_ref>/<api_key_id>
 ```

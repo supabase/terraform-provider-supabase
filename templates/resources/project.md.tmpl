@@ -29,7 +29,9 @@ Requires Terraform 1.11 or later. Terraform sends `database_password_wo` to the 
 
 ## Import
 
-Import is supported using the following syntax:
+The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
+
+~> **Important:** The API doesn't return the database password, so import leaves it out of state. The first apply after import sends the configured `database_password` or `database_password_wo` to the API. Set it to the project's existing password to avoid disrupting clients, or see the last example below to import without sending a password.
 {{- end }}
 {{- if .HasImportIdentityConfig }}
 
@@ -52,4 +54,6 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 {{codefile "shell" .ImportFile }}
 {{- end }}
 
-The API doesn't return the database password, so import leaves it out of state. The first apply after import sends the configured `database_password` or `database_password_wo` to the API. Set it to the project's existing password to avoid disrupting clients.
+To import a project without Terraform ever sending a password, ignore changes to `database_password`. The value you set is a placeholder and Terraform doesn't use it. Remove the `ignore_changes` setting when you want Terraform to manage the password:
+
+{{tffile "examples/resources/supabase_project/import-ignore-password.tf" }}

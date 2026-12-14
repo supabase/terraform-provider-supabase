@@ -106,13 +106,14 @@ func (r *thirdPartyAuthResource) Schema(ctx context.Context, req resource.Schema
 			"Configure exactly one of `oidc_issuer_url` or `jwks_url`. `custom_jwks` is deprecated. Changing any of them replaces the integration.",
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create: true,
+				Create:            true,
+				CreateDescription: "Defaults to `5m`. How long to wait for the project and its Auth service to be healthy before the integration is created. This only matters when the project isn't ready yet, for example because the same configuration just created it. If they aren't healthy in time, the create fails.",
 			}),
 		},
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Reference ID of the Supabase project, for example `abcdefghijklmnopqrst`. " +
-					"Find it in the project's dashboard URL or under **Project Settings** > **General**. Changing it replaces the integration.",
+				MarkdownDescription: "Reference ID of the project, for example `abcdefghijklmnopqrst`. " +
+					"Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. Changing it replaces the integration.",
 				Required: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
