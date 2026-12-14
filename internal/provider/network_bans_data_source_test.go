@@ -5,7 +5,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -15,7 +14,6 @@ import (
 	"gopkg.in/h2non/gock.v1"
 
 	"github.com/supabase/terraform-provider-supabase/examples"
-	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
 func TestAccNetworkBansDataSource(t *testing.T) {
@@ -51,25 +49,22 @@ func TestAccNetworkBansDataSource_empty(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
-	projectResourceName := "supabase_project.test"
+	t.Parallel()
 	dataSourceName := "data.supabase_network_bans.test"
+	projectRef := testAccSharedProject(t, organizationID)
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
-			// A newly created project has no banned addresses
+			// The shared project has no banned addresses: no test bans any.
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/NetworkBans/basic/"),
 				ConfigVariables: config.Variables{
-					"organization_id": config.StringVariable(organizationID),
-					"project_name":    config.StringVariable(acctest.RandomName()),
+					"project_ref": config.StringVariable(projectRef),
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.CompareValuePairs(
-						dataSourceName, tfjsonpath.New("project_ref"),
-						projectResourceName, tfjsonpath.New("id"),
-						compare.ValuesSame(),
-					),
+					statecheck.ExpectKnownValue(dataSourceName, tfjsonpath.New("project_ref"), knownvalue.StringExact(projectRef)),
 					statecheck.ExpectKnownValue(dataSourceName, tfjsonpath.New("banned_ipv4_addresses"), knownvalue.SetSizeExact(0)),
 				},
 			},

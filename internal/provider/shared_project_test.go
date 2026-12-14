@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +25,12 @@ var sharedProject struct {
 	once sync.Once
 	ref  string
 	err  error
+}
+
+// testAccUniqueSuffix returns 12 random lowercase hex characters, for the names of objects that tests create in the
+// shared project, so tests running at the same time don't collide.
+func testAccUniqueSuffix() string {
+	return strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 }
 
 // sharedProjectWaitTimeout is how long the shared project gets to become healthy. It is longer than
@@ -147,6 +154,8 @@ func TestSharedProjectSkipsWithoutTFAcc(t *testing.T) {
 	// If the guard ever breaks, the helper fails on the missing token instead of calling the API.
 	t.Setenv("SUPABASE_ACCESS_TOKEN", "")
 
+	// In a TF_ACC run, other tests may already have created the shared project, so check it doesn't change.
+	before := sharedProject.ref
 	var ran bool
 	t.Run("shared project test", func(t *testing.T) {
 		testAccSharedProject(t, "test-organization")
@@ -155,8 +164,8 @@ func TestSharedProjectSkipsWithoutTFAcc(t *testing.T) {
 	if ran {
 		t.Fatal("expected testAccSharedProject to skip the test without TF_ACC")
 	}
-	if sharedProject.ref != "" {
-		t.Fatalf("expected no shared project, got %s", sharedProject.ref)
+	if sharedProject.ref != before {
+		t.Fatalf("expected the shared project to stay %q, got %q", before, sharedProject.ref)
 	}
 }
 

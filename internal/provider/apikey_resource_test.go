@@ -555,7 +555,7 @@ func testAccApiKeyImportStateID(projectRef, apiKeyResource string) resource.Impo
 // testAccApiKeyName returns a key name made of prefix and a random suffix, so tests that share a project don't
 // create keys with the same name.
 func testAccApiKeyName(prefix string) string {
-	return prefix + "_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	return prefix + "_" + testAccUniqueSuffix()
 }
 
 // testAccApiKeySharedVariables returns the variables of the test-fixtures/ApiKey/shared_project configuration.
