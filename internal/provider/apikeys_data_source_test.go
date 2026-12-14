@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 
+	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
@@ -80,6 +81,29 @@ func TestAccApiKeysDataSource(t *testing.T) {
 					statecheck.ExpectKnownValue(dataSourceName, tfjsonpath.New("publishable_key"), knownvalue.NotNull()),
 					expectSecretKeyMatchesResource{dataSource: dataSourceName, resource: resourceName, keyName: keyName},
 				},
+			},
+		},
+	})
+}
+
+// Plans the embedded documentation example against a stand-in API, because a
+// data source reads the API at plan time.
+func TestAccApiKeysDataSource_example(t *testing.T) {
+	server := newGuideServer(t, map[string]any{
+		projectApiPath + "/api-keys": []map[string]any{
+			{"name": "default", "type": "publishable", "api_key": "sb_publishable_example"},
+			{"name": "default", "type": "secret", "api_key": "sb_secret_example"},
+		},
+	})
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			{
+				Config:   providerConfigForEndpoint(server.URL) + examples.APIKeysDataSourceConfig,
+				PlanOnly: true,
+				// The example's output is new, so the plan isn't empty.
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})

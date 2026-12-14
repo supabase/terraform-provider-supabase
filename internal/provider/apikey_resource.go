@@ -77,19 +77,26 @@ type ApiKeyResourceModel struct {
 
 func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "API Key resource",
+		MarkdownDescription: "Creates and manages an API key for a Supabase project. " +
+			"Use a `secret` key in server-side code, where it has elevated privileges and bypasses Row Level Security (RLS), " +
+			"and a `publishable` key in browsers and apps, where RLS applies. " +
+			"See [API keys](https://supabase.com/docs/guides/api/api-keys). " +
+			"This resource manages publishable and secret keys. To turn the legacy `anon` and `service_role` keys on or off, " +
+			"use `legacy_api_keys_enabled` on `supabase_project`.",
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
-				MarkdownDescription: "API key identifier",
+				MarkdownDescription: "UUID of the key, as shown by `supabase projects api-keys`. It isn't the key value, which is `api_key`. It can be used in the import ID.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Project reference ID. Changing this forces a new resource to be created.",
-				Required:            true,
+				MarkdownDescription: "Reference ID of the project the key belongs to, for example `abcdefghijklmnopqrst`. " +
+					"Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. " +
+					"Changing it replaces the key.",
+				Required: true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
@@ -97,7 +104,7 @@ func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			"name": schema.StringAttribute{
 				MarkdownDescription: "Name of the API key: 4 to 64 characters, made of lowercase letters, digits " +
 					"and underscores, starting with a letter or an underscore. " +
-					"`anon` and `service_role` are reserved for the legacy keys.",
+					"`anon` and `service_role` are reserved for the legacy keys. Changing the name renames the key in place.",
 				Required: true,
 				Validators: []validator.String{
 					stringvalidator.LengthBetween(4, 64),
@@ -109,7 +116,7 @@ func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				},
 			},
 			"description": schema.StringAttribute{
-				MarkdownDescription: "Description of the API key.",
+				MarkdownDescription: "Free-text description of what the key is for. Changing it updates the key in place.",
 				Optional:            true,
 			},
 			"type": schema.StringAttribute{
@@ -128,19 +135,21 @@ func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				},
 			},
 			"api_key": schema.StringAttribute{
-				MarkdownDescription: "API key",
-				Computed:            true,
-				Sensitive:           true,
+				MarkdownDescription: "The key value, to give to your application, for example in an environment variable. " +
+					"Secret keys start with `sb_secret_` and publishable keys with `sb_publishable_`. " +
+					"Treat a secret key like a password.",
+				Computed:  true,
+				Sensitive: true,
 			},
 			"secret_jwt_template": schema.SingleNestedAttribute{
-				MarkdownDescription: "Secret JWT template",
+				MarkdownDescription: "How the key authenticates to the project's services. Set by Supabase and read-only.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.Object{
 					objectplanmodifier.UseStateForUnknown(),
 				},
 				Attributes: map[string]schema.Attribute{
 					"role": schema.StringAttribute{
-						MarkdownDescription: "Role of the secret JWT template",
+						MarkdownDescription: "Postgres role the key acts as: `service_role` for secret keys. Null for publishable keys.",
 						Computed:            true,
 					},
 				},
