@@ -1072,6 +1072,12 @@ func parseNetworkConfig(field jsontypes.Normalized, resp *api.NetworkRestriction
 			network.Restrictions = append(network.Restrictions, *v6...)
 		}
 	}
+	// Never-applied projects return empty CIDR lists with a non-applied status
+	// (and allow all IPs). Return null so a configured restrictions = []
+	// still plans and sends the block-all update instead of looking in sync.
+	if len(network.Restrictions) == 0 && (resp == nil || resp.Status != api.NetworkRestrictionsResponseStatusApplied) {
+		return jsontypes.NewNormalizedNull(), nil
+	}
 
 	var current NetworkConfig
 	if !field.IsNull() && !field.IsUnknown() {
@@ -1139,7 +1145,13 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	if plan.Network, err = parseNetworkConfig(plan.Network, httpResp.JSON201); err != nil {
+	if httpResp.JSON201.Status == api.NetworkRestrictionsResponseStatusApplied {
+		plan.Network, err = parseNetworkConfig(plan.Network, httpResp.JSON201)
+	} else {
+		// Preserve the planned value while an accepted apply is still pending.
+		plan.Network, err = parseConfig(plan.Network, network)
+	}
+	if err != nil {
 		msg := fmt.Sprintf("Unable to update network settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
