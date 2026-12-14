@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   Deploys a Supabase Edge Function https://supabase.com/docs/guides/functions from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.
   Relative paths resolve against the directory Terraform is run from, not the module's directory. Use ${path.module} to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.
-  This resource doesn't manage verify_jwt. Each deployment uses the API default, true, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment status after uploading.
+  Terraform doesn't check the deployment status after uploading.
 ---
 
 # supabase_edge_function (Resource)
@@ -14,7 +14,7 @@ Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) f
 
 Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.
 
-This resource doesn't manage `verify_jwt`. Each deployment uses the API default, `true`, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment `status` after uploading.
+Terraform doesn't check the deployment `status` after uploading.
 
 ## Example Usage
 
@@ -44,6 +44,7 @@ resource "supabase_edge_function" "hello" {
 - `import_map` (String) Path to a [Deno import map](https://supabase.com/docs/guides/functions/dependencies) JSON file. Like the entrypoint, only its base name is uploaded. Changing the path or the contents redeploys the function in place.
 - `name` (String) Display name shown in the dashboard. Defaults to `slug` when you don't set it. If you set it and later remove it, the previous name is kept. Changing it updates the function in place.
 - `static_files` (List of String) Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `["${path.module}/functions/hello/*.json"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here, and a deployment that needs a module that wasn't uploaded fails with a bundling error. Changing the matched files or their contents redeploys the function in place.
+- `verify_jwt` (Boolean) Whether incoming requests must carry a valid JWT. Set it to `false` for functions that are called without a Supabase JWT, such as webhook receivers that verify requests themselves. If you leave it out, a new function requires a JWT and an existing function keeps its current setting, including a change you made in the dashboard. Removing the argument stops Terraform managing the setting and keeps the last known value. Changing it deploys a new version of the function.
 
 ### Read-Only
 

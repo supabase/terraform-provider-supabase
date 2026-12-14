@@ -164,7 +164,7 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.\n\n" +
 			"Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.\n\n" +
-			"This resource doesn't manage `verify_jwt`. Each deployment uses the API default, `true`, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment `status` after uploading.",
+			"Terraform doesn't check the deployment `status` after uploading.",
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
@@ -206,14 +206,11 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				},
 			},
 			"verify_jwt": schema.BoolAttribute{
-				MarkdownDescription: "Whether to validate JWT tokens of incoming requests. " +
-					"Set to `false` for e.g. webhook receivers that verify requests themselves. " +
-					"If unset, new functions verify JWTs. Removing the argument stops Terraform managing the setting " +
-					"and keeps the last known value.",
-				Optional: true,
-				Computed: true,
+				MarkdownDescription: "Whether incoming requests must carry a valid JWT. Set it to `false` for functions that are called without a Supabase JWT, such as webhook receivers that verify requests themselves. If you leave it out, a new function requires a JWT and an existing function keeps its current setting, including a change you made in the dashboard. Removing the argument stops Terraform managing the setting and keeps the last known value. Changing it deploys a new version of the function.",
+				Optional:            true,
+				Computed:            true,
 				PlanModifiers: []planmodifier.Bool{
-					boolplanmodifier.UseStateForUnknown(),
+					boolplanmodifier.UseNonNullStateForUnknown(),
 				},
 			},
 			"id": schema.StringAttribute{
