@@ -540,14 +540,15 @@ func newApiKeyTestClient(t *testing.T, requests []apiKeyRequest) *api.ClientWith
 	return client
 }
 
-// testAccApiKeyImportStateID returns the import ID of the key, made of its project ref and its ID.
-func testAccApiKeyImportStateID(apiKeyResource string) resource.ImportStateIdFunc {
+// testAccApiKeyImportStateID returns the import ID of the key, made of projectRef and the key's ID. It takes the
+// project ref from the test rather than from state, so the import also checks the key's project_ref.
+func testAccApiKeyImportStateID(projectRef, apiKeyResource string) resource.ImportStateIdFunc {
 	return func(s *terraform.State) (string, error) {
 		key, ok := s.RootModule().Resources[apiKeyResource]
 		if !ok {
 			return "", fmt.Errorf("resource %s not found in state", apiKeyResource)
 		}
-		return fmt.Sprintf("%s/%s", key.Primary.Attributes["project_ref"], key.Primary.ID), nil
+		return fmt.Sprintf("%s/%s", projectRef, key.Primary.ID), nil
 	}
 }
 
@@ -583,11 +584,13 @@ func TestAccApiKeyResource_basic(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
+	t.Parallel()
 	resourceName := "supabase_apikey.test"
 	projectRef := testAccSharedProject(t, organizationID)
 	keyName := testAccApiKeyName("test_key")
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Create and Read testing
@@ -618,7 +621,7 @@ func TestAccApiKeyResource_basic(t *testing.T) {
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
-				ImportStateIdFunc: testAccApiKeyImportStateID(resourceName),
+				ImportStateIdFunc: testAccApiKeyImportStateID(projectRef, resourceName),
 			},
 		},
 	})
@@ -630,11 +633,13 @@ func TestAccApiKeyResource_update(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
+	t.Parallel()
 	resourceName := "supabase_apikey.test"
 	projectRef := testAccSharedProject(t, organizationID)
 	keyName := testAccApiKeyName("test_key")
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Create without description
@@ -703,7 +708,7 @@ func TestAccApiKeyResource_update(t *testing.T) {
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
-				ImportStateIdFunc: testAccApiKeyImportStateID(resourceName),
+				ImportStateIdFunc: testAccApiKeyImportStateID(projectRef, resourceName),
 			},
 		},
 	})
@@ -715,12 +720,14 @@ func TestAccApiKeyResource_publishable(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
+	t.Parallel()
 	resourceName := "supabase_apikey.test"
 	projectRef := testAccSharedProject(t, organizationID)
 	keyName := testAccApiKeyName("web_key")
 	publishable := config.Variables{"type": config.StringVariable("publishable")}
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Create a publishable key.
@@ -750,7 +757,7 @@ func TestAccApiKeyResource_publishable(t *testing.T) {
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
-				ImportStateIdFunc: testAccApiKeyImportStateID(resourceName),
+				ImportStateIdFunc: testAccApiKeyImportStateID(projectRef, resourceName),
 			},
 			// The description of a publishable key changes in place. The API rejects any JWT template in this
 			// update, even null, so this also checks the provider doesn't send one.
@@ -811,11 +818,13 @@ func TestAccApiKeyResource_deletedOutOfBand(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
+	t.Parallel()
 	resourceName := "supabase_apikey.test"
 	vars := testAccApiKeySharedVariables(testAccSharedProject(t, organizationID), testAccApiKeyName("test_key"), nil)
 	var projectRef, keyID string
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			{

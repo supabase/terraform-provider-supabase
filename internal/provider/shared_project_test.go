@@ -2,13 +2,18 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	sdkresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
@@ -21,14 +26,36 @@ var sharedProject struct {
 	err  error
 }
 
+// sharedProjectWaitTimeout is how long the shared project gets to become healthy. It is longer than
+// defaultWaitTimeout because a slow startup fails every test that uses the project: startups often take a few
+// minutes.
+const sharedProjectWaitTimeout = 15 * time.Minute
+
 // testAccSharedProject returns the ref of the shared project, creating it on first use and waiting until it is
-// healthy. Call it before resource.ParallelTest: the first caller creates the project before the parallel tests
-// start, and every later caller gets the ref straight away.
+// healthy. It skips the test unless TF_ACC is set, like resource.Test, so unit test runs never create a project.
+//
+// Call it after t.Parallel(), and run the test with resource.Test, not resource.ParallelTest:
+//
+//	if organizationID == "" {
+//		t.Skip("Organization ID not set")
+//	}
+//	t.Parallel()
+//	projectRef := testAccSharedProject(t, organizationID)
+//	resource.Test(t, resource.TestCase{...})
+//
+// resource.ParallelTest is t.Parallel() followed by resource.Test, so the test runs the same way. Calling the helper
+// after t.Parallel() creates the project in the parallel phase, where it overlaps with tests that don't wait for it.
+// Called before, it would run in the serial phase, and every parallel test would wait for it. Keep cheap skips, such
+// as the ORGANIZATION_ID check, before t.Parallel(), so a test that can't run doesn't join the parallel phase.
 //
 // Tests using it share the project, so they must not change project-wide state, such as the project's default keys
 // or settings, and must give their objects unique names. A test that does either creates its own project instead.
 func testAccSharedProject(t *testing.T, organizationID string) string {
 	t.Helper()
+
+	if os.Getenv(sdkresource.EnvTfAcc) == "" {
+		t.Skipf("Acceptance tests skipped unless env '%s' set", sdkresource.EnvTfAcc)
+	}
 
 	sharedProject.once.Do(func() {
 		sharedProject.ref, sharedProject.err = createSharedProject(t.Context(), organizationID)
@@ -55,15 +82,24 @@ func createSharedProject(ctx context.Context, organizationID string) (string, er
 		InstanceSize:   types.StringNull(),
 	}
 	if diags := createProject(ctx, &data, client, uuid.NewString()); diags.HasError() {
-		return "", fmt.Errorf("%v", diags)
+		return "", diagnosticsError(diags)
 	}
 
 	ref := data.Id.ValueString()
 	log.Printf("[INFO] Created shared test project %q (id: %s)", data.Name.ValueString(), ref)
-	if diags := waitForProjectActive(ctx, ref, client, defaultWaitTimeout); diags.HasError() {
-		return ref, fmt.Errorf("waiting for project %s to become healthy: %v", ref, diags)
+	if diags := waitForProjectActive(ctx, ref, client, sharedProjectWaitTimeout); diags.HasError() {
+		return ref, fmt.Errorf("waiting for project %s to become healthy: %w", ref, diagnosticsError(diags))
 	}
 	return ref, nil
+}
+
+// diagnosticsError returns the errors in diags as one error, each as its summary and detail.
+func diagnosticsError(diags diag.Diagnostics) error {
+	var errList []error
+	for _, d := range diags.Errors() {
+		errList = append(errList, fmt.Errorf("%s: %s", d.Summary(), d.Detail()))
+	}
+	return errors.Join(errList...)
 }
 
 // deleteSharedProject deletes the shared project, if a test created one. It deletes through the project resource,
@@ -102,4 +138,41 @@ func (r runWithSharedProjectCleanup) Run() int {
 		}
 	}
 	return code
+}
+
+// TestSharedProjectSkipsWithoutTFAcc checks that unit test runs, which don't set TF_ACC, never create the shared
+// project, even with live credentials in the environment.
+func TestSharedProjectSkipsWithoutTFAcc(t *testing.T) {
+	t.Setenv(sdkresource.EnvTfAcc, "")
+	// If the guard ever breaks, the helper fails on the missing token instead of calling the API.
+	t.Setenv("SUPABASE_ACCESS_TOKEN", "")
+
+	var ran bool
+	t.Run("shared project test", func(t *testing.T) {
+		testAccSharedProject(t, "test-organization")
+		ran = true
+	})
+	if ran {
+		t.Fatal("expected testAccSharedProject to skip the test without TF_ACC")
+	}
+	if sharedProject.ref != "" {
+		t.Fatalf("expected no shared project, got %s", sharedProject.ref)
+	}
+}
+
+func TestDiagnosticsError(t *testing.T) {
+	t.Parallel()
+
+	var diags diag.Diagnostics
+	diags.AddWarning("Ignored", "warnings are left out")
+	diags.AddError("Client Error", "unable to create project")
+	diags.AddError("Project Not Ready", "project did not become active")
+
+	want := "Client Error: unable to create project\nProject Not Ready: project did not become active"
+	if got := diagnosticsError(diags).Error(); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if err := diagnosticsError(nil); err != nil {
+		t.Errorf("expected no error without diagnostics, got %v", err)
+	}
 }
