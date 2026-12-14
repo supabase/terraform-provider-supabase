@@ -985,7 +985,7 @@ func TestAccApiKeyResource_example(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			{
-				Config:             offlineProviderConfig + examples.ApiKeyResourceConfig,
+				Config:             offlineProviderConfig + examples.ApiKeyResourceConfig + "\n" + examples.ApiKeyResourcePublishableConfig,
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
 			},
