@@ -77,8 +77,6 @@ func mockMultipartBodyResponse(t *testing.T, projectRef, slug, entrypointPath st
 
 const testAccEdgeFunctionSlug = "test-function"
 
-// testAccEdgeFunctionLiveVariables builds the basic fixture's variables. A nil
-// name or verifyJwt leaves that argument unset.
 func testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint string, name *string, verifyJwt *bool) config.Variables {
 	vars := config.Variables{
 		"organization_id": config.StringVariable(organizationID),
