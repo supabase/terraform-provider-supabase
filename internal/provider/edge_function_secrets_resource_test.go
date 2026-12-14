@@ -18,6 +18,7 @@ import (
 	"github.com/supabase/cli/pkg/api"
 	"gopkg.in/h2non/gock.v1"
 
+	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
 )
 
@@ -973,6 +974,25 @@ resource "supabase_edge_function_secrets" "test" {
 					testresource.TestCheckResourceAttr("supabase_edge_function_secrets.test", "secrets.#", "1"),
 					testresource.TestCheckResourceAttr("supabase_edge_function_secrets.test", "secret_digests.API_KEY", apiKeyDigest),
 				),
+			},
+		},
+	})
+}
+
+// The example's project ref is a placeholder, so this plan-only test doesn't
+// run against the live API.
+func TestAccEdgeFunctionSecretsResource_example(t *testing.T) {
+	testresource.ParallelTest(t, testresource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []testresource.TestStep{
+			{
+				Config: offlineProviderConfig + examples.EdgeFunctionSecretsResourceConfig,
+				ConfigVariables: config.Variables{
+					"stripe_secret_key": config.StringVariable("test-value"),
+					"openai_api_key":    config.StringVariable("test-value"),
+				},
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
 			},
 		},
 	})
