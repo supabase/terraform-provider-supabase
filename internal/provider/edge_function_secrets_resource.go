@@ -131,7 +131,7 @@ func (r *edgeFunctionSecretsResource) Schema(ctx context.Context, req resource.S
 				},
 			},
 			"secrets": schema.SetNestedAttribute{
-				MarkdownDescription: "Secrets to set. Adding an entry creates the secret, changing a `value` updates it, and removing an entry deletes it from the project. A project accepts at most 100 secrets in one request, so one resource can manage at most 100.",
+				MarkdownDescription: "Secrets to set. Adding an entry creates the secret, changing a `value` updates it, and removing an entry deletes it from the project. A project can store at most 100 secrets in total, not counting the reserved `SUPABASE_` ones. Secrets added outside Terraform count towards that limit, and a configuration that would take the project over it fails when you apply.",
 				Required:            true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
