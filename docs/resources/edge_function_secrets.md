@@ -53,7 +53,7 @@ resource "supabase_edge_function_secrets" "example" {
 ### Required
 
 - `project_ref` (String) Reference ID of the project whose secrets this resource manages, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`. Changing it deletes the secrets from the old project and creates them in the new one.
-- `secrets` (Attributes Set) Secrets to set. Adding an entry creates the secret, changing a `value` updates it, and removing an entry deletes it from the project. A project accepts at most 100 secrets in one request, so one resource can manage at most 100. (see [below for nested schema](#nestedatt--secrets))
+- `secrets` (Attributes Set) Secrets to set. Adding an entry creates the secret, changing a `value` updates it, and removing an entry deletes it from the project. A project can store at most 100 secrets in total, not counting the reserved `SUPABASE_` ones. Secrets added outside Terraform count towards that limit, and a configuration that would take the project over it fails when you apply. (see [below for nested schema](#nestedatt--secrets))
 
 ### Read-Only
 

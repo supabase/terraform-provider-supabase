@@ -13,6 +13,10 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -674,5 +678,172 @@ resource "supabase_edge_function" "dotdot" {
 				ImportStateVerifyIgnore: []string{"entrypoint", "import_map", "static_files", "local_checksum"},
 			},
 		},
+	})
+}
+
+// The import map and static file paths come from another resource, so they are unknown when Terraform plans.
+func TestAccEdgeFunctionResource_generatedInputs(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	resourceName := "supabase_edge_function.test"
+	projectName := acctest.RandomName()
+	checksumChanged := statecheck.CompareValue(compare.ValuesDiffer())
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("Failed to write %s: %v", name, err)
+		}
+		return path
+	}
+	entrypoint := write("index.ts", `Deno.serve((req) => new Response("Hello"));`)
+	importMap := write("deno.json", `{"imports":{}}`)
+	updatedImportMap := write("deno-updated.json", `{"imports":{"std/":"https://deno.land/std@0.224.0/"}}`)
+	staticFile := write("data.json", `{"greeting":"hello"}`)
+
+	variables := func(importMapPath string) config.Variables {
+		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil)
+		vars["import_map"] = config.StringVariable(importMapPath)
+		vars["static_file"] = config.StringVariable(staticFile)
+		return vars
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			// Create. The test framework also checks that planning again afterwards shows no changes.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/generated-inputs/"),
+				ConfigVariables: variables(importMap),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(1)),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("import_map"), knownvalue.StringExact(importMap)),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("local_checksum"), knownvalue.NotNull()),
+					checksumChanged.AddStateValue(resourceName, tfjsonpath.New("local_checksum")),
+				},
+			},
+			// Changing the import map redeploys the function, even though its path is unknown during the plan.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/generated-inputs/"),
+				ConfigVariables: variables(updatedImportMap),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("import_map"), knownvalue.StringExact(updatedImportMap)),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(2)),
+					checksumChanged.AddStateValue(resourceName, tfjsonpath.New("local_checksum")),
+				},
+			},
+		},
+	})
+}
+
+func TestLocalChecksumPlanModifier(t *testing.T) {
+	t.Parallel()
+
+	s := testResourceSchema(t, new(edgeFunctionResource))
+	objType, ok := s.Type().TerraformType(t.Context()).(tftypes.Object)
+	if !ok {
+		t.Fatal("schema type is not an object")
+	}
+	listType := tftypes.List{ElementType: tftypes.String}
+
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+	entrypoint := write("index.ts", "Deno.serve(() => new Response('ok'));")
+	importMap := write("deno.json", "{}")
+	staticFile := write("data.json", `{"a":1}`)
+	missing := filepath.Join(dir, "missing.ts")
+
+	known := func(v string) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
+	unknown := tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	null := tftypes.NewValue(tftypes.String, nil)
+	list := func(elems ...tftypes.Value) tftypes.Value { return tftypes.NewValue(listType, elems) }
+	unknownList := tftypes.NewValue(listType, tftypes.UnknownValue)
+	nullList := tftypes.NewValue(listType, nil)
+
+	// modify runs the plan modifier on a plan holding the given inputs.
+	modify := func(entry, importMapValue, staticFiles tftypes.Value) *planmodifier.StringResponse {
+		t.Helper()
+		values := make(map[string]tftypes.Value, len(objType.AttributeTypes))
+		for name, typ := range objType.AttributeTypes {
+			values[name] = tftypes.NewValue(typ, nil)
+		}
+		values["entrypoint"] = entry
+		values["import_map"] = importMapValue
+		values["static_files"] = staticFiles
+
+		req := planmodifier.StringRequest{
+			Plan:      tfsdk.Plan{Schema: s, Raw: tftypes.NewValue(objType, values)},
+			PlanValue: types.StringValue("stale"),
+		}
+		resp := &planmodifier.StringResponse{PlanValue: req.PlanValue}
+		localChecksumPlanModifier{}.PlanModifyString(t.Context(), req, resp)
+		return resp
+	}
+
+	tests := map[string]struct {
+		entrypoint, importMap, staticFiles tftypes.Value
+		wantUnknown                        bool
+		wantError                          bool
+	}{
+		"entrypoint only":                    {known(entrypoint), null, nullList, false, false},
+		"entrypoint, import map and static":  {known(entrypoint), known(importMap), list(known(staticFile)), false, false},
+		"unknown entrypoint":                 {unknown, null, nullList, true, false},
+		"unknown import map":                 {known(entrypoint), unknown, nullList, true, false},
+		"unknown static files list":          {known(entrypoint), null, unknownList, true, false},
+		"unknown static files element":       {known(entrypoint), null, list(unknown), true, false},
+		"known and unknown static files":     {known(entrypoint), null, list(known(staticFile), unknown), true, false},
+		"unknown import map and static file": {known(entrypoint), unknown, list(unknown), true, false},
+		"missing entrypoint file":            {known(missing), null, nullList, false, true},
+		"missing import map file":            {known(entrypoint), known(missing), nullList, false, true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			resp := modify(tc.entrypoint, tc.importMap, tc.staticFiles)
+
+			if got := resp.Diagnostics.HasError(); got != tc.wantError {
+				t.Fatalf("error = %v, want %v: %v", got, tc.wantError, resp.Diagnostics)
+			}
+			if tc.wantError {
+				return
+			}
+			if resp.PlanValue.IsUnknown() != tc.wantUnknown {
+				t.Fatalf("plan value unknown = %v, want %v (value %s)", resp.PlanValue.IsUnknown(), tc.wantUnknown, resp.PlanValue)
+			}
+			if !tc.wantUnknown && resp.PlanValue.ValueString() == "" {
+				t.Fatal("expected a checksum")
+			}
+		})
+	}
+
+	t.Run("checksum covers the import map", func(t *testing.T) {
+		t.Parallel()
+		without := modify(known(entrypoint), null, nullList).PlanValue
+		with := modify(known(entrypoint), known(importMap), nullList).PlanValue
+		if without.Equal(with) {
+			t.Fatal("adding an import map should change the checksum")
+		}
 	})
 }
