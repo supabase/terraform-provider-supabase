@@ -1446,8 +1446,15 @@ func TestAccEdgeFunctionSecretsResource_unknownSecretAtPlan(t *testing.T) {
 
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, apiKeysApiPath+"/"):
 			id := strings.TrimPrefix(r.URL.Path, apiKeysApiPath+"/")
+			key, ok := apiKeys[id]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			delete(apiKeys, id)
-			w.WriteHeader(http.StatusOK)
+			if err := json.NewEncoder(w).Encode(key); err != nil {
+				t.Errorf("encoding api key response: %v", err)
+			}
 
 		case r.Method == http.MethodPost && r.URL.Path == secretsApiPath:
 			var body api.CreateSecretBody
@@ -1493,55 +1500,20 @@ func TestAccEdgeFunctionSecretsResource_unknownSecretAtPlan(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	resourceName := "supabase_edge_function_secrets.test"
-	providerCfg := providerConfigForEndpoint(server.URL)
-
-	step1Config := providerCfg + fmt.Sprintf(`
-resource "supabase_apikey" "first" {
-  project_ref = %q
-  name        = "first_key"
-  type        = "secret"
-}
-
-resource "supabase_edge_function_secrets" "test" {
-  project_ref = %q
-  secrets = [
-    {
-      name  = "FIRST_KEY"
-      value = supabase_apikey.first.api_key
-    }
-  ]
-}
-`, testProjectRef, testProjectRef)
-
-	step2Config := providerCfg + fmt.Sprintf(`
-resource "supabase_apikey" "first" {
-  project_ref = %q
-  name        = "first_key"
-  type        = "secret"
-}
-
-resource "supabase_apikey" "second" {
-  project_ref = %q
-  name        = "second_key"
-  type        = "secret"
-}
-
-resource "supabase_edge_function_secrets" "test" {
-  project_ref = %q
-  secrets = [
-    {
-      name  = "SECOND_KEY"
-      value = supabase_apikey.second.api_key
-    }
-  ]
-}
-`, testProjectRef, testProjectRef, testProjectRef)
+	vars := func(useSecond bool) config.Variables {
+		return config.Variables{
+			"endpoint":    config.StringVariable(server.URL),
+			"project_ref": config.StringVariable(testProjectRef),
+			"use_second":  config.BoolVariable(useSecond),
+		}
+	}
 
 	testresource.ParallelTest(t, testresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []testresource.TestStep{
 			{
-				Config: step1Config,
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunctionSecrets/unknown_offline/"),
+				ConfigVariables: vars(false),
 				ConfigPlanChecks: testresource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -1555,7 +1527,8 @@ resource "supabase_edge_function_secrets" "test" {
 				},
 			},
 			{
-				Config: step2Config,
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunctionSecrets/unknown_offline/"),
+				ConfigVariables: vars(true),
 				ConfigPlanChecks: testresource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
