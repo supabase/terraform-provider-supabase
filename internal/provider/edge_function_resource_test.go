@@ -704,9 +704,10 @@ func TestAccEdgeFunctionResource_generatedInputs(t *testing.T) {
 	importMap := write("deno.json", `{"imports":{}}`)
 	updatedImportMap := write("deno-updated.json", `{"imports":{"std/":"https://deno.land/std@0.224.0/"}}`)
 	staticFile := write("data.json", `{"greeting":"hello"}`)
+	slug := testAccEdgeFunctionSlug()
 
 	variables := func(importMapPath string) config.Variables {
-		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil)
+		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil)
 		vars["import_map"] = config.StringVariable(importMapPath)
 		vars["static_file"] = config.StringVariable(staticFile)
 		return vars
