@@ -43,7 +43,7 @@ resource "supabase_edge_function" "hello" {
 
 - `import_map` (String) Path to a [Deno import map](https://supabase.com/docs/guides/functions/dependencies) JSON file. Like the entrypoint, only its base name is uploaded. Changing the path or the contents redeploys the function in place.
 - `name` (String) Display name shown in the dashboard. Defaults to `slug` when you don't set it. If you set it and later remove it, the previous name is kept. Changing it updates the function in place.
-- `static_files` (List of String) Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `["${path.module}/functions/hello/*.json"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here. Changing the matched files or their contents redeploys the function in place.
+- `static_files` (List of String) Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `["${path.module}/functions/hello/*.json"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here, and a deployment that needs a module that wasn't uploaded fails with a bundling error. Changing the matched files or their contents redeploys the function in place.
 
 ### Read-Only
 
