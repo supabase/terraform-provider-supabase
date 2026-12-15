@@ -133,7 +133,7 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 			"api": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "API settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/rest)",
+				MarkdownDescription: "API settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/rest/PATCH/v1/projects/{ref}/postgrest)",
 				Optional:            true,
 			},
 			"ssl_enforcement": schema.BoolAttribute{

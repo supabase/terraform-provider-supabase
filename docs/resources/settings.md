@@ -67,7 +67,7 @@ resource "supabase_settings" "production" {
 
 ### Optional
 
-- `api` (String) API settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/rest)
+- `api` (String) API settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/rest/PATCH/v1/projects/{ref}/postgrest)
 - `auth` (String) Auth settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/auth).
 
 ~> Several fields are returned as a hash by the API rather than plaintext. The provider preserves these fields from prior state, so out-of-band changes will not appear in `terraform plan`.
