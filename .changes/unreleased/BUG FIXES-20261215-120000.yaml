@@ -1,3 +1,5 @@
 kind: BUG FIXES
 body: 'resource/supabase_settings: Check `network` restrictions at plan time and report every invalid entry, instead of failing partway through apply. Entries the API rejects, such as `203.0.113.1/24` with host bits set or an IPv4-mapped IPv6 network, now fail at plan, and private networks, which the API accepts, are no longer rejected'
 time: 2026-12-15T12:00:00-05:00
+custom:
+    PR: "513"
