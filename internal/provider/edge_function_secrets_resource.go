@@ -412,26 +412,22 @@ func createOrUpdateEdgeFunctionSecrets(ctx context.Context, data *EdgeFunctionSe
 		})
 	}
 
-	if len(createSecretBody) > 0 {
-		// Call the API
-		httpResp, err := client.V1BulkCreateSecretsWithResponse(ctx, projectRef, createSecretBody)
-		if err != nil {
-			msg := fmt.Sprintf("Unable to create/update edge function secrets, got error: %s", err)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-		}
-
-		if httpResp.StatusCode() != http.StatusOK && httpResp.StatusCode() != http.StatusCreated {
-			msg := fmt.Sprintf("Unable to create/update edge function secrets, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("API Error", msg)}
-		}
+	// If there are no secrets to create/update, return early
+	if len(createSecretBody) == 0 {
+		return nil
 	}
 
-	// Compute digests from the resolved secrets so secret_digests is never left unknown in state.
-	secretDigests, mapDiags := computeSecretDigestsMap(secretModels)
-	if mapDiags.HasError() {
-		return mapDiags
+	// Call the API
+	httpResp, err := client.V1BulkCreateSecretsWithResponse(ctx, projectRef, createSecretBody)
+	if err != nil {
+		msg := fmt.Sprintf("Unable to create/update edge function secrets, got error: %s", err)
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
-	data.SecretDigests = secretDigests
+
+	if httpResp.StatusCode() != http.StatusOK && httpResp.StatusCode() != http.StatusCreated {
+		msg := fmt.Sprintf("Unable to create/update edge function secrets, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
+		return diag.Diagnostics{diag.NewErrorDiagnostic("API Error", msg)}
+	}
 
 	return nil
 }
