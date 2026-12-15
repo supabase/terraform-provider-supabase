@@ -18,12 +18,20 @@ Review the change against `REVIEW.md` (the checklist) and `AGENTS.md` (the rules
    - API methods exist: for each new client call, `go doc github.com/supabase/cli/pkg/api ClientWithResponses | grep -i <keyword>`.
    - Generated files in step: `make generate` formats `examples/`, regenerates `registry_gen.go` and regenerates `docs/`, and can create new files. Run it in a throwaway worktree of the committed `HEAD`, so the checkout you're reviewing is never touched:
      ```shell
-     wt="$(mktemp -d)/terraform-provider-supabase"
-     git worktree add --detach "$wt" HEAD
-     (cd "$wt" && make generate && git status --short)
-     git worktree remove --force "$wt"
+     (
+       tmp=$(mktemp -d) && wt="$tmp/terraform-provider-supabase" || exit 1
+       trap 'git worktree remove --force "$wt" 2>/dev/null; rm -rf "$tmp"' EXIT
+       git worktree add --quiet --detach "$wt" HEAD || exit 1
+       if (cd "$wt" && make generate >/dev/null 2>&1); then
+         stale=$(git -C "$wt" status --short)
+         if [ -n "$stale" ]; then echo "STALE:"; echo "$stale"; else echo "UP TO DATE"; fi
+       else
+         echo "INCONCLUSIVE: make generate failed"
+         exit 1
+       fi
+     )
      ```
-     Keep the directory name `terraform-provider-supabase`: tfplugindocs takes the provider name from it, and a name like `tmp.XXXX` makes `make generate` fail. Any output from `git status --short`, modified or untracked, means the committed generated files or examples are stale. Always remove the worktree, even if `make generate` fails, and report the failure as an inconclusive check.
+     Run it as one command. The outer parentheses keep the `trap` and `exit` in a subshell, so the worktree is removed on every path, and the exit status is non-zero when generation fails. Keep the directory name `terraform-provider-supabase`: tfplugindocs takes the provider name from it, and a name like `tmp.XXXX` makes `make generate` fail. `STALE` lists the generated files or examples, modified or untracked, that don't match the committed ones. Report `INCONCLUSIVE` as such, and rerun `make generate` in a worktree yourself to see the error.
 4. For a changed resource or data source, read the resource file and its test next to `internal/provider/third_party_auth_resource.go` and its test. Go through sections 1 and 2 of `REVIEW.md`.
 5. Report findings in the format at the end of `REVIEW.md`.
 

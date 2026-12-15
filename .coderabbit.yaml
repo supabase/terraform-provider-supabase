@@ -1,8 +1,11 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
 # This file holds CodeRabbit settings only. The rules live in AGENTS.md and the review checklist in
-# REVIEW.md, which CodeRabbit reads through knowledge_base.code_guidelines. Don't copy rules here,
-# into reviews.path_instructions or into the pre-merge checks: point to the section instead.
+# REVIEW.md, which CodeRabbit reads through knowledge_base.code_guidelines. Don't copy rules here or
+# into reviews.path_instructions: point to the section instead.
+#
+# The exception is pre_merge_checks. They can't read the guideline files or the PR's labels, so each
+# check states its own criteria. Keep them in step with AGENTS.md and REVIEW.md when those change.
 language: en-US
 
 tone_instructions: >-
@@ -64,7 +67,13 @@ reviews:
   pre_merge_checks:
     title:
       mode: warning
-      requirements: Follow AGENTS.md, "Commits and pull requests".
+      requirements: >-
+        The title becomes the squash-merge commit on main, so it must be a Conventional Commit:
+        `type(scope): description` or `type: description`. The type is lowercase, such as feat,
+        fix, docs, test, refactor, chore, ci or rel (releases). The optional scope is the resource
+        or area changed, such as settings, branch or apikey. A `!` before the colon marks a breaking
+        change. The description starts lowercase, uses the imperative mood and has no trailing
+        period. Example: `fix(settings): keep pooler settings on import`.
     description:
       mode: warning
     # Go doc comments are checked by golangci-lint, not by a coverage percentage.
@@ -74,9 +83,13 @@ reviews:
       - name: Changelog entry
         mode: warning
         instructions: >-
-          Apply REVIEW.md, section 2, on the changie entry. Fail if the PR adds no file under
-          .changes/unreleased/ and does not have the skip-changelog label. Fail if it edits
-          CHANGELOG.md, unless the PR is a release.
+          Pass if the PR adds a file under .changes/unreleased/. Also pass if the PR changes no
+          provider behavior: every change under internal/ is to a *_test.go file, to test-fixtures/,
+          or to a documentation string only (MarkdownDescription, Description or a timeouts
+          description), and any other changes are to docs/, examples/, templates/ or files outside
+          internal/. Docs-only PRs need no entry. Otherwise fail, and say that the PR needs a changie
+          entry (`make changelog`). Separately, fail if the PR edits CHANGELOG.md, unless it also adds or edits a
+          release notes file .changes/<version>.md (a release, or a follow-up to one).
       - name: Tests for behavior changes
         mode: warning
         instructions: >-
