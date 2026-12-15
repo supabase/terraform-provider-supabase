@@ -120,7 +120,11 @@ func deleteSharedProject() error {
 	if err != nil {
 		return err
 	}
-	if err := deleteWithResource(context.Background(), client, NewProjectResource, map[string]any{
+	// Bound the delete, so a stalled request ends with an error instead of hanging the run until go test kills it.
+	// The bound is longer than the delete's own wait, so that wait times out first.
+	ctx, cancel := context.WithTimeout(context.Background(), sharedProjectWaitTimeout)
+	defer cancel()
+	if err := deleteWithResource(ctx, client, NewProjectResource, map[string]any{
 		"id":            sharedProject.ref,
 		"force_destroy": true,
 	}); err != nil {
