@@ -34,15 +34,16 @@ type NetworkBansDataSourceModel struct {
 
 func (d *networkBansDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Network bans data source",
+		MarkdownDescription: "Reads the IP addresses that Supabase currently blocks from connecting to a project's database. Supabase manages the list, so this data source is read-only. Only IPv4 addresses are reported.\n\n" +
+			"This is different from [network restrictions](https://supabase.com/docs/guides/platform/network-restrictions), which are an allow list that you set.",
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Project reference ID",
+				MarkdownDescription: "Reference ID of the project, for example `abcdefghijklmnopqrst`. Find it in the dashboard under **Project Settings** > **General**, or use the `id` of a `supabase_project`.",
 				Required:            true,
 			},
 			"banned_ipv4_addresses": schema.SetAttribute{
-				MarkdownDescription: "List of banned IPv4 addresses",
+				MarkdownDescription: "Banned IPv4 addresses, for example `1.2.3.4`. The set is empty when no address is banned.",
 				Computed:            true,
 				ElementType:         types.StringType,
 			},
