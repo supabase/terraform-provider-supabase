@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"slices"
 	"sort"
@@ -32,9 +34,10 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &settingsResource{}
-	_ resource.ResourceWithImportState = &settingsResource{}
-	_ resource.ResourceWithModifyPlan  = &settingsResource{}
+	_ resource.Resource                   = &settingsResource{}
+	_ resource.ResourceWithImportState    = &settingsResource{}
+	_ resource.ResourceWithModifyPlan     = &settingsResource{}
+	_ resource.ResourceWithValidateConfig = &settingsResource{}
 )
 
 // Backend returns this 400 body fragment for unsupported projects.
@@ -145,6 +148,54 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 				},
 			},
 		},
+	}
+}
+
+// ValidateConfig checks that network sets restrictions to a list without duplicate CIDRs.
+func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var network jsontypes.Normalized
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("network"), &network)...)
+	if resp.Diagnostics.HasError() || network.IsNull() || network.IsUnknown() {
+		return
+	}
+	if !json.Valid([]byte(network.ValueString())) {
+		return
+	}
+
+	var cfg NetworkConfig
+	if err := json.Unmarshal([]byte(network.ValueString()), &cfg); err != nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("network"),
+			"Invalid Network Restrictions",
+			fmt.Sprintf("network must be a JSON object with a restrictions list: %s", err),
+		)
+		return
+	}
+	if cfg.Restrictions == nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("network"),
+			"Invalid Network Restrictions",
+			"network.restrictions must be set to a list of CIDRs; use [] to block all connections.",
+		)
+		return
+	}
+
+	seen := make(map[string]string, len(cfg.Restrictions))
+	for _, cidr := range cfg.Restrictions {
+		_, ipNet, err := net.ParseCIDR(cidr)
+		if err != nil {
+			continue
+		}
+		canonical := ipNet.String()
+		if first, dup := seen[canonical]; dup {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("network"),
+				"Invalid Network Restrictions",
+				fmt.Sprintf("network.restrictions lists the same network twice: %s and %s. Remove one of them.", first, cidr),
+			)
+			continue
+		}
+		seen[canonical] = cidr
 	}
 }
 
@@ -1000,19 +1051,61 @@ func readNetworkConfig(ctx context.Context, state *SettingsResourceModel, client
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	var network NetworkConfig
-	if v4 := httpResp.JSON200.Config.DbAllowedCidrs; v4 != nil {
-		network.Restrictions = append(network.Restrictions, *v4...)
-	}
-	if v6 := httpResp.JSON200.Config.DbAllowedCidrsV6; v6 != nil {
-		network.Restrictions = append(network.Restrictions, *v6...)
-	}
-
-	if state.Network, err = parseConfig(state.Network, network); err != nil {
+	if state.Network, err = parseNetworkConfig(state.Network, httpResp.JSON200); err != nil {
 		msg := fmt.Sprintf("Unable to read network settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 	return nil
+}
+
+// parseNetworkConfig reconstructs network settings from the API response while
+// preserving the existing restriction order when the CIDR set is unchanged.
+func parseNetworkConfig(field jsontypes.Normalized, resp *api.NetworkRestrictionsResponse) (jsontypes.Normalized, error) {
+	network := NetworkConfig{
+		Restrictions: []string{},
+	}
+	if resp != nil {
+		if v4 := resp.Config.DbAllowedCidrs; v4 != nil {
+			network.Restrictions = append(network.Restrictions, *v4...)
+		}
+		if v6 := resp.Config.DbAllowedCidrsV6; v6 != nil {
+			network.Restrictions = append(network.Restrictions, *v6...)
+		}
+	}
+	// Never-applied projects return empty CIDR lists with a non-applied status
+	// (and allow all IPs). Return null so a configured restrictions = []
+	// still plans and sends the block-all update instead of looking in sync.
+	if len(network.Restrictions) == 0 && (resp == nil || resp.Status != api.NetworkRestrictionsResponseStatusApplied) {
+		return jsontypes.NewNormalizedNull(), nil
+	}
+
+	var current NetworkConfig
+	if !field.IsNull() && !field.IsUnknown() {
+		if diags := field.Unmarshal(&current); !diags.HasError() && current.Restrictions != nil && equalCIDRSets(current.Restrictions, network.Restrictions) {
+			network.Restrictions = current.Restrictions
+		}
+	}
+
+	return parseConfig(field, network)
+}
+
+func equalCIDRSets(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return maps.Equal(cidrSet(a), cidrSet(b))
+}
+
+func cidrSet(cidrs []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(cidrs))
+	for _, cidr := range cidrs {
+		key := cidr
+		if prefix, err := netip.ParsePrefix(cidr); err == nil {
+			key = prefix.Masked().String()
+		}
+		set[key] = struct{}{}
+	}
+	return set
 }
 
 func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -1052,7 +1145,13 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	if plan.Network, err = parseConfig(plan.Network, network); err != nil {
+	if httpResp.JSON201.Status == api.NetworkRestrictionsResponseStatusApplied {
+		plan.Network, err = parseNetworkConfig(plan.Network, httpResp.JSON201)
+	} else {
+		// Preserve the planned value while an accepted apply is still pending.
+		plan.Network, err = parseConfig(plan.Network, network)
+	}
+	if err != nil {
 		msg := fmt.Sprintf("Unable to update network settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}

@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -124,6 +126,12 @@ func testAccSettingsLiveVariables(organizationID, projectName string, settings m
 				obj[k] = config.IntegerVariable(v)
 			case bool:
 				obj[k] = config.BoolVariable(v)
+			case []string:
+				elems := make([]config.Variable, len(v))
+				for i, s := range v {
+					elems[i] = config.StringVariable(s)
+				}
+				obj[k] = config.ListVariable(elems...)
 			default:
 				panic(fmt.Sprintf("unsupported settings variable type %T", v))
 			}
@@ -522,6 +530,52 @@ func TestAccSettingsResource_ssl(t *testing.T) {
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("ssl_enforcement"), knownvalue.Bool(false)),
 				},
+			},
+		},
+	})
+}
+
+func TestAccSettingsResource_network(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	resourceName := "supabase_settings.test"
+	projectName := acctest.RandomName()
+	empty := map[string]any{"restrictions": []string{}}
+	mixed := map[string]any{"restrictions": []string{"2001:db8::/48", "203.0.113.1/32"}}
+
+	// Uses resource.Test instead of resource.ParallelTest until we resolve the inconsistent
+	// behavior when this resource is tested in parallel.
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			// Empty restrictions must stay [] rather than drifting to null.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": empty}),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("network"), knownvalue.StringExact(`{"restrictions":[]}`)),
+				},
+			},
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": empty}),
+				PlanOnly:        true,
+			},
+			// IPv6 before IPv4 must preserve the configured order across refreshes.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": mixed}),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("network"), knownvalue.StringExact(`{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`)),
+				},
+			},
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": mixed}),
+				PlanOnly:        true,
 			},
 		},
 	})
@@ -1867,6 +1921,22 @@ func TestSettingsResource_Read(t *testing.T) {
 			},
 			wantError: "Unable to read database settings, got status 403",
 		},
+		"applied empty network restrictions stay empty array": {
+			ref:   testProjectRef,
+			state: map[string]string{"network": `{"restrictions":[]}`},
+			routes: map[string]settingsReadReply{
+				"GET " + networkRestrictionsApiPath: {http.StatusOK, `{"config":{"dbAllowedCidrs":[],"dbAllowedCidrsV6":[]},"status":"applied"}`},
+			},
+			want: map[string]string{"network": `{"restrictions":[]}`},
+		},
+		"never-applied network restrictions become null to surface drift": {
+			ref:   testProjectRef,
+			state: map[string]string{"network": `{"restrictions":[]}`},
+			routes: map[string]settingsReadReply{
+				"GET " + networkRestrictionsApiPath: {http.StatusOK, `{"config":{"dbAllowedCidrs":[],"dbAllowedCidrsV6":[]},"status":"stored"}`},
+			},
+			want: map[string]string{"network": ""},
+		},
 	}
 
 	for name, tc := range testCases {
@@ -1907,7 +1977,7 @@ func TestSettingsResource_Read(t *testing.T) {
 			}
 			var got SettingsResourceModel
 			resp.Diagnostics.Append(resp.State.Get(t.Context(), &got)...)
-			values := map[string]jsontypes.Normalized{"database": got.Database, "api": got.Api}
+			values := map[string]jsontypes.Normalized{"database": got.Database, "api": got.Api, "network": got.Network}
 			for attr, want := range tc.want {
 				if v := values[attr]; v.ValueString() != want {
 					t.Errorf("%s = %q, want %q", attr, v.ValueString(), want)
@@ -1923,6 +1993,7 @@ func TestSettingsResource_ImportState(t *testing.T) {
 	testCases := map[string]struct {
 		routes       map[string]settingsReadReply
 		wantDatabase string
+		wantNetwork  string
 		wantStorage  bool
 	}{
 		// ImportState leaves the state with only an ID, so the Read that Terraform runs next removes it and
@@ -1945,6 +2016,44 @@ func TestSettingsResource_ImportState(t *testing.T) {
 			},
 			wantDatabase: `{"max_connections":100}`,
 		},
+		"imports never-applied network restrictions as null": {
+			routes: map[string]settingsReadReply{
+				"GET " + projectApiPath:             settingsActiveProject,
+				"GET " + dbConfigApiPath:            {http.StatusOK, `{"max_connections":100}`},
+				"GET " + networkRestrictionsApiPath: {http.StatusOK, `{"config":{"dbAllowedCidrs":[],"dbAllowedCidrsV6":[]},"status":"stored"}`},
+				"GET " + postgrestApiPath:           {http.StatusOK, `{"db_schema":"public","max_rows":1000,"db_extra_search_path":"","db_pool":null}`},
+				"GET " + authConfigApiPath:          {http.StatusOK, `{"site_url":"http://localhost:3000"}`},
+				"GET " + storageConfigApiPath:       settingsNotFound,
+				"GET " + sslEnforcementApiPath:      {http.StatusOK, `{"currentConfig":{"database":true},"appliedSuccessfully":true}`},
+			},
+			wantDatabase: `{"max_connections":100}`,
+		},
+		"imports applied empty network restrictions": {
+			routes: map[string]settingsReadReply{
+				"GET " + projectApiPath:             settingsActiveProject,
+				"GET " + dbConfigApiPath:            {http.StatusOK, `{"max_connections":100}`},
+				"GET " + networkRestrictionsApiPath: {http.StatusOK, `{"config":{"dbAllowedCidrs":[],"dbAllowedCidrsV6":[]},"status":"applied"}`},
+				"GET " + postgrestApiPath:           {http.StatusOK, `{"db_schema":"public","max_rows":1000,"db_extra_search_path":"","db_pool":null}`},
+				"GET " + authConfigApiPath:          {http.StatusOK, `{"site_url":"http://localhost:3000"}`},
+				"GET " + storageConfigApiPath:       settingsNotFound,
+				"GET " + sslEnforcementApiPath:      {http.StatusOK, `{"currentConfig":{"database":true},"appliedSuccessfully":true}`},
+			},
+			wantDatabase: `{"max_connections":100}`,
+			wantNetwork:  `{"restrictions":[]}`,
+		},
+		"imports mixed IPv4 and IPv6 network restrictions": {
+			routes: map[string]settingsReadReply{
+				"GET " + projectApiPath:             settingsActiveProject,
+				"GET " + dbConfigApiPath:            {http.StatusOK, `{"max_connections":100}`},
+				"GET " + networkRestrictionsApiPath: {http.StatusOK, `{"config":{"dbAllowedCidrs":["203.0.113.1/32"],"dbAllowedCidrsV6":["2001:db8::/48"]},"status":"applied"}`},
+				"GET " + postgrestApiPath:           {http.StatusOK, `{"db_schema":"public","max_rows":1000,"db_extra_search_path":"","db_pool":null}`},
+				"GET " + authConfigApiPath:          {http.StatusOK, `{"site_url":"http://localhost:3000"}`},
+				"GET " + storageConfigApiPath:       settingsNotFound,
+				"GET " + sslEnforcementApiPath:      {http.StatusOK, `{"currentConfig":{"database":true},"appliedSuccessfully":true}`},
+			},
+			wantDatabase: `{"max_connections":100}`,
+			wantNetwork:  `{"restrictions":["203.0.113.1/32","2001:db8::/48"]}`,
+		},
 	}
 
 	for name, tc := range testCases {
@@ -1966,6 +2075,13 @@ func TestSettingsResource_ImportState(t *testing.T) {
 			}
 			if got.Database.ValueString() != tc.wantDatabase {
 				t.Errorf("database = %q, want %q", got.Database.ValueString(), tc.wantDatabase)
+			}
+			if tc.wantNetwork != "" {
+				if got.Network.ValueString() != tc.wantNetwork {
+					t.Errorf("network = %q, want %q", got.Network.ValueString(), tc.wantNetwork)
+				}
+			} else if !got.Network.IsNull() {
+				t.Errorf("network = %q, want null", got.Network.ValueString())
 			}
 			if !got.Storage.IsNull() {
 				t.Errorf("storage = %q, want null", got.Storage.ValueString())
@@ -1992,5 +2108,354 @@ func TestUpdateStorageConfigUnavailableReadBack(t *testing.T) {
 	}
 	if plan.Storage.ValueString() != storage {
 		t.Errorf("storage = %q, want the planned %q", plan.Storage.ValueString(), storage)
+	}
+}
+
+func TestParseNetworkConfig(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		field    string
+		v4       []string
+		v6       []string
+		status   api.NetworkRestrictionsResponseStatus
+		want     string
+		wantNull bool
+	}{
+		"empty restrictions with nil API lists stays empty array when applied": {
+			field:  `{"restrictions":[]}`,
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":[]}`,
+		},
+		"empty restrictions with empty API lists stays empty array when applied": {
+			field:  `{"restrictions":[]}`,
+			v4:     []string{},
+			v6:     []string{},
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":[]}`,
+		},
+		"import with applied empty API response returns empty array": {
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":[]}`,
+		},
+		"import with never-applied API response returns null": {
+			v4:       []string{},
+			v6:       []string{},
+			status:   api.NetworkRestrictionsResponseStatusStored,
+			wantNull: true,
+		},
+		"refresh of empty restrictions with unapplied status returns null": {
+			field:    `{"restrictions":[]}`,
+			v4:       []string{},
+			v6:       []string{},
+			status:   api.NetworkRestrictionsResponseStatusStored,
+			wantNull: true,
+		},
+		"import with mixed IPv4 and IPv6 returns API lists": {
+			v4:     []string{"203.0.113.1/32"},
+			v6:     []string{"2001:db8::/48"},
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":["203.0.113.1/32","2001:db8::/48"]}`,
+		},
+		"IPv6 before IPv4 preserves configured order": {
+			field:  `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+			v4:     []string{"203.0.113.1/32"},
+			v6:     []string{"2001:db8::/48"},
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+		},
+		"reordered same-family CIDRs keep configured order": {
+			field:  `{"restrictions":["2001:db8:2::/48","203.0.113.2/32","2001:db8:1::/48","203.0.113.1/32"]}`,
+			v4:     []string{"203.0.113.1/32", "203.0.113.2/32"},
+			v6:     []string{"2001:db8:1::/48", "2001:db8:2::/48"},
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":["2001:db8:2::/48","203.0.113.2/32","2001:db8:1::/48","203.0.113.1/32"]}`,
+		},
+		"non-canonical IPv6 CIDR matches canonical API response": {
+			field:  `{"restrictions":["2001:0db8::/48","203.0.113.1/32"]}`,
+			v4:     []string{"203.0.113.1/32"},
+			v6:     []string{"2001:db8::/48"},
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":["2001:0db8::/48","203.0.113.1/32"]}`,
+		},
+		"out-of-band CIDR change replaces prior list": {
+			field:  `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+			v4:     []string{"203.0.113.1/32", "198.51.100.1/32"},
+			v6:     []string{"2001:db8::/48"},
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":["203.0.113.1/32","198.51.100.1/32","2001:db8::/48"]}`,
+		},
+		"duplicate prior restrictions are refreshed from API": {
+			field:  `{"restrictions":["203.0.113.1/32","203.0.113.1/32"]}`,
+			v4:     []string{"203.0.113.1/32"},
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{"restrictions":["203.0.113.1/32"]}`,
+		},
+		"omitted restrictions key stays empty object": {
+			field:  `{}`,
+			status: api.NetworkRestrictionsResponseStatusApplied,
+			want:   `{}`,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			field := jsontypes.NewNormalizedNull()
+			if tc.field != "" {
+				field = jsontypes.NewNormalizedValue(tc.field)
+			}
+			resp := &api.NetworkRestrictionsResponse{Status: tc.status}
+			if tc.v4 != nil {
+				resp.Config.DbAllowedCidrs = &tc.v4
+			}
+			if tc.v6 != nil {
+				resp.Config.DbAllowedCidrsV6 = &tc.v6
+			}
+			got, err := parseNetworkConfig(field, resp)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantNull {
+				if !got.IsNull() {
+					t.Errorf("got %s, want null", got.ValueString())
+				}
+				return
+			}
+			if got.ValueString() != tc.want {
+				t.Errorf("got %s, want %s", got.ValueString(), tc.want)
+			}
+		})
+	}
+}
+
+func TestSettingsResource_ValidateConfig(t *testing.T) {
+	t.Parallel()
+
+	r := new(settingsResource)
+	s := testResourceSchema(t, r)
+
+	testCases := map[string]struct {
+		network     string
+		nullNetwork bool
+		unknown     bool
+		wantErrors  []string
+	}{
+		"null network": {
+			nullNetwork: true,
+		},
+		"unknown network": {
+			unknown: true,
+		},
+		"empty restrictions": {
+			network: `{"restrictions":[]}`,
+		},
+		"valid restrictions": {
+			network: `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+		},
+		"missing restrictions": {
+			network:    `{}`,
+			wantErrors: []string{"network.restrictions must be set to a list of CIDRs"},
+		},
+		"null restrictions": {
+			network:    `{"restrictions":null}`,
+			wantErrors: []string{"network.restrictions must be set to a list of CIDRs"},
+		},
+		"misspelled key": {
+			network:    `{"restriction":["203.0.113.1/32"]}`,
+			wantErrors: []string{"network.restrictions must be set to a list of CIDRs"},
+		},
+		"null network document": {
+			network:    `null`,
+			wantErrors: []string{"network.restrictions must be set to a list of CIDRs"},
+		},
+		"non-list restrictions": {
+			network:    `{"restrictions":"203.0.113.1/32"}`,
+			wantErrors: []string{"network must be a JSON object with a restrictions list"},
+		},
+		"duplicate IPv4 CIDR": {
+			network:    `{"restrictions":["203.0.113.1/32","203.0.113.1/32"]}`,
+			wantErrors: []string{"203.0.113.1/32 and 203.0.113.1/32"},
+		},
+		"duplicate non-canonical IPv6 CIDR": {
+			network:    `{"restrictions":["2001:db8::/48","2001:0db8::/48"]}`,
+			wantErrors: []string{"2001:db8::/48 and 2001:0db8::/48"},
+		},
+		"multiple duplicate pairs": {
+			network: `{"restrictions":["2001:db8::/48","2001:0db8::/48","203.0.113.1/32","203.0.113.1/32"]}`,
+			wantErrors: []string{
+				"2001:db8::/48 and 2001:0db8::/48",
+				"203.0.113.1/32 and 203.0.113.1/32",
+			},
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			attrs := map[string]string{"project_ref": testProjectRef}
+			if !tc.nullNetwork && !tc.unknown {
+				attrs["network"] = tc.network
+			}
+			raw := testObjectValue(t, s, attrs)
+			if tc.unknown {
+				vals := map[string]tftypes.Value{}
+				if err := raw.As(&vals); err != nil {
+					t.Fatal(err)
+				}
+				vals["network"] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+				raw = tftypes.NewValue(raw.Type(), vals)
+			}
+
+			req := fwresource.ValidateConfigRequest{
+				Config: tfsdk.Config{Schema: s, Raw: raw},
+			}
+			resp := &fwresource.ValidateConfigResponse{}
+			r.ValidateConfig(t.Context(), req, resp)
+
+			errs := resp.Diagnostics.Errors()
+			if len(errs) != len(tc.wantErrors) {
+				t.Fatalf("got %d errors (%v), want %d (%v)", len(errs), errs, len(tc.wantErrors), tc.wantErrors)
+			}
+			for i, want := range tc.wantErrors {
+				if errs[i].Summary() != "Invalid Network Restrictions" {
+					t.Errorf("error[%d] summary = %q, want %q", i, errs[i].Summary(), "Invalid Network Restrictions")
+				}
+				if !strings.Contains(errs[i].Detail(), want) {
+					t.Errorf("error[%d] detail = %q, want it to contain %q", i, errs[i].Detail(), want)
+				}
+				withPath, ok := errs[i].(diag.DiagnosticWithPath)
+				if !ok || !withPath.Path().Equal(path.Root("network")) {
+					t.Errorf("error[%d] path = %v, want network", i, withPath)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateNetworkConfigCIDRErrors(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		network string
+		wantErr string
+	}{
+		"invalid CIDR": {
+			network: `{"restrictions":["not-a-cidr"]}`,
+			wantErr: "Invalid CIDR",
+		},
+		"private IP": {
+			network: `{"restrictions":["10.0.0.0/8"]}`,
+			wantErr: "Private IP",
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			plan := SettingsResourceModel{
+				ProjectRef: types.StringValue(testProjectRef),
+				Network:    jsontypes.NewNormalizedValue(tc.network),
+			}
+			// An empty route map fails the test if any HTTP request is sent.
+			client := newSettingsReadClient(t, nil)
+			diags := updateNetworkConfig(t.Context(), &plan, client)
+			if !diags.HasError() {
+				t.Fatalf("expected error containing %q, got none", tc.wantErr)
+			}
+			if detail := diags.Errors()[0].Detail(); !strings.Contains(detail, tc.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", detail, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestNetworkConfigRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		network string
+		wantV4  []string
+		wantV6  []string
+		replyV4 []string
+		replyV6 []string
+	}{
+		"empty restrictions remain empty array": {
+			network: `{"restrictions":[]}`,
+			wantV4:  []string{},
+			wantV6:  []string{},
+		},
+		"IPv6 before IPv4 round trips without drift": {
+			network: `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
+			wantV4:  []string{"203.0.113.1/32"},
+			wantV6:  []string{"2001:db8::/48"},
+			replyV4: []string{"203.0.113.1/32"},
+			replyV6: []string{"2001:db8::/48"},
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				resp := api.NetworkRestrictionsResponse{Status: api.NetworkRestrictionsResponseStatusApplied}
+				if tc.replyV4 != nil {
+					resp.Config.DbAllowedCidrs = &tc.replyV4
+				}
+				if tc.replyV6 != nil {
+					resp.Config.DbAllowedCidrsV6 = &tc.replyV6
+				}
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == networkRestrictionsApiPath+"/apply":
+					var req api.NetworkRestrictionsRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Errorf("decode POST body: %v", err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if req.DbAllowedCidrs == nil || !reflect.DeepEqual(*req.DbAllowedCidrs, tc.wantV4) {
+						t.Errorf("POST dbAllowedCidrs = %v, want %v", req.DbAllowedCidrs, tc.wantV4)
+					}
+					if req.DbAllowedCidrsV6 == nil || !reflect.DeepEqual(*req.DbAllowedCidrsV6, tc.wantV6) {
+						t.Errorf("POST dbAllowedCidrsV6 = %v, want %v", req.DbAllowedCidrsV6, tc.wantV6)
+					}
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(resp)
+				case r.Method == http.MethodGet && r.URL.Path == networkRestrictionsApiPath:
+					w.WriteHeader(http.StatusOK)
+					_ = json.NewEncoder(w).Encode(resp)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			model := SettingsResourceModel{
+				Id:         types.StringValue(testProjectRef),
+				ProjectRef: types.StringValue(testProjectRef),
+				Network:    jsontypes.NewNormalizedValue(tc.network),
+			}
+			if diags := updateNetworkConfig(t.Context(), &model, client); diags.HasError() {
+				t.Fatalf("updateNetworkConfig diagnostics: %v", diags)
+			}
+			if model.Network.ValueString() != tc.network {
+				t.Fatalf("after update: network = %s, want %s", model.Network.ValueString(), tc.network)
+			}
+			if diags := readNetworkConfig(t.Context(), &model, client); diags.HasError() {
+				t.Fatalf("readNetworkConfig diagnostics: %v", diags)
+			}
+			if model.Network.ValueString() != tc.network {
+				t.Fatalf("after read: network = %s, want %s", model.Network.ValueString(), tc.network)
+			}
+		})
 	}
 }
