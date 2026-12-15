@@ -2275,17 +2275,89 @@ func TestSettingsResource_ValidateConfig(t *testing.T) {
 		},
 		"duplicate IPv4 CIDR": {
 			network:    `{"restrictions":["203.0.113.1/32","203.0.113.1/32"]}`,
-			wantErrors: []string{"203.0.113.1/32 and 203.0.113.1/32"},
+			wantErrors: []string{`entries "203.0.113.1/32" and "203.0.113.1/32" are the same network`},
 		},
 		"duplicate non-canonical IPv6 CIDR": {
 			network:    `{"restrictions":["2001:db8::/48","2001:0db8::/48"]}`,
-			wantErrors: []string{"2001:db8::/48 and 2001:0db8::/48"},
+			wantErrors: []string{`entries "2001:db8::/48" and "2001:0db8::/48" are the same network`},
 		},
 		"multiple duplicate pairs": {
 			network: `{"restrictions":["2001:db8::/48","2001:0db8::/48","203.0.113.1/32","203.0.113.1/32"]}`,
 			wantErrors: []string{
-				"2001:db8::/48 and 2001:0db8::/48",
-				"203.0.113.1/32 and 203.0.113.1/32",
+				`entries "2001:db8::/48" and "2001:0db8::/48" are the same network`,
+				`entries "203.0.113.1/32" and "203.0.113.1/32" are the same network`,
+			},
+		},
+		"invalid CIDR": {
+			network:    `{"restrictions":["not-a-cidr"]}`,
+			wantErrors: []string{`entry "not-a-cidr" is not a valid CIDR`},
+		},
+		"address without prefix length": {
+			network:    `{"restrictions":["203.0.113.1"]}`,
+			wantErrors: []string{`entry "203.0.113.1" is not a valid CIDR`},
+		},
+		"non-public and wide networks": {
+			network: `{"restrictions":["10.0.0.0/8","fd00::/8","127.0.0.1/32","fe80::/64","224.0.0.0/24","0.0.0.0/0","::/0"]}`,
+		},
+		"IPv4-mapped IPv6 network": {
+			network:    `{"restrictions":["::ffff:203.0.113.0/120"]}`,
+			wantErrors: []string{`"::ffff:203.0.113.0/120" is an IPv4-mapped IPv6 network; use 203.0.113.0/24`},
+		},
+		"IPv6 with an IPv4 part": {
+			network:    `{"restrictions":["64:ff9b::192.0.2.0/120"]}`,
+			wantErrors: []string{`"64:ff9b::192.0.2.0/120" writes an IPv6 address with an IPv4 part; use 64:ff9b::c000:200/120`},
+		},
+		"IPv4-mapped IPv6 network with host bits set": {
+			network:    `{"restrictions":["::ffff:203.0.113.1/120"]}`,
+			wantErrors: []string{`"::ffff:203.0.113.1/120" is an IPv4-mapped IPv6 network; use 203.0.113.0/24`},
+		},
+		"whole IPv4-mapped IPv6 range": {
+			network:    `{"restrictions":["::ffff:0:0/96"]}`,
+			wantErrors: []string{`"::ffff:0:0/96" is an IPv4-mapped IPv6 network; use 0.0.0.0/0`},
+		},
+		"prefix shorter than the IPv4-mapped range": {
+			network:    `{"restrictions":["::ffff:0:0/95"]}`,
+			wantErrors: []string{`"::ffff:0:0/95" has host bits set; use ::fffe:0:0/95`},
+		},
+		"IPv4-compatible IPv6 network": {
+			network:    `{"restrictions":["::203.0.113.0/120"]}`,
+			wantErrors: []string{`"::203.0.113.0/120" writes an IPv6 address with an IPv4 part; use ::cb00:7100/120`},
+		},
+		"IPv6 zone": {
+			network:    `{"restrictions":["fe80::%eth0/64"]}`,
+			wantErrors: []string{`entry "fe80::%eth0/64" is not a valid CIDR`},
+		},
+		"empty entry": {
+			network:    `{"restrictions":["203.0.113.0/24",""]}`,
+			wantErrors: []string{`entry "" is not a valid CIDR`},
+		},
+		"entry with surrounding spaces": {
+			network:    `{"restrictions":[" 203.0.113.0/24"]}`,
+			wantErrors: []string{`entry " 203.0.113.0/24" is not a valid CIDR`},
+		},
+		"IPv4 octet with leading zeros": {
+			network:    `{"restrictions":["203.0.113.010/32"]}`,
+			wantErrors: []string{`entry "203.0.113.010/32" is not a valid CIDR (ParseAddr("203.0.113.010"): IPv4 field has octet with leading zero)`},
+		},
+		"prefix length with leading zeros": {
+			network:    `{"restrictions":["2001:db8::/048"]}`,
+			wantErrors: []string{`entry "2001:db8::/048" is not a valid CIDR (bad bits after slash: "048")`},
+		},
+		"IPv4 host bits set": {
+			network:    `{"restrictions":["203.0.113.1/24"]}`,
+			wantErrors: []string{`"203.0.113.1/24" has host bits set; use 203.0.113.0/24`},
+		},
+		"IPv6 host bits set": {
+			network:    `{"restrictions":["2001:db8::1/48"]}`,
+			wantErrors: []string{`"2001:db8::1/48" has host bits set; use 2001:db8::/48`},
+		},
+		"every bad entry reported": {
+			network: `{"restrictions":["not-a-cidr","::ffff:203.0.113.0/120","203.0.113.0/24","203.0.113.1/24","198.51.100.0/24","198.51.100.0/24"]}`,
+			wantErrors: []string{
+				`entry "not-a-cidr" is not a valid CIDR`,
+				"is an IPv4-mapped IPv6 network",
+				`"203.0.113.1/24" has host bits set`,
+				`entries "198.51.100.0/24" and "198.51.100.0/24" are the same network`,
 			},
 		},
 	}
@@ -2334,40 +2406,31 @@ func TestSettingsResource_ValidateConfig(t *testing.T) {
 	}
 }
 
-func TestUpdateNetworkConfigCIDRErrors(t *testing.T) {
+func TestUpdateNetworkConfigInvalidEntry(t *testing.T) {
 	t.Parallel()
 
-	testCases := map[string]struct {
-		network string
-		wantErr string
-	}{
-		"invalid CIDR": {
-			network: `{"restrictions":["not-a-cidr"]}`,
-			wantErr: "Invalid CIDR",
-		},
-		"private IP": {
-			network: `{"restrictions":["10.0.0.0/8"]}`,
-			wantErr: "Private IP",
-		},
+	plan := SettingsResourceModel{
+		ProjectRef: types.StringValue(testProjectRef),
+		Network:    jsontypes.NewNormalizedValue(`{"restrictions":["not-a-cidr"]}`),
 	}
-
-	for name, tc := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			plan := SettingsResourceModel{
-				ProjectRef: types.StringValue(testProjectRef),
-				Network:    jsontypes.NewNormalizedValue(tc.network),
-			}
-			// An empty route map fails the test if any HTTP request is sent.
-			client := newSettingsReadClient(t, nil)
-			diags := updateNetworkConfig(t.Context(), &plan, client)
-			if !diags.HasError() {
-				t.Fatalf("expected error containing %q, got none", tc.wantErr)
-			}
-			if detail := diags.Errors()[0].Detail(); !strings.Contains(detail, tc.wantErr) {
-				t.Errorf("error = %q, want it to contain %q", detail, tc.wantErr)
-			}
-		})
+	// An empty route map fails the test if any HTTP request is sent.
+	client := newSettingsReadClient(t, nil)
+	diags := updateNetworkConfig(t.Context(), &plan, client)
+	if len(diags.Errors()) != 1 {
+		t.Fatalf("got %d errors (%v), want 1", len(diags.Errors()), diags.Errors())
+	}
+	err := diags.Errors()[0]
+	if err.Summary() != "Invalid Network Restrictions" {
+		t.Errorf("summary = %q, want %q", err.Summary(), "Invalid Network Restrictions")
+	}
+	// The message matches the one ValidateConfig reports for the same entry.
+	want := `network.restrictions entry "not-a-cidr" is not a valid CIDR (no '/'). Use a network in CIDR notation, such as 203.0.113.0/24.`
+	if err.Detail() != want {
+		t.Errorf("detail = %q, want %q", err.Detail(), want)
+	}
+	withPath, ok := err.(diag.DiagnosticWithPath)
+	if !ok || !withPath.Path().Equal(path.Root("network")) {
+		t.Errorf("path = %v, want network", withPath)
 	}
 }
 
