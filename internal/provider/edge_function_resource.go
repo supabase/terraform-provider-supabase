@@ -186,7 +186,7 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				Optional:            true,
 			},
 			"static_files": schema.ListAttribute{
-				MarkdownDescription: "Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `[\"${path.module}/functions/hello/*.json\"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here. Changing the matched files or their contents redeploys the function in place.",
+				MarkdownDescription: "Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `[\"${path.module}/functions/hello/*.json\"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here, and a deployment that needs a module that wasn't uploaded fails with a bundling error. Changing the matched files or their contents redeploys the function in place.",
 				Optional:            true,
 				ElementType:         types.StringType,
 				PlanModifiers: []planmodifier.List{
