@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_edge_function_secrets: Compute `secret_digests` during `Create` and `Update` when `secrets` or any secret name or value is unknown at plan time'
+time: 2026-12-15T22:06:00+05:30
+custom:
+    PR: "516"
