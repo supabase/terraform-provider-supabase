@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -87,4 +89,46 @@ func deleteWithResource(ctx context.Context, client *api.ClientWithResponses, ne
 	}
 
 	return nil
+}
+
+// sweepConcurrency caps how many resources a sweeper deletes at once.
+const sweepConcurrency = 5
+
+// sweepTarget identifies one resource to delete. Label is used in logs and
+// errors, and Attrs seeds the state passed to the resource's Delete method.
+type sweepTarget struct {
+	Label string
+	Attrs map[string]any
+}
+
+// deleteAllWithResource deletes every target with deleteWithResource, running
+// up to sweepConcurrency deletes at a time so one slow delete does not block
+// the others. It keeps going after a failed delete and returns all failures
+// together. Sweepers should use it instead of looping over deleteWithResource.
+func deleteAllWithResource(ctx context.Context, sweeperName string, client *api.ClientWithResponses, newResource func() resource.Resource, targets []sweepTarget) error {
+	var (
+		mu      sync.Mutex
+		errList []error
+		wg      sync.WaitGroup
+		sem     = make(chan struct{}, sweepConcurrency)
+	)
+	for _, target := range targets {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+
+			log.Printf("[INFO] Sweeping %s: deleting %s", sweeperName, target.Label)
+			if err := deleteWithResource(ctx, client, newResource, target.Attrs); err != nil {
+				log.Printf("[ERROR] Sweeping %s: failed to delete %s: %s", sweeperName, target.Label, err)
+				mu.Lock()
+				errList = append(errList, fmt.Errorf("%s: %w", target.Label, err))
+				mu.Unlock()
+				return
+			}
+			log.Printf("[INFO] Sweeping %s: deleted %s", sweeperName, target.Label)
+		})
+	}
+	wg.Wait()
+
+	return errors.Join(errList...)
 }
