@@ -190,7 +190,7 @@ When a page needs a section the generator can't produce, such as notes on how a 
 
 Every pull request is reviewed by the project maintainers or the wider Supabase SDK group, and needs an approval from one of them before it merges. You don't need to tag anyone, because GitHub requests reviewers automatically from [`CODEOWNERS`](.github/CODEOWNERS).
 
-GitHub Copilot also reviews each pull request automatically. Its findings are often useful but not always right, so reply to each one, either with a fix or with a short note on why it doesn't apply. Maintainers read those threads during review.
+CodeRabbit also reviews each pull request automatically once it's out of draft. Its findings are often useful but not always right, so reply to each one, either with a fix or with a short note on why it doesn't apply. Maintainers read those threads during review.
 
 If this is your first contribution to the repository, GitHub may wait for a maintainer to approve your CI run before it starts. That's a standard GitHub safeguard for new contributors.
 
