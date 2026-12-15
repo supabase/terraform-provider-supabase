@@ -248,6 +248,6 @@ make changelog
 
 and choose a kind (`NOTES`, `FEATURES`, `ENHANCEMENTS` or `BUG FIXES`), write a short description, and enter the PR number. Prefix the description with the affected object where relevant, for example `resource/supabase_settings: Keep read-only storage keys out of state`. Commit the generated file with your PR.
 
-Pull requests that need no entry (dependency bumps, CI or test-only changes) can carry the `skip-changelog` label.
+Pull requests that need no entry (dependency bumps, CI, test-only or docs-only changes) can carry the `skip-changelog` label. A docs-only change touches only docs, examples, templates and description strings in Go, not how the provider behaves.
 
 Maintainers fold the entries into `CHANGELOG.md` when they cut a release, as described in [RELEASING.md](RELEASING.md).
