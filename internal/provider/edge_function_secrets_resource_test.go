@@ -1236,16 +1236,18 @@ func TestAccEdgeFunctionSecretsResource_unknownSecretAtPlan(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
+	t.Setenv("SUPABASE_ACCESS_TOKEN", "test")
+	t.Setenv("SUPABASE_API_ENDPOINT", server.URL)
+
 	resourceName := "supabase_edge_function_secrets.test"
 	vars := func(useSecond bool) config.Variables {
 		return config.Variables{
-			"endpoint":    config.StringVariable(server.URL),
 			"project_ref": config.StringVariable(testProjectRef),
 			"use_second":  config.BoolVariable(useSecond),
 		}
 	}
 
-	testresource.ParallelTest(t, testresource.TestCase{
+	testresource.Test(t, testresource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []testresource.TestStep{
 			{

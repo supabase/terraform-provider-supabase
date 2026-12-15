@@ -1,8 +1,3 @@
-provider "supabase" {
-  access_token = "test"
-  endpoint     = var.endpoint
-}
-
 resource "supabase_apikey" "first" {
   project_ref = var.project_ref
   name        = "first_key"
@@ -29,11 +24,6 @@ resource "supabase_edge_function_secrets" "test" {
       value = supabase_apikey.first.api_key
     }
   ]
-}
-
-variable "endpoint" {
-  type     = string
-  nullable = false
 }
 
 variable "project_ref" {
