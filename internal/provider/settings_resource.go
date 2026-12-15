@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net"
 	"net/http"
 	"net/netip"
 	"reflect"
@@ -151,7 +150,8 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 	}
 }
 
-// ValidateConfig checks that network sets restrictions to a list without duplicate CIDRs.
+// ValidateConfig checks network at plan time: restrictions must be a list, and
+// each entry must be a network the API accepts, listed once.
 func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var network jsontypes.Normalized
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("network"), &network)...)
@@ -180,23 +180,65 @@ func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.Vali
 		return
 	}
 
+	// Duplicates are checked with cidrNetwork, as refresh compares networks, so
+	// that two spellings of one network can't cause a change on every plan.
 	seen := make(map[string]string, len(cfg.Restrictions))
 	for _, cidr := range cfg.Restrictions {
-		_, ipNet, err := net.ParseCIDR(cidr)
-		if err != nil {
-			continue
+		problem := checkRestrictionCIDR(cidr)
+		if problem == "" {
+			network := cidrNetwork(cidr)
+			if first, dup := seen[network]; dup {
+				problem = fmt.Sprintf("network.restrictions entries %q and %q are the same network. Remove one of them.", first, cidr)
+			} else {
+				seen[network] = cidr
+			}
 		}
-		canonical := ipNet.String()
-		if first, dup := seen[canonical]; dup {
-			resp.Diagnostics.AddAttributeError(
-				path.Root("network"),
-				"Invalid Network Restrictions",
-				fmt.Sprintf("network.restrictions lists the same network twice: %s and %s. Remove one of them.", first, cidr),
-			)
-			continue
+		if problem != "" {
+			resp.Diagnostics.AddAttributeError(path.Root("network"), "Invalid Network Restrictions", problem)
 		}
-		seen[canonical] = cidr
 	}
+}
+
+// checkRestrictionCIDR parses one network.restrictions entry and returns a
+// description of the problem when the API would reject it.
+func checkRestrictionCIDR(cidr string) string {
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		// This also rejects leading zeros, which the API accepts in places but
+		// removes when it stores the network, so the config would never match.
+		return invalidCIDRMessage(cidr, err)
+	}
+	// The API rejects IPv4-mapped IPv6 networks (::ffff:0:0/96).
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		return fmt.Sprintf("network.restrictions entry %q is an IPv4-mapped IPv6 network; use %s.", cidr, suggestedPrefix(prefix))
+	}
+	// The API requires the address to be the first in the network.
+	if prefix.Masked() != prefix {
+		return fmt.Sprintf("network.restrictions entry %q has host bits set; use %s.", cidr, suggestedPrefix(prefix))
+	}
+	// The API rejects IPv6 addresses written with an embedded IPv4 part.
+	if prefix.Addr().Is6() && strings.Contains(cidr, ".") {
+		return fmt.Sprintf("network.restrictions entry %q writes an IPv6 address with an IPv4 part; use %s.", cidr, suggestedPrefix(prefix))
+	}
+	return ""
+}
+
+// invalidCIDRMessage describes an entry that netip.ParsePrefix rejected, with
+// the reason it gave.
+func invalidCIDRMessage(cidr string, err error) string {
+	// Drop the "netip.ParsePrefix(...): " that starts the error, since it
+	// repeats the entry. If Go changes that wording, the whole error is kept.
+	reason, _ := strings.CutPrefix(err.Error(), fmt.Sprintf("netip.ParsePrefix(%q): ", cidr))
+	return fmt.Sprintf("network.restrictions entry %q is not a valid CIDR (%s). Use a network in CIDR notation, such as 203.0.113.0/24.", cidr, reason)
+}
+
+// suggestedPrefix returns the form of prefix that the API accepts: the IPv4
+// network for an IPv4-mapped one, with the host bits cleared.
+func suggestedPrefix(prefix netip.Prefix) netip.Prefix {
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	return prefix.Masked()
 }
 
 // ModifyPlan warns when read-only storage keys are set in configuration, since
@@ -1099,13 +1141,18 @@ func equalCIDRSets(a, b []string) bool {
 func cidrSet(cidrs []string) map[string]struct{} {
 	set := make(map[string]struct{}, len(cidrs))
 	for _, cidr := range cidrs {
-		key := cidr
-		if prefix, err := netip.ParsePrefix(cidr); err == nil {
-			key = prefix.Masked().String()
-		}
-		set[key] = struct{}{}
+		set[cidrNetwork(cidr)] = struct{}{}
 	}
 	return set
+}
+
+// cidrNetwork returns the network that cidr names, so that different spellings
+// of one network compare equal. An entry that doesn't parse is its own network.
+func cidrNetwork(cidr string) string {
+	if prefix, err := netip.ParsePrefix(cidr); err == nil {
+		return prefix.Masked().String()
+	}
+	return cidr
 }
 
 func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -1118,17 +1165,13 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		DbAllowedCidrs:   &[]string{},
 		DbAllowedCidrsV6: &[]string{},
 	}
+	// ValidateConfig has already checked every CIDR; parse only to split them by IP version.
 	for _, cidr := range network.Restrictions {
-		ip, _, err := net.ParseCIDR(cidr)
+		prefix, err := netip.ParsePrefix(cidr)
 		if err != nil {
-			msg := fmt.Sprintf("Invalid CIDR provided for network restrictions: %s", err)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+			return diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("network"), "Invalid Network Restrictions", invalidCIDRMessage(cidr, err))}
 		}
-		if ip.IsPrivate() {
-			msg := fmt.Sprintf("Private IP provided for network restrictions: %s", cidr)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-		}
-		if ip.To4() != nil {
+		if prefix.Addr().Is4() {
 			*body.DbAllowedCidrs = append(*body.DbAllowedCidrs, cidr)
 		} else {
 			*body.DbAllowedCidrsV6 = append(*body.DbAllowedCidrsV6, cidr)
