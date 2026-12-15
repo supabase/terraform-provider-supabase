@@ -83,12 +83,19 @@ reviews:
       - name: Changelog entry
         mode: warning
         instructions: >-
-          Pass if the PR adds a file under .changes/unreleased/. Also pass if the PR changes no
-          provider behavior: every change under internal/ is to a *_test.go file, to test-fixtures/,
-          or to a documentation string only (MarkdownDescription, Description or a timeouts
-          description), and any other changes are to docs/, examples/, templates/ or files outside
-          internal/. Docs-only PRs need no entry. Otherwise fail, and say that the PR needs a changie
-          entry (`make changelog`). Separately, fail if the PR edits CHANGELOG.md, unless it also adds or edits a
+          Pass if the PR adds a file under .changes/unreleased/. Also pass if every changed file is
+          in this list, which covers the dependency bumps and CI-only, test-only and docs-only
+          changes that need no entry:
+          (1) *_test.go files and internal/provider/test-fixtures/;
+          (2) Go files under internal/ where the only change is to documentation strings
+          (MarkdownDescription, Description or a timeouts description);
+          (3) docs/, examples/ and templates/;
+          (4) Markdown files in the repository root, except CHANGELOG.md;
+          (5) .github/, .claude/, .coderabbit.yaml, .golangci.yml and .changie.yaml;
+          (6) go.mod, go.sum and tools/, when the change only bumps dependency versions.
+          Any other file needs an entry, including main.go, other Go code, .go-version and
+          .goreleaser.yml. Otherwise fail, name the files that need an entry, and say that the PR
+          needs a changie entry (`make changelog`). Separately, fail if the PR edits CHANGELOG.md, unless it also adds or edits a
           release notes file .changes/<version>.md (a release, or a follow-up to one).
       - name: Tests for behavior changes
         mode: warning
