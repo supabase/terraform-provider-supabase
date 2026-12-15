@@ -4,7 +4,7 @@ page_title: "supabase_edge_function Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
   Deploys a Supabase Edge Function https://supabase.com/docs/guides/functions from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.
-  Relative paths resolve against the directory Terraform is run from, not the module's directory. Use ${path.module} to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing.
+  Relative paths resolve against the directory Terraform is run from, not the module's directory. Use ${path.module} to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.
   This resource doesn't manage verify_jwt. Each deployment uses the API default, true, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment status after uploading.
 ---
 
@@ -12,7 +12,7 @@ description: |-
 
 Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.
 
-Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing.
+Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.
 
 This resource doesn't manage `verify_jwt`. Each deployment uses the API default, `true`, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment `status` after uploading.
 
@@ -50,7 +50,7 @@ resource "supabase_edge_function" "hello" {
 - `checksum` (String) SHA-256 checksum of the bundle that Supabase stored for the deployed function.
 - `created_at` (Number) When the function was created, in milliseconds since the Unix epoch.
 - `id` (String) Unique ID of the function, assigned by Supabase.
-- `local_checksum` (String) SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply.
+- `local_checksum` (String) SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply, and shows as known after apply in a plan when a file path comes from another resource.
 - `status` (String) Status of the function as reported by Supabase, for example `ACTIVE`. Terraform records it but doesn't wait for or check it.
 - `updated_at` (Number) When the function was last deployed, in milliseconds since the Unix epoch.
 - `version` (Number) Deployed version number. Supabase increments it each time the function is deployed.
