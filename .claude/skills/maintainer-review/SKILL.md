@@ -16,13 +16,20 @@ Review the change against `REVIEW.md` (the checklist) and `AGENTS.md` (the rules
    - New gock use: `git diff origin/main...HEAD -- '*_test.go' | grep -n '^+.*gock'`
    - Changelog entry: `git diff origin/main...HEAD --name-only | grep '^\.changes/unreleased/'`. If there is none, check for the `skip-changelog` label with `gh pr view <n> --json labels`.
    - API methods exist: for each new client call, `go doc github.com/supabase/cli/pkg/api ClientWithResponses | grep -i <keyword>`.
-   - Generated files in step: only if `git status --porcelain` is empty, run `make generate` (it regenerates `docs/` and `registry_gen.go`), record `git status --short`, then put the tree back with `git restore docs/ internal/provider/registry_gen.go`. Any difference means the committed generated files are stale. If the tree wasn't clean, skip this check and say so.
+   - Generated files in step: `make generate` formats `examples/`, regenerates `registry_gen.go` and regenerates `docs/`, and can create new files. Run it in a throwaway worktree of the committed `HEAD`, so the checkout you're reviewing is never touched:
+     ```shell
+     wt="$(mktemp -d)/terraform-provider-supabase"
+     git worktree add --detach "$wt" HEAD
+     (cd "$wt" && make generate && git status --short)
+     git worktree remove --force "$wt"
+     ```
+     Keep the directory name `terraform-provider-supabase`: tfplugindocs takes the provider name from it, and a name like `tmp.XXXX` makes `make generate` fail. Any output from `git status --short`, modified or untracked, means the committed generated files or examples are stale. Always remove the worktree, even if `make generate` fails, and report the failure as an inconclusive check.
 4. For a changed resource or data source, read the resource file and its test next to `internal/provider/third_party_auth_resource.go` and its test. Go through sections 1 and 2 of `REVIEW.md`.
 5. Report findings in the format at the end of `REVIEW.md`.
 
 ## Do not
 
-- Edit, commit or push anything. The only files this skill may change are the generated ones in step 3, and it restores them. If the user wants the findings fixed, that is a separate step.
+- Edit, commit or push anything in the checkout under review. `make generate` runs only in the throwaway worktree from step 3. If the user wants the findings fixed, that is a separate step.
 - Run `make testacc` with `ORGANIZATION_ID` set and no `-run`. It creates many real projects. If `ORGANIZATION_ID` is set in the shell, live tests will run, so unset it for offline runs, and always pass `-timeout`.
 - Treat a green `make check` as evidence about acceptance tests. It skips them.
 - State that acceptance tests passed unless you ran them. Otherwise say they were not run, and name the live tests the maintainer should run.
