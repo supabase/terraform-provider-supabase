@@ -99,7 +99,7 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 			"database": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "Database settings as [serialised JSON](https://api.supabase.com/api/v1#tag/database/put/v1/projects/%7Bref%7D/config/database/postgres)",
+				MarkdownDescription: "Database settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/database)",
 				Optional:            true,
 			},
 			"pooler": schema.StringAttribute{
@@ -109,7 +109,7 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 			"network": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "Network settings as serialised JSON",
+				MarkdownDescription: "Network settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/projects/GET/v1/projects/{ref}/network-restrictions)",
 				Optional:            true,
 			},
 			"storage": schema.StringAttribute{
@@ -120,7 +120,7 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 			"auth": schema.StringAttribute{
 				CustomType: jsontypes.NormalizedType{},
-				MarkdownDescription: "Auth settings as [serialised JSON](https://api.supabase.com/api/v1#tag/auth/patch/v1/projects/%7Bref%7D/config/auth).\n\n" +
+				MarkdownDescription: "Auth settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/auth).\n\n" +
 					"~> Several fields are returned as a hash by the API rather than plaintext. The provider preserves these fields from prior state, so out-of-band changes will not appear in `terraform plan`.\n\n" +
 					"Affected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_secret`, " +
 					"`security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, " +
@@ -132,11 +132,11 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 			"api": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "API settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/%7Bref%7D/postgrest)",
+				MarkdownDescription: "API settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/rest)",
 				Optional:            true,
 			},
 			"ssl_enforcement": schema.BoolAttribute{
-				MarkdownDescription: "Enforce SSL on all database connections. See the [SSL enforcement API](https://api.supabase.com/api/v1#tag/database/put/v1/projects/%7Bref%7D/ssl-enforcement).",
+				MarkdownDescription: "Enforce SSL on all database connections. See the [SSL enforcement API](https://api.supabase.com/api/v1#tag/database/put/v1/projects/{ref}/ssl-enforcement/tag/database/GET/v1/projects/{ref}/ssl-enforcement).",
 				Optional:            true,
 			},
 			"id": schema.StringAttribute{
