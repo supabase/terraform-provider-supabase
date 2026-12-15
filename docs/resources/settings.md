@@ -75,9 +75,11 @@ resource "supabase_settings" "production" {
 Affected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_secret`, `security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, `external_figma_secret`, `external_github_secret`, `external_gitlab_secret`, `external_google_secret`, `external_kakao_secret`, `external_keycloak_secret`, `external_linkedin_oidc_secret`, `external_notion_secret`, `external_slack_oidc_secret`, `external_slack_secret`, `external_spotify_secret`, `external_twitch_secret`, `external_twitter_secret`, `external_workos_secret`, `external_x_secret`, `external_zoom_secret`, `hook_after_user_created_secrets`, `hook_before_user_created_secrets`, `hook_custom_access_token_secrets`, `hook_mfa_verification_attempt_secrets`, `hook_password_verification_attempt_secrets`, `hook_send_email_secrets`, `hook_send_sms_secrets`, `nimbus_oauth_client_secret`.
 - `database` (String) Database settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/database)
 - `network` (String) Network settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/projects/GET/v1/projects/{ref}/network-restrictions)
-- `pooler` (String) Pooler settings as serialised JSON
+- `pooler` (String) Pooler settings as serialised JSON.
+
+~> This attribute currently has no effect. The provider does not read or write pooler settings, so changing it changes nothing on the project.
 - `ssl_enforcement` (Boolean) Enforce SSL on all database connections. See the [SSL enforcement API](https://api.supabase.com/api/v1#tag/database/put/v1/projects/{ref}/ssl-enforcement/tag/database/GET/v1/projects/{ref}/ssl-enforcement).
-- `storage` (String) Storage settings as serialised JSON.
+- `storage` (String) Storage settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/storage).
 
 ~> `migrationVersion`, `capabilities` and `databasePoolMode` are read-only and managed by Supabase. They are never written to state and setting them has no effect.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))

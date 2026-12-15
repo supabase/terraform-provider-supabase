@@ -103,9 +103,10 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 				Optional:            true,
 			},
 			"pooler": schema.StringAttribute{
-				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "Pooler settings as serialised JSON",
-				Optional:            true,
+				CustomType: jsontypes.NormalizedType{},
+				MarkdownDescription: "Pooler settings as serialised JSON.\n\n" +
+					"~> This attribute currently has no effect. The provider does not read or write pooler settings, so changing it changes nothing on the project.",
+				Optional: true,
 			},
 			"network": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
@@ -114,7 +115,7 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 			"storage": schema.StringAttribute{
 				CustomType: jsontypes.NormalizedType{},
-				MarkdownDescription: "Storage settings as serialised JSON.\n\n" +
+				MarkdownDescription: "Storage settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/storage).\n\n" +
 					"~> `migrationVersion`, `capabilities` and `databasePoolMode` are read-only and managed by Supabase. They are never written to state and setting them has no effect.",
 				Optional: true,
 			},
