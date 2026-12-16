@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
@@ -181,6 +180,7 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 	const (
 		notReady = `{"message":"Project not ready for deletion"}`
 		pausing  = `{"message":"Project abc is pausing and is not ready for deletion"}`
+		noPerm   = `{"message":"Missing required permission(s): project_admin_write:delete"}`
 	)
 	type reply struct {
 		status int
@@ -233,10 +233,28 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 		},
 		"timeout while still not ready": {
 			forceDestroy: true,
-			timeout:      "50ms",
+			timeout:      "700ms",
 			deletes:      []reply{{http.StatusBadRequest, notReady}},
 			repeatLast:   true,
-			wantErr:      "still not ready for deletion after 50ms",
+			wantErr:      "Project not ready for deletion",
+		},
+		"missing permission is retried": {
+			deletes:     []reply{{http.StatusForbidden, noPerm}, {http.StatusForbidden, noPerm}, {http.StatusOK, `{}`}},
+			wantDeletes: 3,
+		},
+		"missing permission is retried with force_destroy": {
+			forceDestroy: true,
+			deletes:      []reply{{http.StatusForbidden, noPerm}, {http.StatusOK, `{}`}},
+			wantDeletes:  2,
+		},
+		"gone after missing permission": {
+			deletes:     []reply{{http.StatusForbidden, noPerm}, {http.StatusNotFound, `{}`}},
+			wantDeletes: 2,
+		},
+		"other forbidden error is not retried": {
+			deletes:     []reply{{http.StatusForbidden, `{"message":"Forbidden"}`}},
+			wantDeletes: 1,
+			wantErr:     "got status 403",
 		},
 		"not found on first call": {
 			deletes:     []reply{{http.StatusNotFound, `{}`}},
@@ -280,7 +298,7 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := new(projectResource{deleteRetryInterval: time.Millisecond})
+			r := new(projectResource)
 			r.SetClient(client)
 			s := testResourceSchema(t, r)
 			raw := testObjectValue(t, s, map[string]string{"id": testProjectRef})

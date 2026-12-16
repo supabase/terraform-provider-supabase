@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -27,14 +26,19 @@ import (
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/retry"
 )
 
 const (
 	// projectNotReadyForDeletionMessage is the API error text, in all its variants, returned when a project can't be deleted yet.
 	projectNotReadyForDeletionMessage = "not ready for deletion"
 
-	// defaultDeleteRetryInterval is how long force_destroy waits between delete attempts.
-	defaultDeleteRetryInterval = 5 * time.Second
+	// missingPermissionMessage is the API error text, in all its variants, returned when the API rejects a request
+	// because a permission it needs hasn't taken effect yet. It goes away when the request is sent again.
+	missingPermissionMessage = "missing required permission"
+
+	// permissionRetryTimeout is how long a delete without force_destroy is retried after a missing permission error.
+	permissionRetryTimeout = time.Minute
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -53,9 +57,6 @@ func NewProjectResource() resource.Resource {
 // projectResource defines the resource implementation.
 type projectResource struct {
 	framework.ResourceWithConfigure
-
-	// deleteRetryInterval overrides defaultDeleteRetryInterval. It is only set by tests.
-	deleteRetryInterval time.Duration
 }
 
 // ProjectResourceModel describes the resource data model.
@@ -379,7 +380,10 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 
-	var err error
+	// A missing permission is always retried. With force_destroy, a project that isn't ready for deletion is retried
+	// too, for as long as the delete timeout allows.
+	timeout := permissionRetryTimeout
+	retryMessages := []string{missingPermissionMessage}
 	if data.ForceDestroy.ValueBool() {
 		deleteTimeout, diags := data.Timeouts.Delete(ctx, defaultWaitTimeout)
 		resp.Diagnostics.Append(diags...)
@@ -388,10 +392,13 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		}
 
 		tflog.Trace(ctx, fmt.Sprintf("force_destroy: %s", data.Id.ValueString()))
-		err = deleteProjectWhenReady(ctx, &data, r.Client(), deleteTimeout, r.retryInterval())
-	} else {
-		err = deleteProject(ctx, &data, r.Client())
+		timeout = deleteTimeout
+		retryMessages = append(retryMessages, projectNotReadyForDeletionMessage)
 	}
+
+	err := retry.WhenErrMessageContains(ctx, timeout, func() error {
+		return deleteProject(ctx, &data, r.Client())
+	}, retryMessages...)
 
 	if errs.NotFound(err) {
 		tflog.Trace(ctx, fmt.Sprintf("project not found: %s", data.Id.ValueString()))
@@ -404,13 +411,6 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 
 	tflog.Trace(ctx, "delete project")
-}
-
-func (r *projectResource) retryInterval() time.Duration {
-	if r.deleteRetryInterval > 0 {
-		return r.deleteRetryInterval
-	}
-	return defaultDeleteRetryInterval
 }
 
 func (r *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
@@ -546,31 +546,6 @@ func deleteProject(ctx context.Context, data *ProjectResourceModel, client *api.
 	}
 
 	return nil
-}
-
-// deleteProjectWhenReady deletes the project, re-issuing the request while the API reports that the project is not
-// ready for deletion. It gives up when the timeout expires or ctx is cancelled and returns the last error.
-func deleteProjectWhenReady(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses, timeout, interval time.Duration) error {
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-
-	for {
-		err := deleteProject(ctx, data, client)
-		if e, ok := errors.AsType[*errs.BadRequestErr](err); !ok || !strings.Contains(e.Message, projectNotReadyForDeletionMessage) {
-			return err
-		}
-
-		wait := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			wait.Stop()
-			return fmt.Errorf("gave up waiting for project to become deletable: %w", ctx.Err())
-		case <-deadline.C:
-			wait.Stop()
-			return fmt.Errorf("project still not ready for deletion after %s: %w", timeout, err)
-		case <-wait.C:
-		}
-	}
 }
 
 func updateInstanceSize(ctx context.Context, plan *ProjectResourceModel, client *api.ClientWithResponses, timeout time.Duration) diag.Diagnostics {
