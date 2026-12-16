@@ -16,7 +16,7 @@ on:
       parallel:
         description: Number of tests to run at once.
         type: string
-        default: "3"
+        default: "8"
     secrets:
       SUPABASE_ACCESS_TOKEN:
         description: Access token for the Management API, from a dedicated test account.
