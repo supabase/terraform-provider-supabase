@@ -158,6 +158,9 @@ func testAccSettingsImportStateID(projectResource string) resource.ImportStateId
 // in parallel with each other. The parent test calls t.Parallel(), so the sequence takes one
 // parallel slot and runs alongside the other resources' tests rather than before them, as
 // top-level serial tests would. Add new live settings tests here.
+//
+// To run one case, name the subtest: -run 'TestAccSettingsResource_live/ssl'. The old top-level names,
+// such as TestAccSettingsResource_ssl, no longer match any test.
 func TestAccSettingsResource_live(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
