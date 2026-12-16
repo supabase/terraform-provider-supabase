@@ -24,8 +24,9 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &edgeFunctionSecretsResource{}
-	_ resource.ResourceWithImportState = &edgeFunctionSecretsResource{}
+	_ resource.Resource                   = &edgeFunctionSecretsResource{}
+	_ resource.ResourceWithImportState    = &edgeFunctionSecretsResource{}
+	_ resource.ResourceWithValidateConfig = &edgeFunctionSecretsResource{}
 )
 
 const supabasePrefix = "SUPABASE_"
@@ -163,6 +164,42 @@ func (r *edgeFunctionSecretsResource) Schema(ctx context.Context, req resource.S
 				},
 			},
 		},
+	}
+}
+
+// ValidateConfig rejects secrets that share a name. The set only de-duplicates
+// whole objects, so two entries with the same name and different values would
+// otherwise both reach the API. Terraform runs it again at apply time, once
+// names that were unknown at plan time are resolved.
+func (r *edgeFunctionSecretsResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var secrets types.Set
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("secrets"), &secrets)...)
+	if resp.Diagnostics.HasError() || secrets.IsNull() || secrets.IsUnknown() {
+		return
+	}
+
+	var models []SecretModel
+	resp.Diagnostics.Append(secrets.ElementsAs(ctx, &models, false)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Maps each name seen so far to whether its duplicate was already reported.
+	reported := make(map[string]bool, len(models))
+	for _, m := range models {
+		if m.Name.IsNull() || m.Name.IsUnknown() {
+			continue
+		}
+		name := m.Name.ValueString()
+		done, seen := reported[name]
+		if seen && !done {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("secrets"),
+				"Duplicate Secret Name",
+				fmt.Sprintf("Secret name %q appears more than once. Each secret must have a unique name.", name),
+			)
+		}
+		reported[name] = seen
 	}
 }
 
