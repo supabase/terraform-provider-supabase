@@ -25,6 +25,7 @@ import (
 	tfpath "github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -121,6 +122,7 @@ type EdgeFunctionResourceModel struct {
 	Entrypoint  types.String `tfsdk:"entrypoint"`
 	ImportMap   types.String `tfsdk:"import_map"`
 	StaticFiles types.List   `tfsdk:"static_files"`
+	VerifyJwt   types.Bool   `tfsdk:"verify_jwt"`
 
 	Id            types.String `tfsdk:"id"`
 	Version       types.Int64  `tfsdk:"version"`
@@ -136,6 +138,7 @@ type functionMetadata struct {
 	Name           string   `json:"name"`
 	ImportMapPath  *string  `json:"import_map_path,omitempty"`
 	StaticPatterns []string `json:"static_patterns,omitempty"`
+	VerifyJwt      *bool    `json:"verify_jwt,omitempty"`
 }
 
 type bundleMetadata struct {
@@ -161,7 +164,7 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.\n\n" +
 			"Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.\n\n" +
-			"This resource doesn't manage `verify_jwt`. Each deployment uses the API default, `true`, so a function that you set to skip JWT verification in the dashboard verifies JWTs again after the next deployment. Terraform doesn't check the deployment `status` after uploading.",
+			"Terraform doesn't check the deployment `status` after uploading.",
 
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
@@ -200,6 +203,14 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				ElementType:         types.StringType,
 				PlanModifiers: []planmodifier.List{
 					listplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"verify_jwt": schema.BoolAttribute{
+				MarkdownDescription: "Whether incoming requests must carry a valid JWT. Set it to `false` for functions that are called without a Supabase JWT, such as webhook receivers that verify requests themselves. If you leave it out, a new function requires a JWT and an existing function keeps its current setting, including a change you made in the dashboard. Removing the argument stops Terraform managing the setting and keeps the last known value. Changing it deploys a new version of the function.",
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseNonNullStateForUnknown(),
 				},
 			},
 			"id": schema.StringAttribute{
@@ -367,6 +378,9 @@ func (r *edgeFunctionResource) ImportState(ctx context.Context, req resource.Imp
 	data.Name = types.StringValue(result.Name)
 	data.Version = types.Int64Value(int64(result.Version))
 	data.Status = types.StringValue(string(result.Status))
+	if result.VerifyJwt != nil {
+		data.VerifyJwt = types.BoolValue(*result.VerifyJwt)
+	}
 	if result.EzbrSha256 != nil {
 		data.Checksum = types.StringValue(*result.EzbrSha256)
 	} else {
@@ -512,6 +526,9 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 	if len(staticPatterns) > 0 {
 		meta.StaticPatterns = staticPatterns
 	}
+	if !data.VerifyJwt.IsNull() && !data.VerifyJwt.IsUnknown() {
+		meta.VerifyJwt = data.VerifyJwt.ValueBoolPointer()
+	}
 
 	metadataBytes, err := json.Marshal(meta)
 	if err != nil {
@@ -555,6 +572,11 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 	data.Name = types.StringValue(result.Name)
 	data.Version = types.Int64Value(int64(result.Version))
 	data.Status = types.StringValue(string(result.Status))
+	if result.VerifyJwt != nil {
+		data.VerifyJwt = types.BoolValue(*result.VerifyJwt)
+	} else if data.VerifyJwt.IsUnknown() {
+		data.VerifyJwt = types.BoolNull()
+	}
 	if result.EzbrSha256 != nil {
 		data.Checksum = types.StringValue(*result.EzbrSha256)
 	} else {
@@ -595,6 +617,9 @@ func readEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, clie
 	data.Name = types.StringValue(result.Name)
 	data.Version = types.Int64Value(int64(result.Version))
 	data.Status = types.StringValue(string(result.Status))
+	if result.VerifyJwt != nil {
+		data.VerifyJwt = types.BoolValue(*result.VerifyJwt)
+	}
 	if result.EzbrSha256 != nil {
 		data.Checksum = types.StringValue(*result.EzbrSha256)
 	} else {
