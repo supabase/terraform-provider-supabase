@@ -396,7 +396,7 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		retryMessages = append(retryMessages, projectNotReadyForDeletionMessage)
 	}
 
-	err := retry.WhenErrMessageContains(ctx, timeout, func() error {
+	err := retry.WhenErrMessageContains(ctx, timeout, func(ctx context.Context) error {
 		return deleteProject(ctx, &data, r.Client())
 	}, retryMessages...)
 
