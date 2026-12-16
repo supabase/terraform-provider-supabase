@@ -61,7 +61,7 @@ func TestWhenErrMessageContains(t *testing.T) {
 		},
 		"returns last error after timeout": {
 			results: []error{errTransient},
-			timeout: 700 * time.Millisecond,
+			timeout: 1200 * time.Millisecond,
 			wantErr: errTransient,
 		},
 	}
@@ -127,7 +127,7 @@ func TestWhenErrMessageContains_deadlineCancelsCallInFlight(t *testing.T) {
 
 	var calls atomic.Int32
 	inFlightDone := make(chan struct{})
-	err := WhenErrMessageContains(t.Context(), 700*time.Millisecond, func(ctx context.Context) error {
+	err := WhenErrMessageContains(t.Context(), 1200*time.Millisecond, func(ctx context.Context) error {
 		if calls.Add(1) == 1 {
 			return errTransient
 		}

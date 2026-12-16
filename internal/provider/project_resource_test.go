@@ -233,7 +233,7 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 		},
 		"timeout while still not ready": {
 			forceDestroy: true,
-			timeout:      "700ms",
+			timeout:      "1200ms",
 			deletes:      []reply{{http.StatusBadRequest, notReady}},
 			repeatLast:   true,
 			wantErr:      "Project not ready for deletion",
