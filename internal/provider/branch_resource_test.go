@@ -43,6 +43,13 @@ func testAccBranchLiveVariables(organizationID, projectName, gitBranch string, p
 	}
 }
 
+// testAccGitBranch returns a git branch name with a random suffix. Tests that create branches run at
+// the same time in different projects, and creating branches with the same name at once failed with
+// 409 "Failed to insert preview branch".
+func testAccGitBranch(prefix string) string {
+	return prefix + "-" + testAccUniqueSuffix()
+}
+
 func TestAccBranchResource_basic(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
@@ -52,7 +59,7 @@ func TestAccBranchResource_basic(t *testing.T) {
 	projectResourceName := "supabase_project.test"
 	resourceName := "supabase_branch.test"
 	projectName := acctest.RandomName()
-	gitBranch := "develop"
+	gitBranch := testAccGitBranch("develop")
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
@@ -120,6 +127,8 @@ func TestAccBranchResource_update(t *testing.T) {
 
 	resourceName := "supabase_branch.test"
 	projectName := acctest.RandomName()
+	gitBranch := testAccGitBranch("develop")
+	updatedGitBranch := testAccGitBranch("feature")
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
@@ -127,21 +136,21 @@ func TestAccBranchResource_update(t *testing.T) {
 			// Create
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/Branch/basic/"),
-				ConfigVariables: testAccBranchLiveVariables(organizationID, projectName, "develop", false),
+				ConfigVariables: testAccBranchLiveVariables(organizationID, projectName, gitBranch, false),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("git_branch"), knownvalue.StringExact("develop")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("git_branch"), knownvalue.StringExact(gitBranch)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("persistent"), knownvalue.Bool(false)),
 				},
 			},
 			// Update git_branch
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/Branch/basic/"),
-				ConfigVariables: testAccBranchLiveVariables(organizationID, projectName, "feature", false),
+				ConfigVariables: testAccBranchLiveVariables(organizationID, projectName, updatedGitBranch, false),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -149,28 +158,28 @@ func TestAccBranchResource_update(t *testing.T) {
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("git_branch"), knownvalue.StringExact("feature")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("git_branch"), knownvalue.StringExact(updatedGitBranch)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("persistent"), knownvalue.Bool(false)),
 				},
 			},
 			// Update persistent
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/Branch/basic/"),
-				ConfigVariables: testAccBranchLiveVariables(organizationID, projectName, "feature", true),
+				ConfigVariables: testAccBranchLiveVariables(organizationID, projectName, updatedGitBranch, true),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("git_branch"), knownvalue.StringExact("feature")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("git_branch"), knownvalue.StringExact(updatedGitBranch)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("persistent"), knownvalue.Bool(true)),
 				},
 			},
 			// ImportState testing
 			{
 				ConfigDirectory:   config.StaticDirectory("test-fixtures/Branch/basic/"),
-				ConfigVariables:   testAccBranchLiveVariables(organizationID, projectName, "feature", true),
+				ConfigVariables:   testAccBranchLiveVariables(organizationID, projectName, updatedGitBranch, true),
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
@@ -188,7 +197,7 @@ func TestAccBranchResource_deletedOutOfBand(t *testing.T) {
 	}
 
 	resourceName := "supabase_branch.test"
-	vars := testAccBranchLiveVariables(organizationID, acctest.RandomName(), "develop", false)
+	vars := testAccBranchLiveVariables(organizationID, acctest.RandomName(), testAccGitBranch("develop"), false)
 	var branchID string
 
 	resource.ParallelTest(t, resource.TestCase{
