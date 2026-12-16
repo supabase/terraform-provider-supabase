@@ -14,6 +14,15 @@ func TestClientWithoutToken(t *testing.T) {
 	}
 }
 
+func TestClientWithWhitespaceEndpoint(t *testing.T) {
+	t.Setenv("SUPABASE_ACCESS_TOKEN", "test-token")
+	t.Setenv("SUPABASE_API_ENDPOINT", "  ")
+
+	if _, err := Client(); err == nil {
+		t.Fatal("expected an error for a SUPABASE_API_ENDPOINT that is only whitespace")
+	}
+}
+
 // TestClientUsesEnvironment checks that the client calls SUPABASE_API_ENDPOINT with SUPABASE_ACCESS_TOKEN.
 func TestClientUsesEnvironment(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

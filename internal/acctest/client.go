@@ -22,8 +22,14 @@ func Client() (*api.ClientWithResponses, error) {
 		return nil, errors.New("SUPABASE_ACCESS_TOKEN must be set to call the API from tests or sweepers")
 	}
 
-	endpoint := strings.TrimSpace(os.Getenv("SUPABASE_API_ENDPOINT"))
+	// Like the provider, use the default endpoint when SUPABASE_API_ENDPOINT is unset or empty, and reject one that
+	// is only whitespace, so a test never sends the token to an endpoint the provider would refuse.
+	rawEndpoint := os.Getenv("SUPABASE_API_ENDPOINT")
+	endpoint := strings.TrimSpace(rawEndpoint)
 	if endpoint == "" {
+		if rawEndpoint != "" {
+			return nil, errors.New("SUPABASE_API_ENDPOINT cannot be only whitespace")
+		}
 		endpoint = client.DefaultAPIEndpoint
 	}
 
