@@ -178,19 +178,24 @@ func (r *edgeFunctionSecretsResource) ValidateConfig(ctx context.Context, req re
 		return
 	}
 
-	var models []SecretModel
-	resp.Diagnostics.Append(secrets.ElementsAs(ctx, &models, false)...)
+	// Read the elements as objects, because a whole secret can be unknown.
+	var objects []types.Object
+	resp.Diagnostics.Append(secrets.ElementsAs(ctx, &objects, false)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	// Maps each name seen so far to whether its duplicate was already reported.
-	reported := make(map[string]bool, len(models))
-	for _, m := range models {
-		if m.Name.IsNull() || m.Name.IsUnknown() {
+	reported := make(map[string]bool, len(objects))
+	for _, object := range objects {
+		if object.IsNull() || object.IsUnknown() {
 			continue
 		}
-		name := m.Name.ValueString()
+		nameAttr, ok := object.Attributes()["name"].(types.String)
+		if !ok || nameAttr.IsNull() || nameAttr.IsUnknown() {
+			continue
+		}
+		name := nameAttr.ValueString()
 		done, seen := reported[name]
 		if seen && !done {
 			resp.Diagnostics.AddAttributeError(

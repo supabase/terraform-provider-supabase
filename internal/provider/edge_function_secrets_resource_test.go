@@ -1037,6 +1037,13 @@ func TestEdgeFunctionSecretsResource_ValidateConfig(t *testing.T) {
 		"unknown names are skipped": {
 			secrets: tftypes.NewValue(secretsType, []tftypes.Value{secret(tftypes.UnknownValue, "1"), secret(tftypes.UnknownValue, "2")}),
 		},
+		"unknown secret object": {
+			secrets: tftypes.NewValue(secretsType, []tftypes.Value{tftypes.NewValue(secretType, tftypes.UnknownValue), secret("A", "1")}),
+		},
+		"unknown secret object next to a duplicate": {
+			secrets: tftypes.NewValue(secretsType, []tftypes.Value{tftypes.NewValue(secretType, tftypes.UnknownValue), secret("API_KEY", "first-value"), secret("API_KEY", "second-value")}),
+			wantErr: true,
+		},
 		"unknown secrets": {
 			secrets: tftypes.NewValue(secretsType, tftypes.UnknownValue),
 		},
