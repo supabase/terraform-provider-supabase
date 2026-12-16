@@ -95,6 +95,7 @@ Follow `third_party_auth_resource.go`:
 - Use sets for unique, unordered values.
 - Import IDs are `<project_ref>/<id>`. Parse with `strings.SplitN(req.ID, "/", 2)`, reject empty parts with an "Invalid Import ID" error, and document the format in `examples/resources/supabase_<name>/import.sh` matching the other resources. `ImportState` only sets the IDs; Terraform calls `Read` afterwards, which fills in the rest and reports an object that doesn't exist.
 - Don't repeat checks the config validators already make in `Create` or the request builders.
+- In validators, plan modifiers and `ModifyPlan`, read configuration and plan values into the framework types (`types.String`, `types.Set`, `types.Object` and so on) and check `IsUnknown()` and `IsNull()` before using them. A value that comes from another resource is unknown at plan time, and converting an unknown value into a plain Go type (`string`, or a struct of plain fields) fails with a `Value Conversion Error`. The same goes for an unknown object inside a set or list: read the elements with `ElementsAs` into `[]types.Object` and skip the unknown and null ones. The framework rejects an unknown object first when its nested attributes are `Required`, so this only comes up when they aren't.
 - Offer `timeouts` only for operations that poll (`waitFor*` helpers), and pass the timeout into those helpers. Several waits in one operation share one deadline.
 
 ## Errors
