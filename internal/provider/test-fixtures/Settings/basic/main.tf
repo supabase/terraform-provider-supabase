@@ -4,6 +4,7 @@ resource "supabase_settings" "test" {
   api      = var.api == null ? null : jsonencode(var.api)
   auth     = var.auth == null ? null : jsonencode(var.auth)
   database = var.database == null ? null : jsonencode(var.database)
+  network  = var.network == null ? null : jsonencode(var.network)
   storage  = var.storage == null ? null : jsonencode(var.storage)
 
   ssl_enforcement = var.ssl_enforcement
@@ -36,6 +37,11 @@ variable "auth" {
 }
 
 variable "database" {
+  type    = any
+  default = null
+}
+
+variable "network" {
   type    = any
   default = null
 }

@@ -165,7 +165,7 @@ Also:
 
 - Conventional Commits: `type(scope): description`, scope is the resource or area, such as `fix(settings): keep pooler settings on import`. `!` after the scope marks a breaking change. PRs are squash merged, so the PR title becomes the commit on `main`.
 - PR description: link the issue, explain what changed and why, and note anything the reviewer should check by hand.
-- Copilot reviews every PR automatically. Address each finding with a fix or a reply explaining why it doesn't apply.
+- CodeRabbit reviews every PR automatically once it's out of draft. Address each finding with a fix or a reply explaining why it doesn't apply.
 
 ## Security
 

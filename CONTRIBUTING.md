@@ -190,7 +190,7 @@ When a page needs a section the generator can't produce, such as notes on how a 
 
 Every pull request is reviewed by the project maintainers or the wider Supabase SDK group, and needs an approval from one of them before it merges. You don't need to tag anyone, because GitHub requests reviewers automatically from [`CODEOWNERS`](.github/CODEOWNERS).
 
-GitHub Copilot also reviews each pull request automatically. Its findings are often useful but not always right, so reply to each one, either with a fix or with a short note on why it doesn't apply. Maintainers read those threads during review.
+CodeRabbit also reviews each pull request automatically once it's out of draft. Its findings are often useful but not always right, so reply to each one, either with a fix or with a short note on why it doesn't apply. Maintainers read those threads during review.
 
 If this is your first contribution to the repository, GitHub may wait for a maintainer to approve your CI run before it starts. That's a standard GitHub safeguard for new contributors.
 
@@ -248,6 +248,6 @@ make changelog
 
 and choose a kind (`NOTES`, `FEATURES`, `ENHANCEMENTS` or `BUG FIXES`), write a short description, and enter the PR number. Prefix the description with the affected object where relevant, for example `resource/supabase_settings: Keep read-only storage keys out of state`. Commit the generated file with your PR.
 
-Pull requests that need no entry (dependency bumps, CI or test-only changes) can carry the `skip-changelog` label.
+Pull requests that need no entry (dependency bumps, CI, test-only or docs-only changes) can carry the `skip-changelog` label. A docs-only change touches only docs, examples, templates and description strings in Go, not how the provider behaves.
 
 Maintainers fold the entries into `CHANGELOG.md` when they cut a release, as described in [RELEASING.md](RELEASING.md).

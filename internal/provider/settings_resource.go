@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
+	"maps"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"slices"
 	"sort"
@@ -32,9 +33,10 @@ import (
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
-	_ resource.Resource                = &settingsResource{}
-	_ resource.ResourceWithImportState = &settingsResource{}
-	_ resource.ResourceWithModifyPlan  = &settingsResource{}
+	_ resource.Resource                   = &settingsResource{}
+	_ resource.ResourceWithImportState    = &settingsResource{}
+	_ resource.ResourceWithModifyPlan     = &settingsResource{}
+	_ resource.ResourceWithValidateConfig = &settingsResource{}
 )
 
 // Backend returns this 400 body fragment for unsupported projects.
@@ -97,28 +99,29 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 			"database": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "Database settings as [serialised JSON](https://api.supabase.com/api/v1#/projects%20config/updateConfig)",
+				MarkdownDescription: "Database settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/database)",
 				Optional:            true,
 			},
 			"pooler": schema.StringAttribute{
-				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "Pooler settings as serialised JSON",
-				Optional:            true,
+				CustomType: jsontypes.NormalizedType{},
+				MarkdownDescription: "Pooler settings as serialised JSON.\n\n" +
+					"~> This attribute currently has no effect. The provider does not read or write pooler settings, so changing it changes nothing on the project.",
+				Optional: true,
 			},
 			"network": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "Network settings as serialised JSON",
+				MarkdownDescription: "Network settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/projects/GET/v1/projects/{ref}/network-restrictions)",
 				Optional:            true,
 			},
 			"storage": schema.StringAttribute{
 				CustomType: jsontypes.NormalizedType{},
-				MarkdownDescription: "Storage settings as serialised JSON.\n\n" +
+				MarkdownDescription: "Storage settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/storage).\n\n" +
 					"~> `migrationVersion`, `capabilities` and `databasePoolMode` are read-only and managed by Supabase. They are never written to state and setting them has no effect.",
 				Optional: true,
 			},
 			"auth": schema.StringAttribute{
 				CustomType: jsontypes.NormalizedType{},
-				MarkdownDescription: "Auth settings as [serialised JSON](https://api.supabase.com/api/v1#/projects%20config/updateV1AuthConfig).\n\n" +
+				MarkdownDescription: "Auth settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/auth).\n\n" +
 					"~> Several fields are returned as a hash by the API rather than plaintext. The provider preserves these fields from prior state, so out-of-band changes will not appear in `terraform plan`.\n\n" +
 					"Affected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_secret`, " +
 					"`security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, " +
@@ -130,11 +133,11 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 			"api": schema.StringAttribute{
 				CustomType:          jsontypes.NormalizedType{},
-				MarkdownDescription: "API settings as [serialised JSON](https://api.supabase.com/api/v1#/services/updatePostgRESTConfig)",
+				MarkdownDescription: "API settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/rest/PATCH/v1/projects/{ref}/postgrest)",
 				Optional:            true,
 			},
 			"ssl_enforcement": schema.BoolAttribute{
-				MarkdownDescription: "Enforce SSL on all database connections. See the [SSL enforcement API](https://api.supabase.com/api/v1#tag/database/put/v1/projects/%7Bref%7D/ssl-enforcement).",
+				MarkdownDescription: "Enforce SSL on all database connections. See the [SSL enforcement API](https://api.supabase.com/api/v1#tag/database/put/v1/projects/{ref}/ssl-enforcement/tag/database/GET/v1/projects/{ref}/ssl-enforcement).",
 				Optional:            true,
 			},
 			"id": schema.StringAttribute{
@@ -146,6 +149,97 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			},
 		},
 	}
+}
+
+// ValidateConfig checks network at plan time: restrictions must be a list, and
+// each entry must be a network the API accepts, listed once.
+func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var network jsontypes.Normalized
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("network"), &network)...)
+	if resp.Diagnostics.HasError() || network.IsNull() || network.IsUnknown() {
+		return
+	}
+	if !json.Valid([]byte(network.ValueString())) {
+		return
+	}
+
+	var cfg NetworkConfig
+	if err := json.Unmarshal([]byte(network.ValueString()), &cfg); err != nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("network"),
+			"Invalid Network Restrictions",
+			fmt.Sprintf("network must be a JSON object with a restrictions list: %s", err),
+		)
+		return
+	}
+	if cfg.Restrictions == nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("network"),
+			"Invalid Network Restrictions",
+			"network.restrictions must be set to a list of CIDRs; use [] to block all connections.",
+		)
+		return
+	}
+
+	// Duplicates are checked with cidrNetwork, as refresh compares networks, so
+	// that two spellings of one network can't cause a change on every plan.
+	seen := make(map[string]string, len(cfg.Restrictions))
+	for _, cidr := range cfg.Restrictions {
+		problem := checkRestrictionCIDR(cidr)
+		if problem == "" {
+			network := cidrNetwork(cidr)
+			if first, dup := seen[network]; dup {
+				problem = fmt.Sprintf("network.restrictions entries %q and %q are the same network. Remove one of them.", first, cidr)
+			} else {
+				seen[network] = cidr
+			}
+		}
+		if problem != "" {
+			resp.Diagnostics.AddAttributeError(path.Root("network"), "Invalid Network Restrictions", problem)
+		}
+	}
+}
+
+// checkRestrictionCIDR parses one network.restrictions entry and returns a
+// description of the problem when the API would reject it.
+func checkRestrictionCIDR(cidr string) string {
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		// This also rejects leading zeros, which the API accepts in places but
+		// removes when it stores the network, so the config would never match.
+		return invalidCIDRMessage(cidr, err)
+	}
+	// The API rejects IPv4-mapped IPv6 networks (::ffff:0:0/96).
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		return fmt.Sprintf("network.restrictions entry %q is an IPv4-mapped IPv6 network; use %s.", cidr, suggestedPrefix(prefix))
+	}
+	// The API requires the address to be the first in the network.
+	if prefix.Masked() != prefix {
+		return fmt.Sprintf("network.restrictions entry %q has host bits set; use %s.", cidr, suggestedPrefix(prefix))
+	}
+	// The API rejects IPv6 addresses written with an embedded IPv4 part.
+	if prefix.Addr().Is6() && strings.Contains(cidr, ".") {
+		return fmt.Sprintf("network.restrictions entry %q writes an IPv6 address with an IPv4 part; use %s.", cidr, suggestedPrefix(prefix))
+	}
+	return ""
+}
+
+// invalidCIDRMessage describes an entry that netip.ParsePrefix rejected, with
+// the reason it gave.
+func invalidCIDRMessage(cidr string, err error) string {
+	// Drop the "netip.ParsePrefix(...): " that starts the error, since it
+	// repeats the entry. If Go changes that wording, the whole error is kept.
+	reason, _ := strings.CutPrefix(err.Error(), fmt.Sprintf("netip.ParsePrefix(%q): ", cidr))
+	return fmt.Sprintf("network.restrictions entry %q is not a valid CIDR (%s). Use a network in CIDR notation, such as 203.0.113.0/24.", cidr, reason)
+}
+
+// suggestedPrefix returns the form of prefix that the API accepts: the IPv4
+// network for an IPv4-mapped one, with the host bits cleared.
+func suggestedPrefix(prefix netip.Prefix) netip.Prefix {
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	return prefix.Masked()
 }
 
 // ModifyPlan warns when read-only storage keys are set in configuration, since
@@ -1000,19 +1094,66 @@ func readNetworkConfig(ctx context.Context, state *SettingsResourceModel, client
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	var network NetworkConfig
-	if v4 := httpResp.JSON200.Config.DbAllowedCidrs; v4 != nil {
-		network.Restrictions = append(network.Restrictions, *v4...)
-	}
-	if v6 := httpResp.JSON200.Config.DbAllowedCidrsV6; v6 != nil {
-		network.Restrictions = append(network.Restrictions, *v6...)
-	}
-
-	if state.Network, err = parseConfig(state.Network, network); err != nil {
+	if state.Network, err = parseNetworkConfig(state.Network, httpResp.JSON200); err != nil {
 		msg := fmt.Sprintf("Unable to read network settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 	return nil
+}
+
+// parseNetworkConfig reconstructs network settings from the API response while
+// preserving the existing restriction order when the CIDR set is unchanged.
+func parseNetworkConfig(field jsontypes.Normalized, resp *api.NetworkRestrictionsResponse) (jsontypes.Normalized, error) {
+	network := NetworkConfig{
+		Restrictions: []string{},
+	}
+	if resp != nil {
+		if v4 := resp.Config.DbAllowedCidrs; v4 != nil {
+			network.Restrictions = append(network.Restrictions, *v4...)
+		}
+		if v6 := resp.Config.DbAllowedCidrsV6; v6 != nil {
+			network.Restrictions = append(network.Restrictions, *v6...)
+		}
+	}
+	// Never-applied projects return empty CIDR lists with a non-applied status
+	// (and allow all IPs). Return null so a configured restrictions = []
+	// still plans and sends the block-all update instead of looking in sync.
+	if len(network.Restrictions) == 0 && (resp == nil || resp.Status != api.NetworkRestrictionsResponseStatusApplied) {
+		return jsontypes.NewNormalizedNull(), nil
+	}
+
+	var current NetworkConfig
+	if !field.IsNull() && !field.IsUnknown() {
+		if diags := field.Unmarshal(&current); !diags.HasError() && current.Restrictions != nil && equalCIDRSets(current.Restrictions, network.Restrictions) {
+			network.Restrictions = current.Restrictions
+		}
+	}
+
+	return parseConfig(field, network)
+}
+
+func equalCIDRSets(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return maps.Equal(cidrSet(a), cidrSet(b))
+}
+
+func cidrSet(cidrs []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(cidrs))
+	for _, cidr := range cidrs {
+		set[cidrNetwork(cidr)] = struct{}{}
+	}
+	return set
+}
+
+// cidrNetwork returns the network that cidr names, so that different spellings
+// of one network compare equal. An entry that doesn't parse is its own network.
+func cidrNetwork(cidr string) string {
+	if prefix, err := netip.ParsePrefix(cidr); err == nil {
+		return prefix.Masked().String()
+	}
+	return cidr
 }
 
 func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
@@ -1025,17 +1166,13 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		DbAllowedCidrs:   &[]string{},
 		DbAllowedCidrsV6: &[]string{},
 	}
+	// ValidateConfig has already checked every CIDR; parse only to split them by IP version.
 	for _, cidr := range network.Restrictions {
-		ip, _, err := net.ParseCIDR(cidr)
+		prefix, err := netip.ParsePrefix(cidr)
 		if err != nil {
-			msg := fmt.Sprintf("Invalid CIDR provided for network restrictions: %s", err)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+			return diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("network"), "Invalid Network Restrictions", invalidCIDRMessage(cidr, err))}
 		}
-		if ip.IsPrivate() {
-			msg := fmt.Sprintf("Private IP provided for network restrictions: %s", cidr)
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-		}
-		if ip.To4() != nil {
+		if prefix.Addr().Is4() {
 			*body.DbAllowedCidrs = append(*body.DbAllowedCidrs, cidr)
 		} else {
 			*body.DbAllowedCidrsV6 = append(*body.DbAllowedCidrsV6, cidr)
@@ -1052,7 +1189,13 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	if plan.Network, err = parseConfig(plan.Network, network); err != nil {
+	if httpResp.JSON201.Status == api.NetworkRestrictionsResponseStatusApplied {
+		plan.Network, err = parseNetworkConfig(plan.Network, httpResp.JSON201)
+	} else {
+		// Preserve the planned value while an accepted apply is still pending.
+		plan.Network, err = parseConfig(plan.Network, network)
+	}
+	if err != nil {
 		msg := fmt.Sprintf("Unable to update network settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
