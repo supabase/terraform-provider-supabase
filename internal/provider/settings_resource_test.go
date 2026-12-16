@@ -151,12 +151,37 @@ func testAccSettingsImportStateID(projectResource string) resource.ImportStateId
 	}
 }
 
-func TestAccSettingsResource_basic(t *testing.T) {
+// TestAccSettingsResource_live runs the live settings tests. Each one creates its own project,
+// because settings are project-wide.
+//
+// The tests run one at a time, as subtests, because they behaved inconsistently when they ran
+// in parallel with each other. The parent test calls t.Parallel(), so the sequence takes one
+// parallel slot and runs alongside the other resources' tests rather than before them, as
+// top-level serial tests would. Add new live settings tests here.
+func TestAccSettingsResource_live(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
 		t.Skip("Organization ID not set")
 	}
+	t.Parallel()
 
+	for _, tc := range []struct {
+		name string
+		test func(*testing.T, string)
+	}{
+		{"basic", testAccSettingsResourceBasic},
+		{"update", testAccSettingsResourceUpdate},
+		{"smtpPass", testAccSettingsResourceSmtpPass},
+		{"apple", testAccSettingsResourceApple},
+		{"database", testAccSettingsResourceDatabase},
+		{"ssl", testAccSettingsResourceSsl},
+		{"network", testAccSettingsResourceNetwork},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.test(t, organizationID) })
+	}
+}
+
+func testAccSettingsResourceBasic(t *testing.T, organizationID string) {
 	projectResourceName := "supabase_project.test"
 	resourceName := "supabase_settings.test"
 	projectName := acctest.RandomName()
@@ -170,8 +195,6 @@ func TestAccSettingsResource_basic(t *testing.T) {
 		"api": api, "auth": auth, "database": database, "storage": storage,
 	})
 
-	// Uses resource.Test instead of resource.ParallelTest until we resolve the inconsistent
-	// behavior when this resource is tested in parallel.
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
@@ -296,12 +319,7 @@ func testAccDeleteProject(t *testing.T, projectRef string) {
 	t.Fatalf("project %s was not fully deleted %s after the delete request, last check got %s", projectRef, timeout, last)
 }
 
-func TestAccSettingsResource_update(t *testing.T) {
-	organizationID := os.Getenv("ORGANIZATION_ID")
-	if organizationID == "" {
-		t.Skip("Organization ID not set")
-	}
-
+func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
 	resourceName := "supabase_settings.test"
 	projectName := acctest.RandomName()
 
@@ -328,8 +346,6 @@ func TestAccSettingsResource_update(t *testing.T) {
 		}
 	}
 
-	// Uses resource.Test instead of resource.ParallelTest until we resolve the inconsistent
-	// behavior when this resource is tested in parallel.
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
@@ -374,12 +390,7 @@ func TestAccSettingsResource_update(t *testing.T) {
 	})
 }
 
-func TestAccSettingsResource_smtpPass(t *testing.T) {
-	organizationID := os.Getenv("ORGANIZATION_ID")
-	if organizationID == "" {
-		t.Skip("Organization ID not set")
-	}
-
+func testAccSettingsResourceSmtpPass(t *testing.T, organizationID string) {
 	resourceName := "supabase_settings.test"
 	vars := testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{
 		"auth": {
@@ -392,8 +403,6 @@ func TestAccSettingsResource_smtpPass(t *testing.T) {
 		},
 	})
 
-	// Uses resource.Test instead of resource.ParallelTest until we resolve the inconsistent
-	// behavior when this resource is tested in parallel.
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
@@ -418,12 +427,7 @@ func TestAccSettingsResource_smtpPass(t *testing.T) {
 	})
 }
 
-func TestAccSettingsResource_apple(t *testing.T) {
-	organizationID := os.Getenv("ORGANIZATION_ID")
-	if organizationID == "" {
-		t.Skip("Organization ID not set")
-	}
-
+func testAccSettingsResourceApple(t *testing.T, organizationID string) {
 	resourceName := "supabase_settings.test"
 	auth := map[string]any{
 		"site_url":                             "http://localhost:3000",
@@ -433,8 +437,6 @@ func TestAccSettingsResource_apple(t *testing.T) {
 		"external_apple_email_optional":        false,
 	}
 
-	// Uses resource.Test instead of resource.ParallelTest until we resolve the inconsistent
-	// behavior when this resource is tested in parallel.
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
@@ -450,12 +452,7 @@ func TestAccSettingsResource_apple(t *testing.T) {
 	})
 }
 
-func TestAccSettingsResource_database(t *testing.T) {
-	organizationID := os.Getenv("ORGANIZATION_ID")
-	if organizationID == "" {
-		t.Skip("Organization ID not set")
-	}
-
+func testAccSettingsResourceDatabase(t *testing.T, organizationID string) {
 	resourceName := "supabase_settings.test"
 	database := map[string]any{
 		"log_connections":    true,
@@ -463,8 +460,6 @@ func TestAccSettingsResource_database(t *testing.T) {
 		"statement_timeout":  "10s",
 	}
 
-	// Uses resource.Test instead of resource.ParallelTest until we resolve the inconsistent
-	// behavior when this resource is tested in parallel.
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
@@ -480,12 +475,7 @@ func TestAccSettingsResource_database(t *testing.T) {
 	})
 }
 
-func TestAccSettingsResource_ssl(t *testing.T) {
-	organizationID := os.Getenv("ORGANIZATION_ID")
-	if organizationID == "" {
-		t.Skip("Organization ID not set")
-	}
-
+func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
 	resourceName := "supabase_settings.test"
 	projectName := acctest.RandomName()
 	withSSL := func(enabled bool) config.Variables {
@@ -494,8 +484,6 @@ func TestAccSettingsResource_ssl(t *testing.T) {
 		return vars
 	}
 
-	// Uses resource.Test instead of resource.ParallelTest until we resolve the inconsistent
-	// behavior when this resource is tested in parallel.
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
@@ -535,19 +523,12 @@ func TestAccSettingsResource_ssl(t *testing.T) {
 	})
 }
 
-func TestAccSettingsResource_network(t *testing.T) {
-	organizationID := os.Getenv("ORGANIZATION_ID")
-	if organizationID == "" {
-		t.Skip("Organization ID not set")
-	}
-
+func testAccSettingsResourceNetwork(t *testing.T, organizationID string) {
 	resourceName := "supabase_settings.test"
 	projectName := acctest.RandomName()
 	empty := map[string]any{"restrictions": []string{}}
 	mixed := map[string]any{"restrictions": []string{"2001:db8::/48", "203.0.113.1/32"}}
 
-	// Uses resource.Test instead of resource.ParallelTest until we resolve the inconsistent
-	// behavior when this resource is tested in parallel.
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
