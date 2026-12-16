@@ -3,9 +3,12 @@ package provider
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/textproto"
 	"os"
 	"path/filepath"
@@ -82,7 +85,7 @@ func testAccEdgeFunctionSlug() string {
 // basic and update create their own project. On the shared project, update failed when it ran with the other tests:
 // after its first update the API reported version 3, not 2. It passed when run alone, so the project's history,
 // probably the functions the import tests deploy and delete first, changes the version the API reports.
-func testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint string, name *string) config.Variables {
+func testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint string, name *string, verifyJwt *bool) config.Variables {
 	vars := config.Variables{
 		"organization_id": config.StringVariable(organizationID),
 		"project_name":    config.StringVariable(projectName),
@@ -92,10 +95,13 @@ func testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypo
 	if name != nil {
 		vars["name"] = config.StringVariable(*name)
 	}
+	if verifyJwt != nil {
+		vars["verify_jwt"] = config.BoolVariable(*verifyJwt)
+	}
 	return vars
 }
 
-func testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint string, name *string) config.Variables {
+func testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint string, name *string, verifyJwt *bool) config.Variables {
 	vars := config.Variables{
 		"project_ref": config.StringVariable(projectRef),
 		"slug":        config.StringVariable(slug),
@@ -103,6 +109,9 @@ func testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint string, nam
 	}
 	if name != nil {
 		vars["name"] = config.StringVariable(*name)
+	}
+	if verifyJwt != nil {
+		vars["verify_jwt"] = config.BoolVariable(*verifyJwt)
 	}
 	return vars
 }
@@ -134,7 +143,7 @@ func TestAccEdgeFunctionResource_basic(t *testing.T) {
 			// Create and Read testing
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -153,6 +162,8 @@ func TestAccEdgeFunctionResource_basic(t *testing.T) {
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("entrypoint"), knownvalue.StringExact(entrypoint)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("import_map"), knownvalue.Null()),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("static_files"), knownvalue.Null()),
+					// verify_jwt takes the API default when not specified
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(true)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(1)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("checksum"), knownvalue.NotNull()),
@@ -177,6 +188,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 	slug := testAccEdgeFunctionSlug()
 	entrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Hello"));`)
 	updatedEntrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Updated"));`)
+	anotherEntrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Again"));`)
 	updatedName := "Renamed function"
 
 	resource.ParallelTest(t, resource.TestCase{
@@ -185,7 +197,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			// Create
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -198,7 +210,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			// Update entrypoint (new source deploys a new version)
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, nil),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -213,7 +225,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			// Update name
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -222,6 +234,58 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("slug"), knownvalue.StringExact(slug)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("name"), knownvalue.StringExact(updatedName)),
+				},
+			},
+			// Disable JWT verification (deploys a new version)
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, new(false)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(false)),
+				},
+			},
+			// Removing the argument keeps the current setting
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, nil),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(false)),
+				},
+			},
+			// Removing the argument while the source changes still redeploys with false.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, anotherEntrypoint, &updatedName, nil),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(false)),
+				},
+			},
+			// Re-enable JWT verification
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, new(true)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(true)),
 				},
 			},
 		},
@@ -265,7 +329,8 @@ func TestAccEdgeFunctionResource_import(t *testing.T) {
 	entrypointContent := `Deno.serve((req) => new Response("Hello from import"));`
 	entrypoint := writeTestEntrypoint(t, entrypointContent)
 	fixture := testAccEdgeFunctionFixtureDir(t)
-	vars := testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint, nil)
+	// A non-default verify_jwt checks that import reads it back from the API.
+	vars := testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint, nil, new(false))
 
 	// chdir to a temp directory so downloaded files don't pollute the repo
 	t.Chdir(t.TempDir())
@@ -325,7 +390,7 @@ func TestAccEdgeFunctionResource_importWithExistingFiles(t *testing.T) {
 	originalContent := "// original content - must not be overwritten"
 	entrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Downloaded"));`)
 	fixture := testAccEdgeFunctionFixtureDir(t)
-	vars := testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint, nil)
+	vars := testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint, nil, nil)
 
 	t.Chdir(t.TempDir())
 
@@ -409,6 +474,7 @@ resource "supabase_edge_function" "fallback" {
 `, testProjectRef, functionSlug, entrypointPath)
 
 	createdAt := int64(1234567890)
+	verifyJwt := true
 	updatedAt := int64(1234567890)
 
 	gock.New(defaultApiEndpoint).
@@ -419,6 +485,7 @@ resource "supabase_edge_function" "fallback" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.DeployFunctionResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: &createdAt,
 			UpdatedAt: &updatedAt,
@@ -432,6 +499,7 @@ resource "supabase_edge_function" "fallback" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.FunctionSlugResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
 			UpdatedAt: 1234567890,
@@ -445,6 +513,7 @@ resource "supabase_edge_function" "fallback" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.FunctionSlugResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
 			UpdatedAt: 1234567890,
@@ -458,6 +527,7 @@ resource "supabase_edge_function" "fallback" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.FunctionSlugResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
 			UpdatedAt: 1234567890,
@@ -476,6 +546,7 @@ resource "supabase_edge_function" "fallback" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.FunctionSlugResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
 			UpdatedAt: 1234567890,
@@ -585,6 +656,7 @@ resource "supabase_edge_function" "dotdot" {
 `, testProjectRef, functionSlug, entrypointPath)
 
 	createdAt := int64(1234567890)
+	verifyJwt := true
 	updatedAt := int64(1234567890)
 
 	gock.New(defaultApiEndpoint).
@@ -595,6 +667,7 @@ resource "supabase_edge_function" "dotdot" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.DeployFunctionResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: &createdAt,
 			UpdatedAt: &updatedAt,
@@ -608,6 +681,7 @@ resource "supabase_edge_function" "dotdot" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.FunctionSlugResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
 			UpdatedAt: 1234567890,
@@ -621,6 +695,7 @@ resource "supabase_edge_function" "dotdot" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.FunctionSlugResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
 			UpdatedAt: 1234567890,
@@ -634,6 +709,7 @@ resource "supabase_edge_function" "dotdot" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.FunctionSlugResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
 			UpdatedAt: 1234567890,
@@ -651,6 +727,7 @@ resource "supabase_edge_function" "dotdot" {
 			Slug:      functionSlug,
 			Name:      functionSlug,
 			Status:    api.FunctionSlugResponseStatusACTIVE,
+			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
 			UpdatedAt: 1234567890,
@@ -707,7 +784,7 @@ func TestAccEdgeFunctionResource_generatedInputs(t *testing.T) {
 	slug := testAccEdgeFunctionSlug()
 
 	variables := func(importMapPath string) config.Variables {
-		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil)
+		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil, nil)
 		vars["import_map"] = config.StringVariable(importMapPath)
 		vars["static_file"] = config.StringVariable(staticFile)
 		return vars
@@ -847,4 +924,158 @@ func TestLocalChecksumPlanModifier(t *testing.T) {
 			t.Fatal("adding an import map should change the checksum")
 		}
 	})
+}
+
+func TestDeployEdgeFunction_VerifyJwt(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		planned  types.Bool
+		wantSent any // nil means verify_jwt is left out of the metadata.
+		response string
+		want     types.Bool
+	}{
+		"enabled": {
+			planned:  types.BoolValue(true),
+			wantSent: true,
+			response: `,"verify_jwt":true`,
+			want:     types.BoolValue(true),
+		},
+		"disabled": {
+			planned:  types.BoolValue(false),
+			wantSent: false,
+			response: `,"verify_jwt":false`,
+			want:     types.BoolValue(false),
+		},
+		"unset uses the API default": {
+			planned:  types.BoolUnknown(),
+			response: `,"verify_jwt":true`,
+			want:     types.BoolValue(true),
+		},
+		"unset and missing from response": {
+			planned: types.BoolUnknown(),
+			want:    types.BoolNull(),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != deployFunctionApiPath {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				var meta map[string]any
+				mr, err := r.MultipartReader()
+				if err != nil {
+					t.Errorf("read multipart body: %v", err)
+				}
+				for mr != nil {
+					part, err := mr.NextPart()
+					if err != nil {
+						if !errors.Is(err, io.EOF) {
+							t.Errorf("read multipart part: %v", err)
+						}
+						break
+					}
+					if part.FormName() == "metadata" {
+						if err := json.NewDecoder(part).Decode(&meta); err != nil {
+							t.Errorf("decode metadata: %v", err)
+						}
+					}
+				}
+				if got := meta["verify_jwt"]; got != tc.wantSent {
+					t.Errorf("metadata verify_jwt = %v, want %v", got, tc.wantSent)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","slug":"%s","name":"%s","status":"ACTIVE","version":1%s}`,
+					testThirdPartyAuthUUID, functionSlug, functionSlug, tc.response)
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			data := EdgeFunctionResourceModel{
+				ProjectRef:  types.StringValue(testProjectRef),
+				Slug:        types.StringValue(functionSlug),
+				Entrypoint:  types.StringValue(writeTestEntrypoint(t, `Deno.serve((req) => new Response("Hello"));`)),
+				ImportMap:   types.StringNull(),
+				StaticFiles: types.ListNull(types.StringType),
+				VerifyJwt:   tc.planned,
+			}
+			if diags := deployEdgeFunction(t.Context(), &data, client); diags.HasError() {
+				t.Fatalf("deployEdgeFunction: %v", diags)
+			}
+			if !data.VerifyJwt.Equal(tc.want) {
+				t.Errorf("verify_jwt = %v, want %v", data.VerifyJwt, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadEdgeFunction_VerifyJwt(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		response string
+		prior    types.Bool
+		want     types.Bool
+	}{
+		"disabled in API": {
+			response: `,"verify_jwt":false`,
+			prior:    types.BoolValue(true),
+			want:     types.BoolValue(false),
+		},
+		"enabled in API": {
+			response: `,"verify_jwt":true`,
+			prior:    types.BoolValue(false),
+			want:     types.BoolValue(true),
+		},
+		"missing from response keeps prior value": {
+			prior: types.BoolValue(false),
+			want:  types.BoolValue(false),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != functionApiPath {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"id":"%s","slug":"%s","name":"%s","status":"ACTIVE","version":1,"created_at":1,"updated_at":1%s}`,
+					testThirdPartyAuthUUID, functionSlug, functionSlug, tc.response)
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			data := EdgeFunctionResourceModel{
+				ProjectRef: types.StringValue(testProjectRef),
+				Slug:       types.StringValue(functionSlug),
+				VerifyJwt:  tc.prior,
+			}
+			found, diags := readEdgeFunction(t.Context(), &data, client)
+			if diags.HasError() {
+				t.Fatalf("readEdgeFunction: %v", diags)
+			}
+			if !found {
+				t.Fatal("expected the function to be found")
+			}
+			if !data.VerifyJwt.Equal(tc.want) {
+				t.Errorf("verify_jwt = %v, want %v", data.VerifyJwt, tc.want)
+			}
+		})
+	}
 }

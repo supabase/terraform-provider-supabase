@@ -3,6 +3,7 @@ resource "supabase_edge_function" "test" {
   slug        = var.slug
   name        = var.name
   entrypoint  = var.entrypoint
+  verify_jwt  = var.verify_jwt
 }
 
 variable "project_ref" {
@@ -15,6 +16,10 @@ variable "slug" {
 }
 
 variable "name" {
+  default = null
+}
+
+variable "verify_jwt" {
   default = null
 }
 
