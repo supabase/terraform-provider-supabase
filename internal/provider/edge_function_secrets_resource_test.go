@@ -5,8 +5,12 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	testresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -996,4 +1000,80 @@ func TestAccEdgeFunctionSecretsResource_example(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestEdgeFunctionSecretsResource_ValidateConfig(t *testing.T) {
+	t.Parallel()
+
+	r := &edgeFunctionSecretsResource{}
+	s := testResourceSchema(t, r)
+	secretType := tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"name":  tftypes.String,
+		"value": tftypes.String,
+	}}
+	secretsType := tftypes.Set{ElementType: secretType}
+	secret := func(name, value any) tftypes.Value {
+		return tftypes.NewValue(secretType, map[string]tftypes.Value{
+			"name":  tftypes.NewValue(tftypes.String, name),
+			"value": tftypes.NewValue(tftypes.String, value),
+		})
+	}
+
+	tests := map[string]struct {
+		secrets tftypes.Value
+		wantErr bool
+	}{
+		"distinct names": {
+			secrets: tftypes.NewValue(secretsType, []tftypes.Value{secret("A", "1"), secret("B", "2")}),
+		},
+		"duplicate names with different values": {
+			secrets: tftypes.NewValue(secretsType, []tftypes.Value{secret("API_KEY", "first-value"), secret("API_KEY", "second-value")}),
+			wantErr: true,
+		},
+		"duplicate names with an unknown value": {
+			secrets: tftypes.NewValue(secretsType, []tftypes.Value{secret("API_KEY", "first-value"), secret("API_KEY", tftypes.UnknownValue)}),
+			wantErr: true,
+		},
+		"unknown names are skipped": {
+			secrets: tftypes.NewValue(secretsType, []tftypes.Value{secret(tftypes.UnknownValue, "1"), secret(tftypes.UnknownValue, "2")}),
+		},
+		"unknown secret object": {
+			secrets: tftypes.NewValue(secretsType, []tftypes.Value{tftypes.NewValue(secretType, tftypes.UnknownValue), secret("A", "1")}),
+		},
+		"unknown secret object next to a duplicate": {
+			secrets: tftypes.NewValue(secretsType, []tftypes.Value{tftypes.NewValue(secretType, tftypes.UnknownValue), secret("API_KEY", "first-value"), secret("API_KEY", "second-value")}),
+			wantErr: true,
+		},
+		"unknown secrets": {
+			secrets: tftypes.NewValue(secretsType, tftypes.UnknownValue),
+		},
+		"null secrets": {
+			secrets: tftypes.NewValue(secretsType, nil),
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			raw := testObjectValue(t, s, map[string]string{"project_ref": testProjectRef})
+			var vals map[string]tftypes.Value
+			if err := raw.As(&vals); err != nil {
+				t.Fatal(err)
+			}
+			vals["secrets"] = tc.secrets
+			req := fwresource.ValidateConfigRequest{Config: tfsdk.Config{Schema: s, Raw: tftypes.NewValue(raw.Type(), vals)}}
+			resp := &fwresource.ValidateConfigResponse{}
+			r.ValidateConfig(t.Context(), req, resp)
+
+			if resp.Diagnostics.HasError() != tc.wantErr {
+				t.Fatalf("want error %v, got %v", tc.wantErr, resp.Diagnostics)
+			}
+			for _, d := range resp.Diagnostics {
+				text := d.Summary() + d.Detail()
+				if !strings.Contains(text, "API_KEY") || strings.Contains(text, "first-value") || strings.Contains(text, "second-value") {
+					t.Errorf("diagnostic must name the secret and not leak values: %s", text)
+				}
+			}
+		})
+	}
 }
