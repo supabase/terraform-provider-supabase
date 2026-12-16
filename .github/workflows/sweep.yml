@@ -44,3 +44,21 @@ jobs:
           organization-id: ${{ secrets.ORGANIZATION_ID }}
           api-endpoint: ${{ secrets.SUPABASE_API_ENDPOINT }}
           min-age: ${{ inputs.min-age || '4h' }}
+
+  # The scheduled run has nobody watching it, so a failed sweep would leave test projects behind
+  # unnoticed. A manual run does not alert: the person who started it watches it.
+  notify-failure:
+    name: Notify Slack on failure
+    needs: sweep
+    if: ${{ always() && github.event_name == 'schedule' && needs.sweep.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/notify-slack
+        with:
+          webhook: ${{ secrets.SLACK_CLIENT_LIBS_WEBHOOK }}
+          title: Test project sweep failed
+          message: Leftover acc-test projects may still be in the test organization. The run log shows which deletes failed.

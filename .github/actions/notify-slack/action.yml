@@ -1,0 +1,72 @@
+# Posts a failure alert to Slack through an incoming webhook. Run it from a job that has checked out
+# the repository. It builds the payload with jq, so a quote or newline in any value cannot break the
+# JSON. Without a webhook it does nothing, so a missing secret never turns an alert into a failure.
+name: Notify Slack
+description: Post a workflow failure alert to Slack.
+
+inputs:
+  webhook:
+    description: Slack incoming webhook URL.
+    required: false
+  title:
+    description: Headline of the alert, for example "Nightly tests failed".
+    required: true
+  message:
+    description: One or two sentences on what failed and what it means.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Post to Slack
+      shell: bash
+      env:
+        SLACK_WEBHOOK: ${{ inputs.webhook }}
+        TITLE: ${{ inputs.title }}
+        MESSAGE: ${{ inputs.message }}
+        REPO: ${{ github.repository }}
+        WORKFLOW: ${{ github.workflow }}
+        REF_NAME: ${{ github.ref_name }}
+        EVENT_NAME: ${{ github.event_name }}
+        SERVER_URL: ${{ github.server_url }}
+        RUN_ID: ${{ github.run_id }}
+        SHA: ${{ github.sha }}
+      run: |
+        if [ -z "$SLACK_WEBHOOK" ]; then
+          echo "::notice::No Slack webhook is configured, so no alert was sent."
+          exit 0
+        fi
+        run_url="$SERVER_URL/$REPO/actions/runs/$RUN_ID"
+        # The fields are plain text, so a branch name cannot add Slack markup.
+        payload=$(jq -n \
+          --arg title "$TITLE" \
+          --arg message "$MESSAGE" \
+          --arg repo "$REPO" \
+          --arg workflow "$WORKFLOW" \
+          --arg ref "$REF_NAME" \
+          --arg event "$EVENT_NAME" \
+          --arg sha "$SHA" \
+          --arg run_url "$run_url" \
+          --arg commit_url "$SERVER_URL/$REPO/commit/$SHA" \
+          '{
+            text: "❌ \($title) in \($repo)",
+            blocks: ([
+              {type: "header", text: {type: "plain_text", text: "❌ \($title)", emoji: true}}
+            ] + (if $message == "" then [] else [
+              {type: "section", text: {type: "plain_text", text: $message}}
+            ] end) + [
+              {type: "section", fields: [
+                {type: "plain_text", text: "Repository: \($repo)"},
+                {type: "plain_text", text: "Workflow: \($workflow)"},
+                {type: "plain_text", text: "Ref: \($ref)"},
+                {type: "plain_text", text: "Event: \($event)"}
+              ]},
+              {type: "actions", elements: [
+                {type: "button", text: {type: "plain_text", text: "View Run"}, url: $run_url},
+                {type: "button", text: {type: "plain_text", text: "View Commit"}, url: $commit_url}
+              ]},
+              {type: "context", elements: [{type: "mrkdwn", text: "Commit: \($sha)"}]}
+            ])
+          }')
+        curl --proto '=https' -sf -X POST -H 'Content-type: application/json' --data "$payload" "$SLACK_WEBHOOK"
