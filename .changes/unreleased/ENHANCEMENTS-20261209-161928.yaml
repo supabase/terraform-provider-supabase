@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: 'resource/supabase_edge_function: Add verify_jwt argument'
+time: 2026-12-09T16:19:28.227326149+01:00
+custom:
+    PR: "487"
