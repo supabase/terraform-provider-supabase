@@ -24,7 +24,7 @@ func TestAccBranchDataSource(t *testing.T) {
 	projectResourceName := "supabase_project.test"
 	resourceName := "supabase_branch.test"
 	dataSourceName := "data.supabase_branch.test"
-	gitBranch := "develop"
+	gitBranch := testAccGitBranch("develop")
 
 	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,

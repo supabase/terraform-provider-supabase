@@ -4,8 +4,8 @@ default: help
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "\033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-# Maximum number of tests to run at once. Override it with, for example, make testacc PARALLEL=7.
-PARALLEL ?= 3
+# Maximum number of tests to run at once. Override it with, for example, make testacc PARALLEL=3.
+PARALLEL ?= 8
 
 .PHONY: build
 build: ## Build the provider
@@ -21,10 +21,10 @@ install: ## Install the provider into your Go bin directory, for Terraform dev_o
 # TESTARGS so the shell doesn't read it as a pipe, for example:
 #   make testacc TESTARGS='-run="TestAccBranchResource_|TestAccApiKeyResource_"'
 .PHONY: test
-test: ## Run all non-integration tests verbosely (set PARALLEL to change how many run at once, default 3)
+test: ## Run all non-integration tests verbosely (set PARALLEL to change how many run at once, default 8)
 	go test ./... -count=1 -v -parallel $(PARALLEL) $(TESTARGS)
 .PHONY: testacc
-testacc: ## Run all provider integration tests verbosely (set PARALLEL to change how many run at once, default 3)
+testacc: ## Run all provider integration tests verbosely (set PARALLEL to change how many run at once, default 8)
 	TF_ACC=1 go test ./internal/provider/... -v -parallel $(PARALLEL) $(TESTARGS) -timeout 120m
 
 # Unlike the other test targets, this talks to the real Management API and

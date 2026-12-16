@@ -75,14 +75,37 @@ func mockMultipartBodyResponse(t *testing.T, projectRef, slug, entrypointPath st
 		Body(&buf)
 }
 
-const testAccEdgeFunctionSlug = "test-function"
+// testAccEdgeFunctionSlug returns a function slug with a random suffix, so tests that deploy functions to the shared
+// project don't use the same slug.
+func testAccEdgeFunctionSlug() string {
+	return "test-function-" + testAccUniqueSuffix()
+}
 
-func testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint string, name *string, verifyJwt *bool) config.Variables {
+// testAccEdgeFunctionLiveVariables returns the variables of the test-fixtures/EdgeFunction/own_project configuration.
+// basic and update create their own project. On the shared project, update failed when it ran with the other tests:
+// after its first update the API reported version 3, not 2. It passed when run alone, so the project's history,
+// probably the functions the import tests deploy and delete first, changes the version the API reports.
+func testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint string, name *string, verifyJwt *bool) config.Variables {
 	vars := config.Variables{
 		"organization_id": config.StringVariable(organizationID),
 		"project_name":    config.StringVariable(projectName),
-		"slug":            config.StringVariable(testAccEdgeFunctionSlug),
+		"slug":            config.StringVariable(slug),
 		"entrypoint":      config.StringVariable(entrypoint),
+	}
+	if name != nil {
+		vars["name"] = config.StringVariable(*name)
+	}
+	if verifyJwt != nil {
+		vars["verify_jwt"] = config.BoolVariable(*verifyJwt)
+	}
+	return vars
+}
+
+func testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint string, name *string, verifyJwt *bool) config.Variables {
+	vars := config.Variables{
+		"project_ref": config.StringVariable(projectRef),
+		"slug":        config.StringVariable(slug),
+		"entrypoint":  config.StringVariable(entrypoint),
 	}
 	if name != nil {
 		vars["name"] = config.StringVariable(*name)
@@ -111,7 +134,7 @@ func TestAccEdgeFunctionResource_basic(t *testing.T) {
 	projectResourceName := "supabase_project.test"
 	resourceName := "supabase_edge_function.test"
 	projectName := acctest.RandomName()
-	slug := testAccEdgeFunctionSlug
+	slug := testAccEdgeFunctionSlug()
 	entrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Hello"));`)
 
 	resource.ParallelTest(t, resource.TestCase{
@@ -119,8 +142,8 @@ func TestAccEdgeFunctionResource_basic(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create and Read testing
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -162,7 +185,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 
 	resourceName := "supabase_edge_function.test"
 	projectName := acctest.RandomName()
-	slug := testAccEdgeFunctionSlug
+	slug := testAccEdgeFunctionSlug()
 	entrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Hello"));`)
 	updatedEntrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Updated"));`)
 	anotherEntrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Again"));`)
@@ -173,8 +196,8 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
@@ -186,8 +209,8 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			},
 			// Update entrypoint (new source deploys a new version)
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, nil, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, nil, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -201,8 +224,8 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			},
 			// Update name
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -215,8 +238,8 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			},
 			// Disable JWT verification (deploys a new version)
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName, new(false)),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, new(false)),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -228,8 +251,8 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			},
 			// Removing the argument keeps the current setting
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionNoop),
@@ -241,8 +264,8 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			},
 			// Removing the argument while the source changes still redeploys with false.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, anotherEntrypoint, &updatedName, nil),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, anotherEntrypoint, &updatedName, nil),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -254,8 +277,8 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 			},
 			// Re-enable JWT verification
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/basic/"),
-				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, updatedEntrypoint, &updatedName, new(true)),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, new(true)),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -281,17 +304,14 @@ func testAccEdgeFunctionFixtureDir(t *testing.T) config.TestStepConfigFunc {
 	return config.StaticDirectory(dir)
 }
 
-func testAccEdgeFunctionImportStateID(projectResource, functionResource string) resource.ImportStateIdFunc {
+// testAccEdgeFunctionImportStateID returns the import ID of a function, made of projectRef and the function's slug.
+func testAccEdgeFunctionImportStateID(projectRef, functionResource string) resource.ImportStateIdFunc {
 	return func(s *terraform.State) (string, error) {
-		project, ok := s.RootModule().Resources[projectResource]
-		if !ok {
-			return "", fmt.Errorf("resource %s not found in state", projectResource)
-		}
 		fn, ok := s.RootModule().Resources[functionResource]
 		if !ok {
 			return "", fmt.Errorf("resource %s not found in state", functionResource)
 		}
-		return fmt.Sprintf("%s/%s", project.Primary.ID, fn.Primary.Attributes["slug"]), nil
+		return fmt.Sprintf("%s/%s", projectRef, fn.Primary.Attributes["slug"]), nil
 	}
 }
 
@@ -301,14 +321,16 @@ func TestAccEdgeFunctionResource_import(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
-	projectResourceName := "supabase_project.test"
+	// The test changes the working directory with t.Chdir, so it can't run in parallel. It still uses the shared
+	// project.
 	resourceName := "supabase_edge_function.test"
-	slug := testAccEdgeFunctionSlug
+	projectRef := testAccSharedProject(t, organizationID)
+	slug := testAccEdgeFunctionSlug()
 	entrypointContent := `Deno.serve((req) => new Response("Hello from import"));`
 	entrypoint := writeTestEntrypoint(t, entrypointContent)
 	fixture := testAccEdgeFunctionFixtureDir(t)
 	// A non-default verify_jwt checks that import reads it back from the API.
-	vars := testAccEdgeFunctionLiveVariables(organizationID, acctest.RandomName(), entrypoint, nil, new(false))
+	vars := testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint, nil, new(false))
 
 	// chdir to a temp directory so downloaded files don't pollute the repo
 	t.Chdir(t.TempDir())
@@ -328,7 +350,7 @@ func TestAccEdgeFunctionResource_import(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateIdFunc:       testAccEdgeFunctionImportStateID(projectResourceName, resourceName),
+				ImportStateIdFunc:       testAccEdgeFunctionImportStateID(projectRef, resourceName),
 				ImportStateVerifyIgnore: []string{"entrypoint", "import_map", "static_files", "local_checksum"},
 				ImportStateCheck: func(states []*terraform.InstanceState) error {
 					if len(states) != 1 {
@@ -360,13 +382,15 @@ func TestAccEdgeFunctionResource_importWithExistingFiles(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
-	projectResourceName := "supabase_project.test"
+	// The test changes the working directory with t.Chdir, so it can't run in parallel. It still uses the shared
+	// project.
 	resourceName := "supabase_edge_function.test"
-	slug := testAccEdgeFunctionSlug
+	projectRef := testAccSharedProject(t, organizationID)
+	slug := testAccEdgeFunctionSlug()
 	originalContent := "// original content - must not be overwritten"
 	entrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Downloaded"));`)
 	fixture := testAccEdgeFunctionFixtureDir(t)
-	vars := testAccEdgeFunctionLiveVariables(organizationID, acctest.RandomName(), entrypoint, nil, nil)
+	vars := testAccEdgeFunctionSharedVariables(projectRef, slug, entrypoint, nil, nil)
 
 	t.Chdir(t.TempDir())
 
@@ -392,7 +416,7 @@ func TestAccEdgeFunctionResource_importWithExistingFiles(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateIdFunc:       testAccEdgeFunctionImportStateID(projectResourceName, resourceName),
+				ImportStateIdFunc:       testAccEdgeFunctionImportStateID(projectRef, resourceName),
 				ImportStateVerifyIgnore: []string{"entrypoint", "import_map", "static_files", "local_checksum"},
 				ImportStateCheck: func(states []*terraform.InstanceState) error {
 					if len(states) != 1 {
@@ -757,9 +781,10 @@ func TestAccEdgeFunctionResource_generatedInputs(t *testing.T) {
 	importMap := write("deno.json", `{"imports":{}}`)
 	updatedImportMap := write("deno-updated.json", `{"imports":{"std/":"https://deno.land/std@0.224.0/"}}`)
 	staticFile := write("data.json", `{"greeting":"hello"}`)
+	slug := testAccEdgeFunctionSlug()
 
 	variables := func(importMapPath string) config.Variables {
-		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, entrypoint, nil, nil)
+		vars := testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, entrypoint, nil, nil)
 		vars["import_map"] = config.StringVariable(importMapPath)
 		vars["static_file"] = config.StringVariable(staticFile)
 		return vars

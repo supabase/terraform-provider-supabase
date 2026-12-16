@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -70,26 +71,26 @@ func testAccThirdPartyAuthCustomJWKS(t *testing.T) map[string]any {
 	}
 }
 
-func testAccThirdPartyAuthLiveVariables(organizationID, projectName string, extra config.Variables) config.Variables {
+// thirdPartyAuthSharedProjectMu runs the live third-party auth tests one at a time. They share a project, and the API
+// allows only one integration per URL in a project, so two tests registering the same issuer at once would collide.
+var thirdPartyAuthSharedProjectMu sync.Mutex
+
+func testAccThirdPartyAuthSharedVariables(projectRef string, extra config.Variables) config.Variables {
 	vars := config.Variables{
-		"organization_id": config.StringVariable(organizationID),
-		"project_name":    config.StringVariable(projectName),
+		"project_ref": config.StringVariable(projectRef),
 	}
 	maps.Copy(vars, extra)
 	return vars
 }
 
-func testAccThirdPartyAuthImportStateID(projectResource, resourceName string) resource.ImportStateIdFunc {
+// testAccThirdPartyAuthImportStateID returns the import ID of an integration, made of projectRef and its ID.
+func testAccThirdPartyAuthImportStateID(projectRef, resourceName string) resource.ImportStateIdFunc {
 	return func(s *terraform.State) (string, error) {
-		project, ok := s.RootModule().Resources[projectResource]
-		if !ok {
-			return "", fmt.Errorf("resource %s not found in state", projectResource)
-		}
 		res, ok := s.RootModule().Resources[resourceName]
 		if !ok {
 			return "", fmt.Errorf("resource %s not found in state", resourceName)
 		}
-		return fmt.Sprintf("%s/%s", project.Primary.ID, res.Primary.ID), nil
+		return fmt.Sprintf("%s/%s", projectRef, res.Primary.ID), nil
 	}
 }
 
@@ -99,14 +100,18 @@ func TestAccThirdPartyAuthResource_basic(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
-	projectResourceName := "supabase_project.test"
+	t.Parallel()
 	resourceName := "supabase_third_party_auth.test"
-	vars := testAccThirdPartyAuthLiveVariables(organizationID, acctest.RandomName(), config.Variables{
+	projectRef := testAccSharedProject(t, organizationID)
+	thirdPartyAuthSharedProjectMu.Lock()
+	defer thirdPartyAuthSharedProjectMu.Unlock()
+	vars := testAccThirdPartyAuthSharedVariables(projectRef, config.Variables{
 		"oidc_issuer_url": config.StringVariable(thirdPartyAuthOIDCIssuer),
 	})
-	var projectRef, integrationID string
+	var integrationID string
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// Create the integration and check every attribute.
@@ -118,7 +123,7 @@ func TestAccThirdPartyAuthResource_basic(t *testing.T) {
 					if !ok {
 						return fmt.Errorf("resource %s not found in state", resourceName)
 					}
-					projectRef, integrationID = rs.Primary.Attributes["project_ref"], rs.Primary.ID
+					integrationID = rs.Primary.ID
 					return nil
 				},
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -128,11 +133,7 @@ func TestAccThirdPartyAuthResource_basic(t *testing.T) {
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
-					statecheck.CompareValuePairs(
-						resourceName, tfjsonpath.New("project_ref"),
-						projectResourceName, tfjsonpath.New("id"),
-						compare.ValuesSame(),
-					),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("project_ref"), knownvalue.StringExact(projectRef)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("type"), knownvalue.StringExact(thirdPartyAuthAPIType)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("oidc_issuer_url"), knownvalue.StringExact(thirdPartyAuthOIDCIssuer)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("jwks_url"), knownvalue.Null()),
@@ -150,7 +151,7 @@ func TestAccThirdPartyAuthResource_basic(t *testing.T) {
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateVerify: true,
-				ImportStateIdFunc: testAccThirdPartyAuthImportStateID(projectResourceName, resourceName),
+				ImportStateIdFunc: testAccThirdPartyAuthImportStateID(projectRef, resourceName),
 			},
 			// Importing an integration that doesn't exist fails with a clear error.
 			{
@@ -158,21 +159,15 @@ func TestAccThirdPartyAuthResource_basic(t *testing.T) {
 				ConfigVariables: vars,
 				ResourceName:    resourceName,
 				ImportState:     true,
-				ImportStateIdFunc: func(s *terraform.State) (string, error) {
-					project, ok := s.RootModule().Resources[projectResourceName]
-					if !ok {
-						return "", fmt.Errorf("resource %s not found in state", projectResourceName)
-					}
-					return project.Primary.ID + "/" + uuid.NewString(), nil
-				},
-				ExpectError: regexp.MustCompile(`Cannot import non-existent remote object`),
+				ImportStateId:   projectRef + "/" + uuid.NewString(),
+				ExpectError:     regexp.MustCompile(`Cannot import non-existent remote object`),
 			},
 			// After the integration is deleted outside Terraform, Read removes it from state, so Terraform plans to
 			// create it again. The final destroy then deletes an integration that is already gone, which covers
 			// Delete treating a 404 as success.
 			{
 				PreConfig: func() {
-					client, err := sweeperClient()
+					client, err := acctest.Client()
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -204,14 +199,19 @@ func TestAccThirdPartyAuthResource_jwksURL(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
+	t.Parallel()
 	resourceName := "supabase_third_party_auth.test"
+	projectRef := testAccSharedProject(t, organizationID)
+	thirdPartyAuthSharedProjectMu.Lock()
+	defer thirdPartyAuthSharedProjectMu.Unlock()
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/ThirdPartyAuth/basic/"),
-				ConfigVariables: testAccThirdPartyAuthLiveVariables(organizationID, acctest.RandomName(), config.Variables{
+				ConfigVariables: testAccThirdPartyAuthSharedVariables(projectRef, config.Variables{
 					"jwks_url": config.StringVariable(thirdPartyAuthJWKSURL),
 				}),
 				ConfigStateChecks: []statecheck.StateCheck{
@@ -233,8 +233,11 @@ func TestAccThirdPartyAuthResource_customJWKS(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
+	t.Parallel()
 	resourceName := "supabase_third_party_auth.test"
-	projectName := acctest.RandomName()
+	projectRef := testAccSharedProject(t, organizationID)
+	thirdPartyAuthSharedProjectMu.Lock()
+	defer thirdPartyAuthSharedProjectMu.Unlock()
 
 	jwks := testAccThirdPartyAuthCustomJWKS(t)
 	pretty, err := json.MarshalIndent(jwks, "", "  ")
@@ -247,12 +250,13 @@ func TestAccThirdPartyAuthResource_customJWKS(t *testing.T) {
 	}
 	idUnchanged := statecheck.CompareValue(compare.ValuesSame())
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/ThirdPartyAuth/basic/"),
-				ConfigVariables: testAccThirdPartyAuthLiveVariables(organizationID, projectName, config.Variables{
+				ConfigVariables: testAccThirdPartyAuthSharedVariables(projectRef, config.Variables{
 					"custom_jwks": config.StringVariable(string(pretty)),
 				}),
 				ConfigStateChecks: []statecheck.StateCheck{
@@ -269,7 +273,7 @@ func TestAccThirdPartyAuthResource_customJWKS(t *testing.T) {
 			// Reformatting the same JWKS changes the string, so it updates in place, but it must not replace the resource.
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/ThirdPartyAuth/basic/"),
-				ConfigVariables: testAccThirdPartyAuthLiveVariables(organizationID, projectName, config.Variables{
+				ConfigVariables: testAccThirdPartyAuthSharedVariables(projectRef, config.Variables{
 					"custom_jwks": config.StringVariable(string(compact)),
 				}),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -292,14 +296,17 @@ func TestAccThirdPartyAuthResource_update(t *testing.T) {
 		t.Skip("Organization ID not set")
 	}
 
+	t.Parallel()
 	resourceName := "supabase_third_party_auth.test"
-	projectName := acctest.RandomName()
+	projectRef := testAccSharedProject(t, organizationID)
+	thirdPartyAuthSharedProjectMu.Lock()
+	defer thirdPartyAuthSharedProjectMu.Unlock()
 	idChanges := statecheck.CompareValue(compare.ValuesDiffer())
 
 	step := func(action plancheck.ResourceActionType, extra config.Variables, checks ...statecheck.StateCheck) resource.TestStep {
 		return resource.TestStep{
 			ConfigDirectory: config.StaticDirectory("test-fixtures/ThirdPartyAuth/basic/"),
-			ConfigVariables: testAccThirdPartyAuthLiveVariables(organizationID, projectName, extra),
+			ConfigVariables: testAccThirdPartyAuthSharedVariables(projectRef, extra),
 			ConfigPlanChecks: resource.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction(resourceName, action),
@@ -311,7 +318,8 @@ func TestAccThirdPartyAuthResource_update(t *testing.T) {
 		}
 	}
 
-	resource.ParallelTest(t, resource.TestCase{
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			step(plancheck.ResourceActionCreate,

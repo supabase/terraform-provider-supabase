@@ -32,7 +32,7 @@ func init() {
 func sweepProjects(_ string) error {
 	ctx := context.Background()
 
-	client, err := sweeperClient()
+	client, err := acctest.Client()
 	if err != nil {
 		return err
 	}
