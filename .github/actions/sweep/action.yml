@@ -1,0 +1,42 @@
+# Deletes leftover acceptance test projects. Run it from a job that has checked out the repository
+# and set up Go.
+#
+# With no min-age it deletes the projects that the tests of ACC_TEST_RUN_ID created (set it in the
+# job's env), or every acc-test project when ACC_TEST_RUN_ID is unset. With min-age it also leaves
+# alone any project newer than that, so a sweep of every run cannot delete the projects of a run that
+# is still going.
+name: Sweep acceptance test projects
+description: Delete leftover acceptance test projects from the test organization.
+
+inputs:
+  access-token:
+    description: Access token for the Management API.
+    required: false
+  organization-id:
+    description: Slug of the organization where tests create projects.
+    required: false
+  api-endpoint:
+    description: API endpoint for the sweeper. Defaults to https://api.supabase.com when empty.
+    required: false
+  min-age:
+    description: Only delete projects at least this old, as a Go duration such as 4h. Empty deletes projects of any age.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Sweep
+      shell: bash
+      env:
+        SUPABASE_ACCESS_TOKEN: ${{ inputs.access-token }}
+        ORGANIZATION_ID: ${{ inputs.organization-id }}
+        SUPABASE_API_ENDPOINT: ${{ inputs.api-endpoint }}
+        ACC_TEST_SWEEP_MIN_AGE: ${{ inputs.min-age }}
+      run: |
+        # Without these secrets the live tests skip, so there is nothing to delete.
+        if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$ORGANIZATION_ID" ]; then
+          echo "No live test credentials, so no projects to delete."
+          exit 0
+        fi
+        go test ./internal/provider -sweep=all -timeout 30m

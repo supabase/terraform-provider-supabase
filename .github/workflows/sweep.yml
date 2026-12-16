@@ -1,0 +1,46 @@
+# Deletes acceptance test projects that no run cleaned up, for example after a runner was lost or a
+# run was canceled before its own sweep step. It matches every acc-test project, whichever run made
+# it, but only those at least four hours old. A run is limited to 160 minutes, so an older project
+# cannot belong to a run that is still going, and this can run at any time without waiting for the
+# acceptance tests.
+name: Sweep
+
+on:
+  schedule:
+    # Every 12 hours.
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+    inputs:
+      min-age:
+        description: Only delete projects at least this old, as a Go duration. Keep it above 160m, the longest a run can take.
+        type: string
+        default: 4h
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    name: Sweep leftover projects
+    runs-on: ubuntu-latest
+    # go test -timeout 30m in the action, plus time to build the test binary.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ".go-version"
+          cache: true
+      - run: go mod download
+      - uses: ./.github/actions/sweep
+        with:
+          access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          organization-id: ${{ secrets.ORGANIZATION_ID }}
+          api-endpoint: ${{ secrets.SUPABASE_API_ENDPOINT }}
+          min-age: ${{ inputs.min-age || '4h' }}
