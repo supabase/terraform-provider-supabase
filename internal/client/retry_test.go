@@ -1,4 +1,4 @@
-package provider
+package client
 
 import (
 	"context"
@@ -22,7 +22,7 @@ func testRetryClient(t *testing.T, serverURL string) *api.Client {
 
 	client, err := api.NewClient(
 		serverURL,
-		api.WithHTTPClient(newRetryableClient(nil)),
+		api.WithHTTPClient(NewRetryableClient(nil)),
 		api.WithRequestEditorFn(func(ctx context.Context, req *http.Request) error {
 			req.Header.Set("Authorization", "Bearer test")
 			req.Header.Set("User-Agent", "TFProvider/test")
@@ -261,7 +261,7 @@ func TestRetry_RateLimitBudgetSpentReturns429(t *testing.T) {
 				Request:    req,
 			}, nil
 		})}
-		client, err := api.NewClient("http://api.test", api.WithHTTPClient(newRetryableClient(base)))
+		client, err := api.NewClient("http://api.test", api.WithHTTPClient(NewRetryableClient(base)))
 		if err != nil {
 			t.Fatalf("failed to create retry client: %v", err)
 		}
