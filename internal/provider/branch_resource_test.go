@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -382,6 +383,112 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 			defer mu.Unlock()
 			if detailRequests != len(tc.statuses) {
 				t.Errorf("branch detail requests = %d, want %d", detailRequests, len(tc.statuses))
+			}
+		})
+	}
+}
+
+func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
+	t.Parallel()
+
+	const insertFailed = `{"message":"Failed to insert preview branch"}`
+	tests := map[string]struct {
+		// createResponses are the status and body of successive POSTs that fail; the POST after them succeeds.
+		createResponses []string
+		// createTimeout sets timeouts.create when not empty.
+		createTimeout string
+		wantCreates   int
+		wantErr       string
+	}{
+		"succeeds after the API fails to insert the branch": {
+			createResponses: []string{insertFailed, insertFailed},
+			wantCreates:     3,
+		},
+		"does not retry another conflict": {
+			createResponses: []string{`{"message":"Branch already exists"}`},
+			wantCreates:     1,
+			wantErr:         `unable to create branch, got status 409: {"message":"Branch already exists"}`,
+		},
+		"stops retrying at timeouts.create": {
+			createResponses: slices.Repeat([]string{insertFailed}, 100),
+			createTimeout:   "2s",
+			wantErr:         "unable to create branch, got status 409: " + insertFailed,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var mu sync.Mutex
+			creates := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == branchesApiPath:
+					fmt.Fprintf(w, `[{"id":"%s","name":"main","is_default":true,"parent_project_ref":"%s","project_ref":"%s"}]`,
+						testThirdPartyAuthUUID, testProjectRef, testProjectRef)
+				case r.Method == http.MethodPost && r.URL.Path == branchesApiPath:
+					var body map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Errorf("decode POST body: %v", err)
+					}
+					if want := map[string]any{"branch_name": "develop", "git_branch": "develop"}; !maps.Equal(body, want) {
+						t.Errorf("POST body = %v, want %v", body, want)
+					}
+					creates++
+					if creates <= len(tc.createResponses) {
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(tc.createResponses[creates-1]))
+						return
+					}
+					w.WriteHeader(http.StatusCreated)
+					fmt.Fprintf(w, `{"id":"%s","name":"develop","git_branch":"develop","parent_project_ref":"%s","project_ref":"%s","persistent":false}`,
+						testBranchUUID, testProjectRef, testBranchRef)
+				case r.Method == http.MethodGet && r.URL.Path == branchApiPath:
+					fmt.Fprintf(w, `{"ref":"%s","db_host":"db.%s.supabase.co","db_port":5432,"db_user":"postgres","db_pass":"secret","jwt_secret":"jwt","postgres_version":"supabase-postgres-17.6.1.000","status":"%s"}`,
+						testBranchRef, testBranchRef, api.BranchDetailResponseStatusACTIVEHEALTHY)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			r := new(branchResource)
+			r.SetClient(client)
+			s := testResourceSchema(t, r)
+			req := fwresource.CreateRequest{
+				Plan: tfsdk.Plan{Schema: s, Raw: testBranchPlanValue(t, s, tc.createTimeout)},
+			}
+			resp := new(fwresource.CreateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(t.Context()), nil)}})
+			r.Create(t.Context(), req, resp)
+
+			if tc.wantErr != "" {
+				if !resp.Diagnostics.HasError() {
+					t.Fatalf("expected error containing %q", tc.wantErr)
+				}
+				if got := resp.Diagnostics.Errors()[0].Detail(); !strings.Contains(got, tc.wantErr) {
+					t.Errorf("error = %q, want it to contain %q", got, tc.wantErr)
+				}
+			} else if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected error: %v", resp.Diagnostics)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if tc.wantCreates > 0 && creates != tc.wantCreates {
+				t.Errorf("create requests = %d, want %d", creates, tc.wantCreates)
+			}
+			if tc.wantCreates == 0 && creates < 2 {
+				t.Errorf("create requests = %d, want at least 2", creates)
 			}
 		})
 	}
