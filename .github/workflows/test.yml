@@ -82,3 +82,23 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       ORGANIZATION_ID: ${{ secrets.ORGANIZATION_ID }}
       SUPABASE_API_ENDPOINT: ${{ secrets.SUPABASE_API_ENDPOINT }}
+
+  # Nobody watches the nightly run, so a failure would go unseen without an alert. Runs for pull
+  # requests and pushes do not alert, because the author sees those.
+  notify-nightly-failure:
+    name: Notify Slack on nightly failure
+    needs: [build, generate, test, testacc-main]
+    if: ${{ always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/notify-slack
+        with:
+          webhook: ${{ secrets.SLACK_CLIENT_LIBS_WEBHOOK }}
+          title: Nightly tests failed
+          message: >-
+            Results: build ${{ needs.build.result }}, generate ${{ needs.generate.result }},
+            unit tests ${{ needs.test.result }}, acceptance tests ${{ needs.testacc-main.result }}.
