@@ -39,3 +39,23 @@ jobs:
         with:
           sarif_file: govulncheck.sarif
           category: govulncheck
+
+  # Nobody watches the nightly run, so a new advisory would go unseen without an alert. Runs for
+  # pull requests and pushes do not alert, because the author sees those.
+  notify-failure:
+    name: Notify Slack on nightly failure
+    needs: govulncheck
+    if: ${{ always() && github.event_name == 'schedule' && needs.govulncheck.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/notify-slack
+        with:
+          webhook: ${{ secrets.SLACK_CLIENT_LIBS_WEBHOOK }}
+          title: Vulnerability check failed
+          message: govulncheck found a known vulnerability in the code or its dependencies, or could not run. The run log lists the advisories.
