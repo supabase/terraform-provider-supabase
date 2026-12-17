@@ -405,7 +405,9 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 		// wantCreates is the exact number of create requests, and minCreates the least, when set.
 		wantCreates int
 		minCreates  int
-		wantErr     string
+		// noCreate means the create request must not be sent at all.
+		noCreate bool
+		wantErr  string
 	}{
 		"succeeds after the API fails to insert the branch": {
 			createResponses: []string{insertFailed, insertFailed},
@@ -421,6 +423,12 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 			createTimeout:   "2s",
 			minCreates:      2,
 			wantErr:         "unable to create branch, got status 409: " + insertFailed,
+		},
+		"fails naming the create when the branch list uses up timeouts.create": {
+			createTimeout: "1s",
+			listDelay:     1500 * time.Millisecond,
+			noCreate:      true,
+			wantErr:       "unable to create branch, timeouts.create ran out before the create request could be sent",
 		},
 		"retries use only what is left of timeouts.create": {
 			createResponses: slices.Repeat([]string{insertFailed}, 100),
@@ -507,6 +515,9 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 			defer mu.Unlock()
 			if tc.wantCreates > 0 && creates != tc.wantCreates {
 				t.Errorf("create requests = %d, want %d", creates, tc.wantCreates)
+			}
+			if tc.noCreate && creates != 0 {
+				t.Errorf("create requests = %d, want none", creates)
 			}
 			if creates < tc.minCreates {
 				t.Errorf("create requests = %d, want at least %d", creates, tc.minCreates)

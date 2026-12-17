@@ -427,6 +427,11 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 		}
 	}
 	// 2. Create branch database
+	// With no time left the retry sends nothing and fails with a bare context error, so name the operation instead.
+	if time.Until(deadline) <= 0 {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error",
+			"unable to create branch, timeouts.create ran out before the create request could be sent")}
+	}
 	err = retry.WhenErrMessageContains(ctx, time.Until(deadline), func(ctx context.Context) error {
 		return createBranchDatabase(ctx, plan, client)
 	}, branchInsertFailedMessage)
