@@ -203,9 +203,9 @@ func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	// Retrying the create and waiting for the branch share one deadline.
+	// Creating the branch, retrying the create and waiting for the branch share one deadline.
 	deadline := time.Now().Add(createTimeout)
-	resp.Diagnostics.Append(createBranch(ctx, &data, r.Client(), createTimeout)...)
+	resp.Diagnostics.Append(createBranch(ctx, &data, r.Client(), deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -399,8 +399,8 @@ func setBranchDatabase(ctx context.Context, state *BranchResourceModel, branch *
 }
 
 // createBranch enables branching on the parent project if needed, then creates the branch. It retries the branch
-// create until timeout while the API reports branchInsertFailedMessage.
-func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses, timeout time.Duration) diag.Diagnostics {
+// create until deadline while the API reports branchInsertFailedMessage.
+func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses, deadline time.Time) diag.Diagnostics {
 	resp, err := client.V1ListAllBranchesWithResponse(ctx, plan.ParentProjectRef.ValueString())
 	if err != nil {
 		msg := fmt.Sprintf("Unable to enable branching, got error: %s", err)
@@ -427,7 +427,7 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 		}
 	}
 	// 2. Create branch database
-	err = retry.WhenErrMessageContains(ctx, timeout, func(ctx context.Context) error {
+	err = retry.WhenErrMessageContains(ctx, time.Until(deadline), func(ctx context.Context) error {
 		return createBranchDatabase(ctx, plan, client)
 	}, branchInsertFailedMessage)
 

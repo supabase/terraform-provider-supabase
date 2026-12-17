@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
@@ -397,8 +398,14 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 		createResponses []string
 		// createTimeout sets timeouts.create when not empty.
 		createTimeout string
-		wantCreates   int
-		wantErr       string
+		// listDelay delays the response to the branch list, which comes before the create.
+		listDelay time.Duration
+		// maxDuration, when set, is the longest Create may take.
+		maxDuration time.Duration
+		// wantCreates is the exact number of create requests, and minCreates the least, when set.
+		wantCreates int
+		minCreates  int
+		wantErr     string
 	}{
 		"succeeds after the API fails to insert the branch": {
 			createResponses: []string{insertFailed, insertFailed},
@@ -412,7 +419,16 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 		"stops retrying at timeouts.create": {
 			createResponses: slices.Repeat([]string{insertFailed}, 100),
 			createTimeout:   "2s",
+			minCreates:      2,
 			wantErr:         "unable to create branch, got status 409: " + insertFailed,
+		},
+		"retries use only what is left of timeouts.create": {
+			createResponses: slices.Repeat([]string{insertFailed}, 100),
+			createTimeout:   "2s",
+			listDelay:       1500 * time.Millisecond,
+			// Retrying for the full timeout after the branch list would take about 3.5s.
+			maxDuration: 3 * time.Second,
+			wantErr:     "unable to create branch, got status 409: " + insertFailed,
 		},
 	}
 
@@ -428,6 +444,7 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == branchesApiPath:
+					time.Sleep(tc.listDelay)
 					fmt.Fprintf(w, `[{"id":"%s","name":"main","is_default":true,"parent_project_ref":"%s","project_ref":"%s"}]`,
 						testThirdPartyAuthUUID, testProjectRef, testProjectRef)
 				case r.Method == http.MethodPost && r.URL.Path == branchesApiPath:
@@ -469,7 +486,11 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 				Plan: tfsdk.Plan{Schema: s, Raw: testBranchPlanValue(t, s, tc.createTimeout)},
 			}
 			resp := new(fwresource.CreateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(t.Context()), nil)}})
+			start := time.Now()
 			r.Create(t.Context(), req, resp)
+			if elapsed := time.Since(start); tc.maxDuration > 0 && elapsed > tc.maxDuration {
+				t.Errorf("Create took %s, want at most %s", elapsed, tc.maxDuration)
+			}
 
 			if tc.wantErr != "" {
 				if !resp.Diagnostics.HasError() {
@@ -487,8 +508,8 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 			if tc.wantCreates > 0 && creates != tc.wantCreates {
 				t.Errorf("create requests = %d, want %d", creates, tc.wantCreates)
 			}
-			if tc.wantCreates == 0 && creates < 2 {
-				t.Errorf("create requests = %d, want at least 2", creates)
+			if creates < tc.minCreates {
+				t.Errorf("create requests = %d, want at least %d", creates, tc.minCreates)
 			}
 		})
 	}
