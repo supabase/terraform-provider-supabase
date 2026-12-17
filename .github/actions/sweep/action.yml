@@ -39,4 +39,4 @@ runs:
           echo "No live test credentials, so no projects to delete."
           exit 0
         fi
-        go test ./internal/provider -sweep=all -sweep-allow-failures -timeout 30m
+        go test -v ./internal/provider -sweep=all -sweep-allow-failures -timeout 30m
