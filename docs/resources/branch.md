@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   Creates and manages a database branch of a Supabase project: a separate project with its own database, for development, testing or previews. See Branching https://supabase.com/docs/guides/deployment/branching.
   -> Plan requirements: Branching is available on the Pro plan and above. On a Free plan, creating a branch fails. See Supabase pricing https://supabase.com/pricing for details.
-  Creating a branch waits until its database is healthy. Set timeouts.create to change how long to wait (default 5m). The first branch you create for a project also turns branching on for it, which creates the project's default Production branch. Destroying a branch deletes its database.
+  Creating a branch waits until its database is healthy. Set timeouts.create to change how long to wait. The first branch you create for a project also turns branching on for it, which creates the project's default Production branch. Destroying a branch deletes its database.
   ~> Note: database.password and database.jwt_secret are stored in Terraform state in plaintext. See Sensitive data in state https://developer.hashicorp.com/terraform/language/state/sensitive-data.
 ---
 
@@ -15,7 +15,7 @@ Creates and manages a database branch of a Supabase project: a separate project 
 
 -> **Plan requirements:** Branching is available on the Pro plan and above. On a Free plan, creating a branch fails. See [Supabase pricing](https://supabase.com/pricing) for details.
 
-Creating a branch waits until its database is healthy. Set `timeouts.create` to change how long to wait (default `5m`). The first branch you create for a project also turns branching on for it, which creates the project's default `Production` branch. Destroying a branch deletes its database.
+Creating a branch waits until its database is healthy. Set `timeouts.create` to change how long to wait. The first branch you create for a project also turns branching on for it, which creates the project's default `Production` branch. Destroying a branch deletes its database.
 
 ~> **Note:** `database.password` and `database.jwt_secret` are stored in Terraform state in plaintext. See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).
 
@@ -73,7 +73,7 @@ resource "supabase_branch" "staging" {
 
 Optional:
 
-- `create` (String) Defaults to `5m`. How long to wait for the branch database to become healthy.
+- `create` (String) Defaults to `10m`. How long to wait for the branch database to become healthy.
 
 
 <a id="nestedatt--database"></a>
