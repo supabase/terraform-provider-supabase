@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -21,7 +22,13 @@ import (
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/retry"
 )
+
+// branchInsertFailedMessage is the API error text returned, with status 409, when a branch can't be created yet, as
+// happens shortly after the parent project is created or branching is enabled on it. No branch is created, so the
+// request is safe to send again.
+const branchInsertFailedMessage = "failed to insert preview branch"
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
@@ -196,7 +203,9 @@ func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(createBranch(ctx, &data, r.Client())...)
+	// Creating the branch, retrying the create and waiting for the branch share one deadline.
+	deadline := time.Now().Add(createTimeout)
+	resp.Diagnostics.Append(createBranch(ctx, &data, r.Client(), deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -209,7 +218,7 @@ func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	// The API returns the branch before its database is provisioned, so wait for it and keep the details of the
 	// healthy branch.
-	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)
+	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.Client(), time.Until(deadline))
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -389,7 +398,9 @@ func setBranchDatabase(ctx context.Context, state *BranchResourceModel, branch *
 	return nil
 }
 
-func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+// createBranch enables branching on the parent project if needed, then creates the branch. It retries the branch
+// create until deadline while the API reports branchInsertFailedMessage.
+func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses, deadline time.Time) diag.Diagnostics {
 	resp, err := client.V1ListAllBranchesWithResponse(ctx, plan.ParentProjectRef.ValueString())
 	if err != nil {
 		msg := fmt.Sprintf("Unable to enable branching, got error: %s", err)
@@ -416,6 +427,23 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 		}
 	}
 	// 2. Create branch database
+	// With no time left the retry sends nothing and fails with a bare context error, so name the operation instead.
+	if time.Until(deadline) <= 0 {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error",
+			"unable to create branch, timeouts.create ran out before the create request could be sent")}
+	}
+	err = retry.WhenErrMessageContains(ctx, time.Until(deadline), func(ctx context.Context) error {
+		return createBranchDatabase(ctx, plan, client)
+	}, branchInsertFailedMessage)
+
+	if err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	}
+	return nil
+}
+
+// createBranchDatabase creates the branch and sets its computed fields in plan.
+func createBranchDatabase(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses) error {
 	httpResp, err := client.V1CreateABranchWithResponse(ctx, plan.ParentProjectRef.ValueString(), api.CreateBranchBody{
 		BranchName: plan.GitBranch.ValueString(),
 		GitBranch:  plan.GitBranch.ValueStringPointer(),
@@ -423,14 +451,11 @@ func createBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 		Persistent: plan.Persistent.ValueBoolPointer(),
 	})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to create branch, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to create branch, got error: %w", err)
 	}
 	if httpResp.JSON201 == nil {
-		msg := fmt.Sprintf("Unable to create branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to create branch, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
-	// Update computed fields
 	plan.Id = types.StringValue(httpResp.JSON201.Id.String())
 	plan.Persistent = types.BoolValue(httpResp.JSON201.Persistent)
 	return nil

@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_branch: Retry creating the branch until the `create` timeout when the API reports `Failed to insert preview branch`, which happens shortly after the parent project is created or branching is enabled, instead of failing'
+time: 2026-12-17T10:00:00-05:00
+custom:
+    PR: "525"
