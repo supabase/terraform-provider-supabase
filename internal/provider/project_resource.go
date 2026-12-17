@@ -27,6 +27,7 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/retry"
+	"github.com/supabase/terraform-provider-supabase/internal/validators"
 )
 
 const (
@@ -154,8 +155,12 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Region where the project's database runs, for example `us-east-1`. " +
 					"See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. " +
+					"A code that isn't on that list, such as `us-east1`, fails at plan time. " +
 					"Changing it replaces the project: Terraform deletes the existing project, including its database, and creates a new one.",
 				Required: true,
+				Validators: []validator.String{
+					validators.Region(),
+				},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
