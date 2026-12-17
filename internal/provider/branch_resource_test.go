@@ -325,8 +325,7 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := new(branchResource)
-			r.SetClient(client)
+			r := newTestBranchResource(t, client)
 			s := testResourceSchema(t, r)
 			req := fwresource.CreateRequest{
 				Plan: tfsdk.Plan{Schema: s, Raw: testBranchPlanValue(t, s, tc.createTimeout)},
@@ -487,8 +486,7 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := new(branchResource)
-			r.SetClient(client)
+			r := newTestBranchResource(t, client)
 			s := testResourceSchema(t, r)
 			req := fwresource.CreateRequest{
 				Plan: tfsdk.Plan{Schema: s, Raw: testBranchPlanValue(t, s, tc.createTimeout)},
@@ -584,8 +582,7 @@ func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := new(branchResource)
-	r.SetClient(client)
+	r := newTestBranchResource(t, client)
 	s := testResourceSchema(t, r)
 	prior := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{
 		"id":                 testBranchUUID,
@@ -624,4 +621,16 @@ func TestAccBranchResource_example(t *testing.T) {
 			},
 		},
 	})
+}
+
+// newTestBranchResource builds the branch resource with its constructor, so it has its default timeouts, and points it
+// at client.
+func newTestBranchResource(t *testing.T, client *api.ClientWithResponses) *branchResource {
+	t.Helper()
+	r, ok := NewBranchResource().(*branchResource)
+	if !ok {
+		t.Fatalf("NewBranchResource returned %T, want *branchResource", NewBranchResource())
+	}
+	r.SetClient(client)
+	return r
 }

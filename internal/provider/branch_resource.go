@@ -39,12 +39,14 @@ var (
 func NewBranchResource() resource.Resource {
 	r := branchResource{}
 	r.SetName("branch")
+	r.SetDefaultCreateTimeout(time.Minute*10, "How long to wait for the branch database to become healthy.")
 	return &r
 }
 
 // branchResource defines the resource implementation.
 type branchResource struct {
 	framework.ResourceWithConfigure
+	framework.WithTimeouts
 }
 
 type BranchDatabaseModel struct {
@@ -88,17 +90,14 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 		MarkdownDescription: "Creates and manages a database branch of a Supabase project: a separate project with its own database, " +
 			"for development, testing or previews. See [Branching](https://supabase.com/docs/guides/deployment/branching).\n\n" +
 			"-> **Plan requirements:** Branching is available on the Pro plan and above. On a Free plan, creating a branch fails. See [Supabase pricing](https://supabase.com/pricing) for details.\n\n" +
-			"Creating a branch waits until its database is healthy. Set `timeouts.create` to change how long to wait (default `5m`). " +
+			"Creating a branch waits until its database is healthy. Set `timeouts.create` to change how long to wait. " +
 			"The first branch you create for a project also turns branching on for it, which creates the project's default `Production` branch. " +
 			"Destroying a branch deletes its database.\n\n" +
 			"~> **Note:** `database.password` and `database.jwt_secret` are stored in Terraform state in plaintext. " +
 			"See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).",
 
 		Blocks: map[string]schema.Block{
-			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create:            true,
-				CreateDescription: "Defaults to `5m`. How long to wait for the branch database to become healthy.",
-			}),
+			"timeouts": r.TimeoutsBlock(ctx),
 		},
 
 		Attributes: map[string]schema.Attribute{
@@ -197,7 +196,7 @@ func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	createTimeout, diags := data.Timeouts.Create(ctx, defaultWaitTimeout)
+	createTimeout, diags := r.CreateTimeout(ctx, data.Timeouts)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
