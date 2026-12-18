@@ -1,656 +1,406 @@
 package provider
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/supabase/cli/pkg/api"
-	"gopkg.in/h2non/gock.v1"
 )
 
-func TestWaitForProjectActive_TerminalState(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
+// roundTripFunc answers requests without a network, so a test can run on synctest's fake clock.
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-	gock.New(defaultApiEndpoint).
-		Get(projectApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
-			Id:             testProjectRef,
-			Name:           "Test Project",
-			OrganizationId: "test-org",
-			Region:         "us-east-1",
-			Status:         api.V1ProjectWithDatabaseResponseStatusINITFAILED,
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForProjectActive(t.Context(), testProjectRef, client, 5*time.Minute)
-
-	if !diags.HasError() {
-		t.Errorf("Expected error for terminal state, got success")
-	}
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
-func TestWaitForProjectActive_BranchRefFallsBackToBranchesEndpoint(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	// Branch refs are not returned by the projects endpoint.
-	gock.New(defaultApiEndpoint).
-		Get(branchProjectApiPath).
-		Reply(http.StatusNotFound).
-		JSON(map[string]string{"message": "Project not found"})
-
-	gock.New(defaultApiEndpoint).
-		Get(branchRefApiPath).
-		Reply(http.StatusOK).
-		JSON(api.BranchDetailResponse{
-			Ref:    testBranchRef,
-			Status: api.BranchDetailResponseStatusACTIVEHEALTHY,
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
-	if diags.HasError() {
-		t.Errorf("Expected success for active branch ref, got errors: %v", diags)
-	}
-}
-
-func TestWaitForProjectActive_BranchRefPollsUntilActive(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	for _, status := range []api.BranchDetailResponseStatus{
-		api.BranchDetailResponseStatusCOMINGUP,
-		api.BranchDetailResponseStatusACTIVEHEALTHY,
-	} {
-		gock.New(defaultApiEndpoint).
-			Get(branchProjectApiPath).
-			Reply(http.StatusNotFound).
-			JSON(map[string]string{"message": "Project not found"})
-		gock.New(defaultApiEndpoint).
-			Get(branchRefApiPath).
-			Reply(http.StatusOK).
-			JSON(api.BranchDetailResponse{
-				Ref:    testBranchRef,
-				Status: status,
-			})
-	}
-
-	synctest.Test(t, func(t *testing.T) {
-		client, err := api.NewClientWithResponses(defaultApiEndpoint)
-		if err != nil {
-			t.Fatalf("Failed to create client: %v", err)
-		}
-
-		diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
-		if diags.HasError() {
-			t.Errorf("Expected success once branch becomes active, got errors: %v", diags)
-		}
+// newInMemoryClient returns an API client whose requests are answered by handler in memory, without a network or a
+// server, so the test can run inside synctest.Test. A real httptest server's keep-alive connections would block
+// synctest's fake clock.
+func newInMemoryClient(t *testing.T, handler http.HandlerFunc) *api.ClientWithResponses {
+	t.Helper()
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		handler(rec, req)
+		resp := rec.Result()
+		resp.Request = req
+		return resp, nil
 	})
+	client, err := api.NewClientWithResponses("http://api.test", api.WithHTTPClient(&http.Client{Transport: transport}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
 }
 
-func TestWaitForProjectActive_BranchRefTerminalState(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
+// testReply is an HTTP status and JSON body for a test handler to send.
+type testReply struct {
+	status int
+	body   string
+}
 
-	gock.New(defaultApiEndpoint).
-		Get(branchProjectApiPath).
-		Reply(http.StatusNotFound).
-		JSON(map[string]string{"message": "Project not found"})
+func (r testReply) write(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(r.status)
+	_, _ = w.Write([]byte(r.body))
+}
 
-	gock.New(defaultApiEndpoint).
-		Get(branchRefApiPath).
-		Reply(http.StatusOK).
-		JSON(api.BranchDetailResponse{
-			Ref:    testBranchRef,
-			Status: api.BranchDetailResponseStatusINITFAILED,
+// replySequence hands out replies in order and repeats the last one. Wait helpers poll from their own goroutine,
+// so it is safe for concurrent use.
+type replySequence struct {
+	mu      sync.Mutex
+	replies []testReply
+	calls   int
+}
+
+// used returns how many replies have been handed out.
+func (s *replySequence) used() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
+
+func (s *replySequence) next() testReply {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.replies[min(s.calls, len(s.replies)-1)]
+	s.calls++
+	return r
+}
+
+func projectReply(status api.V1ProjectWithDatabaseResponseStatus) testReply {
+	return testReply{http.StatusOK, fmt.Sprintf(`{"id":%q,"status":%q}`, testProjectRef, status)}
+}
+
+func branchReply(status api.BranchDetailResponseStatus) testReply {
+	return testReply{http.StatusOK, fmt.Sprintf(`{"ref":%q,"status":%q}`, testBranchRef, status)}
+}
+
+func healthReply(services ...string) testReply {
+	return testReply{http.StatusOK, "[" + strings.Join(services, ",") + "]"}
+}
+
+// checkDiagsError fails the test unless errs is empty when want is empty, or its first error's detail contains want.
+func checkDiagsError(t *testing.T, errs diag.Diagnostics, want string) {
+	t.Helper()
+	switch {
+	case want == "" && errs.HasError():
+		t.Fatalf("unexpected error: %v", errs)
+	case want != "" && !errs.HasError():
+		t.Fatalf("expected an error containing %q", want)
+	case want != "" && !strings.Contains(errs.Errors()[0].Detail(), want):
+		t.Errorf("error = %q, want it to contain %q", errs.Errors()[0].Detail(), want)
+	}
+}
+
+func TestWaitForProjectActive(t *testing.T) {
+	t.Parallel()
+
+	notFound := testReply{http.StatusNotFound, `{"message":"Project not found"}`}
+
+	tests := map[string]struct {
+		ref string
+		// project and branch are the replies to successive project and branch detail requests. Nil means the test
+		// expects no such request.
+		project []testReply
+		branch  []testReply
+		wantErr string
+	}{
+		"waits until the project is healthy": {
+			ref: testProjectRef,
+			project: []testReply{
+				projectReply(api.V1ProjectWithDatabaseResponseStatusCOMINGUP),
+				projectReply(api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY),
+			},
+		},
+		"fails when the project is in a terminal state": {
+			ref:     testProjectRef,
+			project: []testReply{projectReply(api.V1ProjectWithDatabaseResponseStatusINITFAILED)},
+			wantErr: "terminal state: INIT_FAILED",
+		},
+		"fails when the project is not healthy within the timeout": {
+			ref:     testProjectRef,
+			project: []testReply{projectReply(api.V1ProjectWithDatabaseResponseStatusCOMINGUP)},
+			wantErr: "timeout while waiting for state to become 'ACTIVE_HEALTHY'",
+		},
+		"waits for a branch ref on the branches endpoint": {
+			ref:     testBranchRef,
+			project: []testReply{notFound},
+			branch: []testReply{
+				branchReply(api.BranchDetailResponseStatusCOMINGUP),
+				branchReply(api.BranchDetailResponseStatusACTIVEHEALTHY),
+			},
+		},
+		"fails when the branch is in a terminal state": {
+			ref:     testBranchRef,
+			project: []testReply{notFound},
+			branch:  []testReply{branchReply(api.BranchDetailResponseStatusINITFAILED)},
+			wantErr: "terminal state: INIT_FAILED",
+		},
+		"reports the project lookup failure for a ref neither endpoint knows": {
+			ref:     testBranchRef,
+			project: []testReply{notFound},
+			branch:  []testReply{{http.StatusNotFound, `{"message":"Branch not found"}`}},
+			wantErr: "Project not found",
+		},
+		"fails when the branches endpoint fails": {
+			ref:     testBranchRef,
+			project: []testReply{notFound},
+			branch:  []testReply{{http.StatusInternalServerError, `{"message":"Internal server error"}`}},
+			wantErr: "unexpected status 500",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				project := &replySequence{replies: tc.project}
+				branch := &replySequence{replies: tc.branch}
+				client := newInMemoryClient(t, func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.Method == http.MethodGet && r.URL.Path == projectsApiPath+"/"+tc.ref && tc.project != nil:
+						project.next().write(w)
+					case r.Method == http.MethodGet && r.URL.Path == "/v1/branches/"+tc.ref && tc.branch != nil:
+						branch.next().write(w)
+					default:
+						t.Errorf("unexpected request %s %s", r.Method, r.URL)
+						w.WriteHeader(http.StatusInternalServerError)
+					}
+				})
+
+				diags := waitForProjectActive(t.Context(), tc.ref, client, 5*time.Minute)
+				checkDiagsError(t, diags.Errors(), tc.wantErr)
+			})
 		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
-	if !diags.HasError() {
-		t.Errorf("Expected error for branch in terminal state, got success")
 	}
 }
 
-func TestWaitForProjectActive_UnknownRefFails(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
+func TestWaitForServicesActive_ChecksServices(t *testing.T) {
+	t.Parallel()
 
-	gock.New(defaultApiEndpoint).
-		Get(branchProjectApiPath).
-		Reply(http.StatusNotFound).
-		JSON(map[string]string{"message": "Project not found"})
-
-	gock.New(defaultApiEndpoint).
-		Get(branchRefApiPath).
-		Reply(http.StatusNotFound).
-		JSON(map[string]string{"message": "Branch not found"})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
+	auth, rest := api.V1GetServicesHealthParamsServicesAuth, api.V1GetServicesHealthParamsServicesRest
+	dataAPI := func(schema string) *testReply {
+		return &testReply{http.StatusOK, fmt.Sprintf(`{"db_schema":%q,"db_extra_search_path":"public","max_rows":1000}`, schema)}
 	}
 
-	diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
-	if !diags.HasError() {
-		t.Errorf("Expected error for ref unknown to both endpoints, got success")
+	tests := map[string]struct {
+		services []api.V1GetServicesHealthParamsServices
+		// postgrest is the reply to the PostgREST config request. Nil means the test expects no such request.
+		postgrest *testReply
+		// wantChecks are the services queries of the health requests, in order.
+		wantChecks [][]string
+	}{
+		"checks only the given services": {
+			services:   []api.V1GetServicesHealthParamsServices{auth},
+			wantChecks: [][]string{{"auth"}},
+		},
+		"checks rest while the Data API is enabled": {
+			services:   []api.V1GetServicesHealthParamsServices{auth, rest},
+			postgrest:  dataAPI("public"),
+			wantChecks: [][]string{{"auth", "rest"}},
+		},
+		"skips rest while the Data API is disabled": {
+			services:   []api.V1GetServicesHealthParamsServices{auth, rest},
+			postgrest:  dataAPI(" "),
+			wantChecks: [][]string{{"auth"}},
+		},
+		"checks rest when the PostgREST config can't be read": {
+			services:   []api.V1GetServicesHealthParamsServices{auth, rest},
+			postgrest:  &testReply{http.StatusInternalServerError, `{"message":"Internal server error"}`},
+			wantChecks: [][]string{{"auth", "rest"}},
+		},
+		"makes no health request when only rest is left and the Data API is disabled": {
+			services:  []api.V1GetServicesHealthParamsServices{rest},
+			postgrest: dataAPI(""),
+		},
+		"makes no request without services": {},
 	}
-	// The original project lookup failure is surfaced, not the branch 404.
-	if detail := diags.Errors()[0].Detail(); !strings.Contains(detail, "Project not found") {
-		t.Errorf("Expected error to surface the project lookup failure, got: %s", detail)
-	}
-}
 
-func TestWaitForProjectActive_BranchEndpointErrorFails(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var checks [][]string
+			client := newInMemoryClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == postgrestApiPath && tc.postgrest != nil:
+					tc.postgrest.write(w)
+				case r.Method == http.MethodGet && r.URL.Path == healthApiPath:
+					mu.Lock()
+					checks = append(checks, r.URL.Query()["services"])
+					mu.Unlock()
+					var services []string
+					for _, s := range r.URL.Query()["services"] {
+						services = append(services, fmt.Sprintf(`{"name":%q,"status":"ACTIVE_HEALTHY","healthy":true}`, s))
+					}
+					healthReply(services...).write(w)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			})
 
-	gock.New(defaultApiEndpoint).
-		Get(branchProjectApiPath).
-		Reply(http.StatusNotFound).
-		JSON(map[string]string{"message": "Project not found"})
-
-	gock.New(defaultApiEndpoint).
-		Get(branchRefApiPath).
-		Reply(http.StatusInternalServerError).
-		JSON(map[string]string{"message": "Internal server error"})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForProjectActive(t.Context(), testBranchRef, client, 5*time.Minute)
-	if !diags.HasError() {
-		t.Errorf("Expected error when branches endpoint fails, got success")
-	}
-	if detail := diags.Errors()[0].Detail(); !strings.Contains(detail, "unexpected status 500") {
-		t.Errorf("Expected error to surface the branches endpoint failure, got: %s", detail)
-	}
-}
-
-func TestWaitForServicesActive_AllHealthy(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{
-			DbSchema:          "public,storage,graphql_public",
-			DbExtraSearchPath: "public,extensions",
-			MaxRows:           1000,
+			services := slices.Clone(tc.services)
+			if diags := waitForServicesActive(t.Context(), testProjectRef, client, services, time.Minute); diags.HasError() {
+				t.Fatalf("unexpected error: %v", diags)
+			}
+			if !slices.Equal(services, tc.services) {
+				t.Errorf("services changed to %v, want the caller's slice left as %v", services, tc.services)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.EqualFunc(checks, tc.wantChecks, slices.Equal) {
+				t.Errorf("health requests checked %v, want %v", checks, tc.wantChecks)
+			}
 		})
-
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameDb, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForServicesActive(t.Context(), testProjectRef, client, allProjectServices, 5*time.Minute)
-	if diags.HasError() {
-		t.Errorf("Expected success, got errors: %v", diags)
 	}
 }
 
-func TestWaitForServicesActive_UnhealthyFailsAfterTimeout(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
+func TestWaitForServicesActive_Polling(t *testing.T) {
+	t.Parallel()
 
-	// waitTimeout must outlast StateChangeConf's 20 "not found" checks (about 2.4 minutes of
-	// polling) to prove the wait polls until the timeout. synctest's fake clock makes it instant.
+	// waitTimeout must outlast StateChangeConf's 20 "not found" checks (about 2.4 minutes of polling) to prove the
+	// wait polls until the timeout. synctest's fake clock makes it instant.
 	const waitTimeout = 5 * time.Minute
 
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Persist().
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{
-			DbSchema:          "public,storage,graphql_public",
-			DbExtraSearchPath: "public,extensions",
-			MaxRows:           1000,
-		})
+	tests := map[string]struct {
+		health      []testReply
+		wantErr     string
+		wantNoErr   string
+		wantTimeout bool
+	}{
+		"keeps polling while services come up or are briefly unhealthy": {
+			health: []testReply{
+				healthReply(`{"name":"pooler","status":"UNHEALTHY","healthy":false,"error":"{\"error\": \"not found\"}"}`, `{"name":"auth","status":"COMING_UP"}`),
+				healthReply(`{"name":"pooler","status":"COMING_UP"}`, `{"name":"auth","status":"COMING_UP"}`),
+				healthReply(`{"name":"pooler","status":"ACTIVE_HEALTHY","healthy":true}`, `{"name":"auth","status":"UNHEALTHY","healthy":false,"error":"{\"error\": \"Failed to retrieve project's auth service health\"}"}`),
+				healthReply(`{"name":"pooler","status":"ACTIVE_HEALTHY","healthy":true}`, `{"name":"auth","status":"ACTIVE_HEALTHY","healthy":true}`),
+			},
+		},
+		"polls an unhealthy service until the timeout and reports why": {
+			health:      []testReply{healthReply(`{"name":"db","status":"UNHEALTHY","healthy":false,"error":"{\"error\": \"fatal\"}"}`)},
+			wantErr:     "unhealthy service db: fatal",
+			wantTimeout: true,
+		},
+		"stops at an HTTP error without an earlier unhealthy reason": {
+			health: []testReply{
+				healthReply(`{"name":"realtime","status":"UNHEALTHY","healthy":false,"error":"{\"error\": \"Service health check failed\"}"}`),
+				{http.StatusForbidden, `{"message":"forbidden"}`},
+			},
+			wantErr:   "unexpected status 403",
+			wantNoErr: "realtime",
+		},
+	}
 
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameDb, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "fatal"}`)},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				health := &replySequence{replies: tc.health}
+				client := newInMemoryClient(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet || r.URL.Path != healthApiPath {
+						t.Errorf("unexpected request %s %s", r.Method, r.URL)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					health.next().write(w)
+				})
+
+				start := time.Now()
+				services := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
+				diags := waitForServicesActive(t.Context(), testProjectRef, client, services, waitTimeout)
+				checkDiagsError(t, diags.Errors(), tc.wantErr)
+				if tc.wantNoErr != "" && diags.HasError() && strings.Contains(diags.Errors()[0].Detail(), tc.wantNoErr) {
+					t.Errorf("error = %q, want no mention of %q", diags.Errors()[0].Detail(), tc.wantNoErr)
+				}
+				if elapsed := time.Since(start); tc.wantTimeout && elapsed < waitTimeout {
+					t.Errorf("gave up after %s, want polling until the %s timeout", elapsed, waitTimeout)
+				}
+				if used := health.used(); used < len(tc.health) {
+					t.Errorf("stopped after %d of %d health replies", used, len(tc.health))
+				}
+			})
 		})
+	}
+}
+
+// A failed Data API check is retried on the next poll, so rest stops being waited for once the check succeeds.
+func TestWaitForServicesActive_RetriesDataApiCheck(t *testing.T) {
+	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		client, err := api.NewClientWithResponses(defaultApiEndpoint)
-		if err != nil {
-			t.Fatalf("Failed to create client: %v", err)
-		}
+		postgrest := &replySequence{replies: []testReply{
+			{http.StatusInternalServerError, `{"message":"Internal server error"}`},
+			{http.StatusOK, `{"db_schema":"","db_extra_search_path":"public","max_rows":1000}`},
+		}}
+		var mu sync.Mutex
+		var checks [][]string
+		client := newInMemoryClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == postgrestApiPath:
+				postgrest.next().write(w)
+			case r.Method == http.MethodGet && r.URL.Path == healthApiPath:
+				mu.Lock()
+				checks = append(checks, r.URL.Query()["services"])
+				mu.Unlock()
+				// rest never comes up, as when the Data API is disabled.
+				var services []string
+				for _, s := range r.URL.Query()["services"] {
+					status := "ACTIVE_HEALTHY"
+					if s == "rest" {
+						status = "COMING_UP"
+					}
+					services = append(services, fmt.Sprintf(`{"name":%q,"status":%q}`, s, status))
+				}
+				healthReply(services...).write(w)
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		})
 
-		start := time.Now()
-		diags := waitForServicesActive(t.Context(), testProjectRef, client, allProjectServices, waitTimeout)
-		if !diags.HasError() {
-			t.Fatal("Expected error for unhealthy service, got success")
+		services := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth, api.V1GetServicesHealthParamsServicesRest}
+		if diags := waitForServicesActive(t.Context(), testProjectRef, client, services, time.Minute); diags.HasError() {
+			t.Fatalf("unexpected error: %v", diags)
 		}
-		if elapsed := time.Since(start); elapsed < waitTimeout {
-			t.Errorf("Expected polling until the timeout, gave up after %s", elapsed)
-		}
-		if detail := diags.Errors()[0].Detail(); !strings.Contains(detail, "unhealthy service db: fatal") {
-			t.Errorf("Expected the unhealthy reason in the error, got: %s", detail)
+		mu.Lock()
+		defer mu.Unlock()
+		if want := [][]string{{"auth", "rest"}, {"auth"}}; !slices.EqualFunc(checks, want, slices.Equal) {
+			t.Errorf("health requests checked %v, want %v", checks, want)
 		}
 	})
 }
 
-func TestIsDataApiDisabled_EmptySchema(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{
-			DbSchema:          "",
-			DbExtraSearchPath: "public,extensions",
-			MaxRows:           1000,
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	disabled, diags := isDataApiDisabled(t.Context(), testProjectRef, client)
-	if diags.HasError() {
-		t.Fatalf("Unexpected error: %v", diags)
-	}
-	if !disabled {
-		t.Error("Expected Data API to be disabled when db_schema is empty")
-	}
-}
-
-func TestIsDataApiDisabled_NonEmptySchema(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{
-			DbSchema:          "public,storage,graphql_public",
-			DbExtraSearchPath: "public,extensions",
-			MaxRows:           1000,
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	disabled, diags := isDataApiDisabled(t.Context(), testProjectRef, client)
-	if diags.HasError() {
-		t.Fatalf("Unexpected error: %v", diags)
-	}
-	if disabled {
-		t.Error("Expected Data API to be enabled when db_schema is non-empty")
-	}
-}
-
-func TestIsDataApiDisabled_ApiError(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Reply(http.StatusInternalServerError)
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	_, diags := isDataApiDisabled(t.Context(), testProjectRef, client)
-	if !diags.HasError() {
-		t.Error("Expected error when API returns 500")
-	}
-}
-
-func TestWaitForServicesActive_ContinuesWhenPostgrestConfigFails(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Reply(http.StatusInternalServerError)
-
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameDb, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForServicesActive(t.Context(), testProjectRef, client, allProjectServices, 5*time.Minute)
-	if diags.HasError() {
-		t.Errorf("Expected success when PostgREST config fails but services are healthy, got errors: %v", diags)
-	}
-}
-
-func TestWaitForServicesActive_SkipsRestWhenDataApiDisabled(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	// PostgREST config returns empty db_schema → Data API disabled → rest excluded
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{
-			DbSchema:          "",
-			DbExtraSearchPath: "public,extensions",
-			MaxRows:           1000,
-		})
-
-	// Capture the health request to verify "rest" was excluded from query params.
-	var capturedServices []string
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		SetMatcher(gock.NewBasicMatcher()).
-		AddMatcher(func(req *http.Request, ereq *gock.Request) (bool, error) {
-			capturedServices = req.URL.Query()["services"]
-			return true, nil
-		}).
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameDb, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForServicesActive(t.Context(), testProjectRef, client, allProjectServices, 5*time.Minute)
-	if diags.HasError() {
-		t.Errorf("Expected success when data API is disabled, got errors: %v", diags)
-	}
-	if slices.Contains(capturedServices, string(api.V1GetServicesHealthParamsServicesRest)) {
-		t.Errorf("Expected 'rest' to be excluded from services query param, got: %v", capturedServices)
-	}
-}
-
-func TestWaitForAuthServiceActive_ChecksOnlyAuth(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	var capturedServices []string
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		SetMatcher(gock.NewBasicMatcher()).
-		AddMatcher(func(req *http.Request, ereq *gock.Request) (bool, error) {
-			capturedServices = req.URL.Query()["services"]
-			return true, nil
-		}).
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForAuthServiceActive(t.Context(), testProjectRef, client, 5*time.Minute)
-	if diags.HasError() {
-		t.Errorf("Expected success, got errors: %v", diags)
-	}
-	if !slices.Equal(capturedServices, []string{string(api.V1GetServicesHealthParamsServicesAuth)}) {
-		t.Errorf("Expected only auth in services query param, got: %v", capturedServices)
-	}
-	if gock.HasUnmatchedRequest() {
-		t.Errorf("Expected no unmatched requests, got: %v", gock.GetUnmatchedRequests())
-	}
-}
-
-func TestWaitForServicesActive_TransientErrorsKeepsPolling(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	responses := [][]api.V1ServiceHealthResponse{
-		{
-			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "not found"}`)},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.COMINGUP},
-		},
-		{
-			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.COMINGUP},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.COMINGUP},
-		},
-		{
-			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Failed to retrieve project's auth service health"}`)},
-		},
-		{
-			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameRealtime, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Service health check failed"}`)},
-		},
-		{
-			{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
-		},
-	}
-
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Times(len(responses)).
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{
-			DbSchema:          "public,storage,graphql_public",
-			DbExtraSearchPath: "public,extensions",
-			MaxRows:           1000,
-		})
-
-	for _, resp := range responses {
-		gock.New(defaultApiEndpoint).
-			Get(healthApiPath).
-			Reply(http.StatusOK).
-			JSON(resp)
-	}
+func TestWaitForProjectAndServicesActive_StopsWhenProjectFails(t *testing.T) {
+	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		client, err := api.NewClientWithResponses(defaultApiEndpoint)
-		if err != nil {
-			t.Fatalf("Failed to create client: %v", err)
-		}
+		client := newInMemoryClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != projectApiPath {
+				t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			projectReply(api.V1ProjectWithDatabaseResponseStatusINITFAILED).write(w)
+		})
 
-		diags := waitForServicesActive(t.Context(), testProjectRef, client, allProjectServices, 5*time.Minute)
-		if diags.HasError() {
-			t.Errorf("Expected success, got errors: %v", diags)
-		}
+		services := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
+		diags := waitForProjectAndServicesActive(t.Context(), testProjectRef, client, services, time.Now().Add(5*time.Minute))
+		checkDiagsError(t, diags.Errors(), "terminal state: INIT_FAILED")
 	})
-
-	if !gock.IsDone() {
-		t.Fatalf("unconsumed mocks: %v", gock.Pending())
-	}
-}
-
-func TestWaitForServicesActive_HTTPErrorOmitsEarlierUnhealthyReason(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Times(2).
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{
-			DbSchema:          "public,storage,graphql_public",
-			DbExtraSearchPath: "public,extensions",
-			MaxRows:           1000,
-		})
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameRealtime, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Service health check failed"}`)},
-		})
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		Reply(http.StatusForbidden).
-		JSON(map[string]string{"message": "forbidden"})
-
-	synctest.Test(t, func(t *testing.T) {
-		client, err := api.NewClientWithResponses(defaultApiEndpoint)
-		if err != nil {
-			t.Fatalf("Failed to create client: %v", err)
-		}
-
-		diags := waitForServicesActive(t.Context(), testProjectRef, client, allProjectServices, 5*time.Minute)
-		if !diags.HasError() {
-			t.Fatal("Expected error for forbidden response, got success")
-		}
-		detail := diags.Errors()[0].Detail()
-		if !strings.Contains(detail, "unexpected status 403") {
-			t.Errorf("Expected the HTTP error in the detail, got: %s", detail)
-		}
-		if strings.Contains(detail, "realtime") {
-			t.Errorf("Expected no stale unhealthy reason for a non-timeout error, got: %s", detail)
-		}
-	})
-
-	if !gock.IsDone() {
-		t.Fatalf("unconsumed mocks: %v", gock.Pending())
-	}
-}
-
-func TestWaitForServicesActive_NoServicesSkipsHealthCheck(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	diags := waitForServicesActive(t.Context(), testProjectRef, client, nil, 5*time.Minute)
-	if diags.HasError() {
-		t.Errorf("Expected success, got errors: %v", diags)
-	}
-	if gock.HasUnmatchedRequest() {
-		t.Errorf("Expected no requests, got: %v", gock.GetUnmatchedRequests())
-	}
-}
-
-func TestWaitForServicesActive_ChecksOnlyGivenServices(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	// No PostgREST config mock: without rest in the list, the Data API lookup must be skipped.
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		MatchParam("services", "^auth$").
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
-		})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	services := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
-	diags := waitForServicesActive(t.Context(), testProjectRef, client, services, 5*time.Minute)
-	if diags.HasError() {
-		t.Errorf("Expected success, got errors: %v", diags)
-	}
-	if gock.HasUnmatchedRequest() {
-		t.Errorf("Expected no unmatched requests, got: %v", gock.GetUnmatchedRequests())
-	}
-	if !gock.IsDone() {
-		t.Fatalf("unconsumed mocks: %v", gock.Pending())
-	}
-}
-
-func TestWaitForServicesActive_OnlyRestWithDataApiDisabledSkipsHealthCheck(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
-
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{DbSchema: ""})
-
-	client, err := api.NewClientWithResponses(defaultApiEndpoint)
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	services := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesRest}
-	diags := waitForServicesActive(t.Context(), testProjectRef, client, services, 5*time.Minute)
-	if diags.HasError() {
-		t.Errorf("Expected success, got errors: %v", diags)
-	}
-	if gock.HasUnmatchedRequest() {
-		t.Errorf("Expected no health request, got: %v", gock.GetUnmatchedRequests())
-	}
-	if !gock.IsDone() {
-		t.Fatalf("unconsumed mocks: %v", gock.Pending())
-	}
 }
 
 func TestWaitForProjectAndServicesActive_SharesOneDeadline(t *testing.T) {
-	defer gock.OffAll()
-	gock.InterceptClient(http.DefaultClient)
-	defer gock.RestoreClient(http.DefaultClient)
+	t.Parallel()
 
 	// waitTimeout must be longer than projectReadyAfter, so the services wait gets only what is left of it.
 	// synctest's fake clock makes both instant.
@@ -661,52 +411,52 @@ func TestWaitForProjectAndServicesActive_SharesOneDeadline(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		projectReady := func(*http.Request, *gock.Request) (bool, error) {
-			return time.Since(start) >= projectReadyAfter, nil
-		}
-		projectNotReady := func(*http.Request, *gock.Request) (bool, error) {
-			return time.Since(start) < projectReadyAfter, nil
-		}
-
-		// Register health first: gock matches paths as regexes, so the project mocks would also match /health.
-		gock.New(defaultApiEndpoint).
-			Get(healthApiPath).
-			Persist().
-			Reply(http.StatusOK).
-			JSON([]api.V1ServiceHealthResponse{
-				{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Service health check failed"}`)},
-			})
-		gock.New(defaultApiEndpoint).
-			Get(projectApiPath).
-			AddMatcher(projectNotReady).
-			Persist().
-			Reply(http.StatusOK).
-			JSON(api.V1ProjectWithDatabaseResponse{Id: testProjectRef, Status: api.V1ProjectWithDatabaseResponseStatusCOMINGUP})
-		gock.New(defaultApiEndpoint).
-			Get(projectApiPath).
-			AddMatcher(projectReady).
-			Persist().
-			Reply(http.StatusOK).
-			JSON(api.V1ProjectWithDatabaseResponse{Id: testProjectRef, Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY})
-
-		client, err := api.NewClientWithResponses(defaultApiEndpoint)
-		if err != nil {
-			t.Fatalf("Failed to create client: %v", err)
-		}
+		client := newInMemoryClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == projectApiPath:
+				status := api.V1ProjectWithDatabaseResponseStatusCOMINGUP
+				if time.Since(start) >= projectReadyAfter {
+					status = api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY
+				}
+				projectReply(status).write(w)
+			case r.Method == http.MethodGet && r.URL.Path == healthApiPath:
+				healthReply(`{"name":"auth","status":"UNHEALTHY","healthy":false,"error":"{\"error\": \"Service health check failed\"}"}`).write(w)
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		})
 
 		services := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
 		diags := waitForProjectAndServicesActive(t.Context(), testProjectRef, client, services, start.Add(waitTimeout))
-		if !diags.HasError() {
-			t.Fatal("Expected error for unhealthy service, got success")
-		}
-		if detail := diags.Errors()[0].Detail(); !strings.Contains(detail, "unhealthy service auth: Service health check failed") {
-			t.Errorf("Expected the unhealthy service in the error, got: %s", detail)
-		}
+		checkDiagsError(t, diags.Errors(), "unhealthy service auth: Service health check failed")
 		// Allow for one poll interval past the deadline, but not a second full timeout.
 		if elapsed := time.Since(start); elapsed > waitTimeout+time.Minute {
-			t.Errorf("Expected the project and services waits to share %s, took %s", waitTimeout, elapsed)
+			t.Errorf("the project and services waits took %s, want them to share %s", elapsed, waitTimeout)
 		}
 	})
+}
+
+func TestServiceHealthError(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		desc *string
+		want string
+	}{
+		"no description":         {want: "unhealthy service db: unknown reason"},
+		"message from JSON":      {desc: new(`{"error": "fatal"}`), want: "unhealthy service db: fatal"},
+		"empty message in JSON":  {desc: new(`{"error": ""}`), want: `unhealthy service db: {"error": ""}`},
+		"description isn't JSON": {desc: new("connection refused"), want: "unhealthy service db: connection refused"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := serviceHealthError(api.V1ServiceHealthResponseNameDb, tc.desc).Error(); got != tc.want {
+				t.Errorf("error = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestParseProjectScopedImportID(t *testing.T) {
