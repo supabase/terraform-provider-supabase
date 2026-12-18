@@ -298,8 +298,7 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := new(projectResource)
-			r.SetClient(client)
+			r := newTestProjectResource(t, client)
 			s := testResourceSchema(t, r)
 			raw := testObjectValue(t, s, map[string]string{"id": testProjectRef})
 			vals := map[string]tftypes.Value{}
@@ -671,8 +670,7 @@ func TestProjectResource_updatePassword(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := new(projectResource)
-			r.SetClient(client)
+			r := newTestProjectResource(t, client)
 			s := testResourceSchema(t, r)
 			planned := tc.config
 			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
@@ -779,8 +777,7 @@ func TestProjectResource_createPassword(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := new(projectResource)
-			r.SetClient(client)
+			r := newTestProjectResource(t, client)
 			s := testResourceSchema(t, r)
 			planned := tc.config
 			planned.writeOnly = "" // The framework nulls write-only attributes in the plan.
@@ -834,7 +831,7 @@ func TestResolveDatabasePassword(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			s := testResourceSchema(t, new(projectResource))
+			s := testResourceSchema(t, newTestProjectResource(t, nil))
 			var data ProjectResourceModel
 			if diags := (tfsdk.Plan{Schema: s, Raw: projectPasswordsValue(t, s, tc.plan)}).Get(t.Context(), &data); diags.HasError() {
 				t.Fatal(diags)
@@ -942,7 +939,7 @@ func TestProjectResource_modifyPlanLegacyAPIKeys(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			r := new(projectResource)
+			r := newTestProjectResource(t, nil)
 			s := testResourceSchema(t, r)
 			base := testObjectValue(t, s, map[string]string{"id": testProjectRef, "name": "foo"})
 			withLegacy := func(v value) value {
@@ -979,4 +976,16 @@ func TestProjectResource_modifyPlanLegacyAPIKeys(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newTestProjectResource builds the resource through its constructor, which sets the default timeouts, and points it
+// at client.
+func newTestProjectResource(t *testing.T, client *api.ClientWithResponses) *projectResource {
+	t.Helper()
+	r, ok := NewProjectResource().(*projectResource)
+	if !ok {
+		t.Fatalf("NewProjectResource returned %T, want *projectResource", NewProjectResource())
+	}
+	r.SetClient(client)
+	return r
 }
