@@ -80,10 +80,13 @@ jobs:
     timeout-minutes: 160
     # A new push to a pull request cancels the run for its older commit. Runs on main, whether from
     # a push or the nightly schedule, share one group so they never test the same organization at
-    # once. Pull requests get a group each, so one cannot cancel another.
+    # once. Pull requests get a group each, so one cannot cancel another. A push to main cancels the
+    # run in progress on main, including the nightly run, because a push tests every acceptance test
+    # on a commit that includes the earlier one. The nightly run doesn't cancel a run in progress.
+    # It waits, and a later push can still replace it while it waits.
     concurrency:
       group: ${{ github.event_name == 'pull_request_target' && format('testacc-pr-{0}', github.event.pull_request.number) || 'testacc-main' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+      cancel-in-progress: ${{ github.event_name != 'schedule' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
