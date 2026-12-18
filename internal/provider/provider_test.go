@@ -8,10 +8,12 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/echoprovider"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"gopkg.in/h2non/gock.v1"
 )
@@ -34,6 +36,13 @@ var testAccProtoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServe
 
 var testAccProtoV6ProviderFactoriesActual = map[string]func() (tfprotov6.ProviderServer, error){
 	"supabase": providerserver.NewProtocol6WithError(New("test")()),
+}
+
+// testAccProtoV6ProviderFactoriesWithEcho adds the echo provider, which copies ephemeral values into state so tests
+// can check them.
+var testAccProtoV6ProviderFactoriesWithEcho = map[string]func() (tfprotov6.ProviderServer, error){
+	"supabase": providerserver.NewProtocol6WithError(New("test")()),
+	"echo":     echoprovider.NewProviderServer(),
 }
 
 // offlineProviderConfig configures the provider in HCL instead of environment
@@ -429,6 +438,10 @@ func (fakeRegistry) DataSources() []func() datasource.DataSource {
 	return []func() datasource.DataSource{NewPoolerDataSource}
 }
 
+func (fakeRegistry) EphemeralResources() []func() ephemeral.EphemeralResource {
+	return []func() ephemeral.EphemeralResource{NewBranchEphemeralResource}
+}
+
 func TestProviderUsesInjectedRegistry(t *testing.T) {
 	p := &SupabaseProvider{registry: fakeRegistry{}}
 	if got := len(p.Resources(context.Background())); got != 1 {
@@ -436,6 +449,9 @@ func TestProviderUsesInjectedRegistry(t *testing.T) {
 	}
 	if got := len(p.DataSources(context.Background())); got != 1 {
 		t.Errorf("expected 1 data source, got %d", got)
+	}
+	if got := len(p.EphemeralResources(context.Background())); got != 1 {
+		t.Errorf("expected 1 ephemeral resource, got %d", got)
 	}
 
 	def := &SupabaseProvider{}
