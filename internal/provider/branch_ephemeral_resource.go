@@ -41,9 +41,7 @@ func (r *branchEphemeralResource) Schema(ctx context.Context, req ephemeral.Sche
 		MarkdownDescription: "Reads the database connection details of a branch, including its password and JWT secret, " +
 			"without storing them in Terraform state or plan files. " +
 			"Use it instead of the `database` attribute of `supabase_branch` to pass these secrets to write-only attributes, " +
-			"provider configurations or other ephemeral contexts.\n\n" +
-			"-> **Terraform version:** Ephemeral resources require Terraform 1.10 or later. " +
-			"See [Ephemeral resources](https://developer.hashicorp.com/terraform/language/resources/ephemeral).",
+			"provider configurations or other ephemeral contexts.",
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{

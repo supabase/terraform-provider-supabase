@@ -8,8 +8,8 @@ ephemeral "supabase_branch" "preview" {
   id = supabase_branch.preview.id
 }
 
-# Values from an ephemeral resource can only be used in other ephemeral contexts,
-# such as provider configurations, write-only arguments and locals.
+# Builds a connection string for the branch database. Like the values it uses,
+# the local is ephemeral.
 locals {
   preview_database_url = format(
     "postgresql://%s:%s@%s:%d/postgres",

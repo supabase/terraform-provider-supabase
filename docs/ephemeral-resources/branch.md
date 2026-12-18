@@ -4,16 +4,15 @@ page_title: "supabase_branch Ephemeral Resource - terraform-provider-supabase"
 subcategory: ""
 description: |-
   Reads the database connection details of a branch, including its password and JWT secret, without storing them in Terraform state or plan files. Use it instead of the database attribute of supabase_branch to pass these secrets to write-only attributes, provider configurations or other ephemeral contexts.
-  -> Terraform version: Ephemeral resources require Terraform 1.10 or later. See Ephemeral resources https://developer.hashicorp.com/terraform/language/resources/ephemeral.
 ---
 
 # supabase_branch (Ephemeral Resource)
 
 Reads the database connection details of a branch, including its password and JWT secret, without storing them in Terraform state or plan files. Use it instead of the `database` attribute of `supabase_branch` to pass these secrets to write-only attributes, provider configurations or other ephemeral contexts.
 
--> **Terraform version:** Ephemeral resources require Terraform 1.10 or later. See [Ephemeral resources](https://developer.hashicorp.com/terraform/language/resources/ephemeral).
-
 ## Example Usage
+
+Requires Terraform 1.10 or later. Values from an ephemeral resource can only be used in other ephemeral contexts, such as provider configurations, write-only arguments and locals. See [Ephemeral resources](https://developer.hashicorp.com/terraform/language/resources/ephemeral).
 
 ```terraform
 resource "supabase_branch" "preview" {
@@ -26,8 +25,8 @@ ephemeral "supabase_branch" "preview" {
   id = supabase_branch.preview.id
 }
 
-# Values from an ephemeral resource can only be used in other ephemeral contexts,
-# such as provider configurations, write-only arguments and locals.
+# Builds a connection string for the branch database. Like the values it uses,
+# the local is ephemeral.
 locals {
   preview_database_url = format(
     "postgresql://%s:%s@%s:%d/postgres",
@@ -56,3 +55,7 @@ locals {
 - `status` (String) Status of the branch database when it was read, for example `ACTIVE_HEALTHY`.
 - `user` (String) Database user to connect as.
 - `version` (String) Postgres version of the branch database.
+
+## Behavior
+
+Terraform reads the branch each time it plans or applies, and never stores the values in state or plan files. When `id` comes from a `supabase_branch` that Terraform hasn't created yet, the read waits until apply.
