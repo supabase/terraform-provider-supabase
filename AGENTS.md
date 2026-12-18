@@ -6,7 +6,7 @@ Instructions for AI coding agents working in this repository. It collects what m
 
 - `internal/provider/`: all provider code, one file per resource or data source (`<name>_resource.go`, `<name>_data_source.go`) with tests alongside (`<name>_resource_test.go`).
 - `internal/provider/provider.go`: provider config, the API client, and the provider entry point. `Resources()` / `DataSources()` return the generated `registry_gen.go` lists.
-- `internal/provider/utils.go`: shared helpers (`NullableToString`, `waitForProjectActive`, `waitForServicesActive`, `waitForAuthServiceActive`).
+- `internal/provider/utils.go`: shared helpers (`NullableToString`, `waitForProjectActive`, `waitForServicesActive`, `waitForProjectAndServicesActive`).
 - `internal/errs/`: typed errors shared across resources (`NewNotFoundErr`, `NotFound`).
 - `internal/framework/`: embeddable structs. `ResourceWithConfigure` and `DataSourceWithConfigure` provide `Configure`, `Metadata`, `Client()`, `SetName()` and `SetClient()`. `WithTimeouts` holds a resource's default timeouts and provides `SetDefaultCreateTimeout()` (and the Read, Update and Delete variants), `TimeoutsBlock()` and `CreateTimeout()` (and the other getters).
 - `internal/client/`: `ExtractClient`, which the embedded structs use to pull the API client out of provider data, and `NewRetryableClient`, the HTTP client with retries that every API client uses.
