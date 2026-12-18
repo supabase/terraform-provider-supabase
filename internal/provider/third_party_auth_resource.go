@@ -220,14 +220,8 @@ func (r *thirdPartyAuthResource) Create(ctx context.Context, req resource.Create
 		return
 	}
 
-	// Both waits share the configured timeout instead of each getting the full duration.
-	deadline := time.Now().Add(createTimeout)
-	resp.Diagnostics.Append(waitForProjectActive(ctx, data.ProjectRef.ValueString(), r.Client(), time.Until(deadline))...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	resp.Diagnostics.Append(waitForAuthServiceActive(ctx, data.ProjectRef.ValueString(), r.Client(), time.Until(deadline))...)
+	authService := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
+	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), authService, time.Now().Add(createTimeout))...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
