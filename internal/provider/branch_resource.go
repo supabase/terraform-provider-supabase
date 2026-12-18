@@ -370,17 +370,27 @@ func readBranchFromList(ctx context.Context, state *BranchResourceModel, client 
 
 // readBranchDatabase refreshes the database block from the API. It returns an errs.NotFoundErr when the branch no longer exists.
 func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
-	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, state.Id.ValueString())
+	branch, err := getBranchDetail(ctx, state.Id.ValueString(), client)
 	if err != nil {
-		return fmt.Errorf("unable to read branch database, got error: %w", err)
+		return err
+	}
+	return setBranchDatabase(ctx, state, branch)
+}
+
+// getBranchDetail returns the database details of the branch with UUID id. It returns an errs.NotFoundErr when the
+// branch doesn't exist.
+func getBranchDetail(ctx context.Context, id string, client *api.ClientWithResponses) (*api.BranchDetailResponse, error) {
+	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read branch database, got error: %w", err)
 	}
 	if httpResp.StatusCode() == http.StatusNotFound {
-		return errs.NewNotFoundErr("branch", state.Id.ValueString())
+		return nil, errs.NewNotFoundErr("branch", id)
 	}
 	if httpResp.JSON200 == nil {
-		return fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
+		return nil, fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
-	return setBranchDatabase(ctx, state, httpResp.JSON200)
+	return httpResp.JSON200, nil
 }
 
 // setBranchDatabase sets the database block of state from the branch details.
