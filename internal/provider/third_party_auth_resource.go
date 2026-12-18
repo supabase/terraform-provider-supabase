@@ -29,6 +29,7 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/jsonvalue"
 	"github.com/supabase/terraform-provider-supabase/internal/planmodifiers"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
+	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
 var (
@@ -221,7 +222,7 @@ func (r *thirdPartyAuthResource) Create(ctx context.Context, req resource.Create
 	}
 
 	authService := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), authService, time.Now().Add(createTimeout))...)
+	resp.Diagnostics.Append(wait.ProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), authService, time.Now().Add(createTimeout))...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
