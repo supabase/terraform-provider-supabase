@@ -231,6 +231,10 @@ func TestWaitForServicesActive_UnhealthyFailsAfterTimeout(t *testing.T) {
 	gock.InterceptClient(http.DefaultClient)
 	defer gock.RestoreClient(http.DefaultClient)
 
+	// waitTimeout must outlast StateChangeConf's 20 "not found" checks (about 2.4 minutes of
+	// polling) to prove the wait polls until the timeout. synctest's fake clock makes it instant.
+	const waitTimeout = 5 * time.Minute
+
 	gock.New(defaultApiEndpoint).
 		Get(postgrestApiPath).
 		Persist().
@@ -257,12 +261,11 @@ func TestWaitForServicesActive_UnhealthyFailsAfterTimeout(t *testing.T) {
 		}
 
 		start := time.Now()
-		// The default timeout is long enough to exceed StateChangeConf's 20 "not found" checks.
-		diags := waitForServicesActive(t.Context(), testProjectRef, client, allProjectServices, defaultWaitTimeout)
+		diags := waitForServicesActive(t.Context(), testProjectRef, client, allProjectServices, waitTimeout)
 		if !diags.HasError() {
 			t.Fatal("Expected error for unhealthy service, got success")
 		}
-		if elapsed := time.Since(start); elapsed < defaultWaitTimeout {
+		if elapsed := time.Since(start); elapsed < waitTimeout {
 			t.Errorf("Expected polling until the timeout, gave up after %s", elapsed)
 		}
 		if detail := diags.Errors()[0].Detail(); !strings.Contains(detail, "unhealthy service db: fatal") {
@@ -649,7 +652,12 @@ func TestWaitForProjectAndServicesActive_SharesOneDeadline(t *testing.T) {
 	gock.InterceptClient(http.DefaultClient)
 	defer gock.RestoreClient(http.DefaultClient)
 
-	const projectReadyAfter = 4 * time.Minute
+	// waitTimeout must be longer than projectReadyAfter, so the services wait gets only what is left of it.
+	// synctest's fake clock makes both instant.
+	const (
+		projectReadyAfter = 4 * time.Minute
+		waitTimeout       = 5 * time.Minute
+	)
 
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
@@ -687,7 +695,7 @@ func TestWaitForProjectAndServicesActive_SharesOneDeadline(t *testing.T) {
 		}
 
 		services := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
-		diags := waitForProjectAndServicesActive(t.Context(), testProjectRef, client, services, start.Add(defaultWaitTimeout))
+		diags := waitForProjectAndServicesActive(t.Context(), testProjectRef, client, services, start.Add(waitTimeout))
 		if !diags.HasError() {
 			t.Fatal("Expected error for unhealthy service, got success")
 		}
@@ -695,8 +703,8 @@ func TestWaitForProjectAndServicesActive_SharesOneDeadline(t *testing.T) {
 			t.Errorf("Expected the unhealthy service in the error, got: %s", detail)
 		}
 		// Allow for one poll interval past the deadline, but not a second full timeout.
-		if elapsed := time.Since(start); elapsed > defaultWaitTimeout+time.Minute {
-			t.Errorf("Expected the project and services waits to share %s, took %s", defaultWaitTimeout, elapsed)
+		if elapsed := time.Since(start); elapsed > waitTimeout+time.Minute {
+			t.Errorf("Expected the project and services waits to share %s, took %s", waitTimeout, elapsed)
 		}
 	})
 }
