@@ -25,6 +25,7 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/retry"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
+	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
 // branchInsertFailedMessage is the API error text returned, with status 409, when a branch can't be created yet, as
@@ -223,7 +224,7 @@ func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	// The API returns the branch before its database is provisioned, so wait for it and keep the details of the
 	// healthy branch.
-	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.Client(), time.Until(deadline))
+	branch, diags := wait.BranchActive(ctx, data.Id.ValueString(), r.Client(), time.Until(deadline))
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

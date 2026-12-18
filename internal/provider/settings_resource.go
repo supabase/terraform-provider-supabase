@@ -29,6 +29,7 @@ import (
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -276,7 +277,7 @@ func (r *settingsResource) Create(ctx context.Context, req resource.CreateReques
 	// All waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(createTimeout)
 	services := servicesForSettings(data, nil)
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), services, deadline)...)
+	resp.Diagnostics.Append(wait.ProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -422,7 +423,7 @@ func (r *settingsResource) Update(ctx context.Context, req resource.UpdateReques
 	// All waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(updateTimeout)
 	services := servicesForSettings(planData, &stateData)
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.Client(), services, deadline)...)
+	resp.Diagnostics.Append(wait.ProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.Client(), services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -779,7 +780,7 @@ func updateSslEnforcementConfig(ctx context.Context, plan *SettingsResourceModel
 	}
 	plan.SslEnforcement = types.BoolValue(desired)
 	// Wait for the services this apply writes to recover from the database reboot.
-	return waitForServicesActive(ctx, projectRef, client, services, time.Until(deadline))
+	return wait.ServicesActive(ctx, projectRef, client, services, time.Until(deadline))
 }
 
 // unavailableSettings is the warning a read helper returns when a settings

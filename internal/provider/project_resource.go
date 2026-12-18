@@ -28,6 +28,7 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/retry"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
+	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
 const (
@@ -282,7 +283,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.State.SetAttribute(ctx, path.Root("id"), data.Id.ValueString())
 
 	// Wait for project to be fully provisioned
-	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)...)
+	resp.Diagnostics.Append(wait.ProjectActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -576,7 +577,7 @@ func updateInstanceSize(ctx context.Context, plan *ProjectResourceModel, client 
 	}
 
 	// Wait for project to be active after resize
-	if diags := waitForProjectActive(ctx, plan.Id.ValueString(), client, timeout); diags.HasError() {
+	if diags := wait.ProjectActive(ctx, plan.Id.ValueString(), client, timeout); diags.HasError() {
 		return diags
 	}
 
