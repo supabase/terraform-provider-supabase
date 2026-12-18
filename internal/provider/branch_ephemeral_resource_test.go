@@ -35,11 +35,13 @@ func TestAccBranchEphemeralResource_basic(t *testing.T) {
 		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
 			tfversion.SkipBelow(tfversion.Version1_10_0),
 		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesWithEcho,
 		Steps: []resource.TestStep{
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/BranchEphemeral/basic/"),
-				ConfigVariables: testAccBranchLiveVariables(organizationID, acctest.RandomName(), testAccGitBranch("develop"), false),
+				// The testing framework treats the fixture's provider "echo" block as providers set on the step,
+				// and rejects a step that also inherits providers from the TestCase, so the factories go here.
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesWithEcho,
+				ConfigDirectory:          config.StaticDirectory("test-fixtures/Branch/ephemeral_basic/"),
+				ConfigVariables:          testAccBranchLiveVariables(organizationID, acctest.RandomName(), testAccGitBranch("develop"), false),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.CompareValuePairs(
 						testAccBranchEchoName, tfjsonpath.New("data").AtMapKey("id"),
@@ -66,7 +68,7 @@ func TestAccBranchEphemeralResource_basic(t *testing.T) {
 
 const (
 	// testAccBranchEchoName is the echo resource that holds the ephemeral resource's values in
-	// test-fixtures/BranchEphemeral/basic.
+	// test-fixtures/Branch/ephemeral_basic.
 	testAccBranchEchoName = "echo.test"
 	// testAccBranchEphemeralBranchName is the branch the fixture's ephemeral resource reads.
 	testAccBranchEphemeralBranchName = "supabase_branch.test"
