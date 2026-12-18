@@ -40,11 +40,15 @@ var (
 func NewThirdPartyAuthResource() resource.Resource {
 	r := thirdPartyAuthResource{}
 	r.SetName("third_party_auth")
+	r.SetDefaultCreateTimeout(10*time.Minute, "How long to wait for the project and its Auth service to be healthy before the integration is created. "+
+		"This only matters when the project isn't ready yet, for example because the same configuration just created it. "+
+		"If they aren't healthy in time, the create fails.")
 	return &r
 }
 
 type thirdPartyAuthResource struct {
 	framework.ResourceWithConfigure
+	framework.WithTimeouts
 }
 
 type ThirdPartyAuthResourceModel struct {
@@ -105,10 +109,7 @@ func (r *thirdPartyAuthResource) Schema(ctx context.Context, req resource.Schema
 			"See [Third-party auth](https://supabase.com/docs/guides/auth/third-party/overview) in the Supabase docs. " +
 			"Configure exactly one of `oidc_issuer_url` or `jwks_url`. `custom_jwks` is deprecated. Changing any of them replaces the integration.",
 		Blocks: map[string]schema.Block{
-			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create:            true,
-				CreateDescription: "Defaults to `5m`. How long to wait for the project and its Auth service to be healthy before the integration is created. This only matters when the project isn't ready yet, for example because the same configuration just created it. If they aren't healthy in time, the create fails.",
-			}),
+			"timeouts": r.TimeoutsBlock(ctx),
 		},
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
@@ -213,7 +214,7 @@ func (r *thirdPartyAuthResource) Create(ctx context.Context, req resource.Create
 		return
 	}
 
-	createTimeout, diags := data.Timeouts.Create(ctx, defaultWaitTimeout)
+	createTimeout, diags := r.CreateTimeout(ctx, data.Timeouts)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
