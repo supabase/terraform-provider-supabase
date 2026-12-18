@@ -81,9 +81,9 @@ resource "supabase_project" "production" {
 
 Optional:
 
-- `create` (String) Defaults to `5m`. How long to wait for the new project to become active.
-- `delete` (String) Defaults to `5m`. Only used when `force_destroy` is `true`: how long to keep retrying the delete.
-- `update` (String) Defaults to `5m`. Only used when `instance_size` changes: how long to wait for the project to become active again.
+- `create` (String) Defaults to `30m`. How long to wait for the new project to become active.
+- `delete` (String) Defaults to `10m`. Only used when `force_destroy` is `true`: how long to keep retrying the delete.
+- `update` (String) Defaults to `10m`. Only used when `instance_size` changes: how long to wait for the project to become active again.
 
 ## Import
 
