@@ -56,7 +56,7 @@ resource "supabase_project" "production" {
 
 - `name` (String) Name of the project, as shown in the dashboard. Changing it renames the project in place.
 - `organization_id` (String) Slug of the organization that owns the project, the short identifier after `/org/` in the Supabase dashboard URL (also shown under **Organization Settings**). Changing it replaces the project: Terraform deletes the existing project, including its database, and creates a new one.
-- `region` (String) Region where the project's database runs, for example `us-east-1`. See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. Changing it replaces the project: Terraform deletes the existing project, including its database, and creates a new one.
+- `region` (String) Region where the project's database runs, for example `us-east-1`. See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. A code that isn't on that list, such as `us-east1`, fails at plan time. Changing it replaces the project: Terraform deletes the existing project, including its database, and creates a new one.
 
 ### Optional
 

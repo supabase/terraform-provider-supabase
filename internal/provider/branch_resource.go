@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
@@ -23,6 +24,7 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/retry"
+	"github.com/supabase/terraform-provider-supabase/internal/validators"
 )
 
 // branchInsertFailedMessage is the API error text returned, with status 409, when a branch can't be created yet, as
@@ -118,9 +120,13 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			"region": schema.StringAttribute{
 				MarkdownDescription: "Region where the branch database runs, for example `us-east-1`. " +
 					"See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. " +
+					"A code that isn't on that list, such as `us-east1`, fails at plan time. " +
 					"If you leave it out, Supabase chooses the region. " +
 					"Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one.",
 				Optional: true,
+				Validators: []validator.String{
+					validators.Region(),
+				},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},

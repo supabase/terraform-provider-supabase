@@ -60,7 +60,7 @@ resource "supabase_branch" "staging" {
 ### Optional
 
 - `persistent` (Boolean) Whether the branch is persistent. A persistent branch stays until you delete it, instead of being cleaned up with its Git branch, which suits long-lived environments such as staging. Defaults to `false`. Setting it to `true` fails on plans that don't include persistent branches.
-- `region` (String) Region where the branch database runs, for example `us-east-1`. See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. If you leave it out, Supabase chooses the region. Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one.
+- `region` (String) Region where the branch database runs, for example `us-east-1`. See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. A code that isn't on that list, such as `us-east1`, fails at plan time. If you leave it out, Supabase chooses the region. Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
