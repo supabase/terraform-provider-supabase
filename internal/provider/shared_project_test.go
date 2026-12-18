@@ -33,9 +33,7 @@ func testAccUniqueSuffix() string {
 	return strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 }
 
-// sharedProjectWaitTimeout is how long the shared project gets to become healthy. It is longer than
-// defaultWaitTimeout because a slow startup fails every test that uses the project: startups often take a few
-// minutes.
+// sharedProjectWaitTimeout is how long the shared project gets to become healthy.
 const sharedProjectWaitTimeout = 15 * time.Minute
 
 // testAccSharedProject returns the ref of the shared project, creating it on first use and waiting until it is

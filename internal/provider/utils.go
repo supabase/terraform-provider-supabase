@@ -32,8 +32,6 @@ func NullableToString[T ~string](n nullable.Nullable[T]) tftypes.String {
 	return tftypes.StringNull()
 }
 
-const defaultWaitTimeout = 5 * time.Minute
-
 var terminalProjectStatuses = []api.V1ProjectWithDatabaseResponseStatus{
 	api.V1ProjectWithDatabaseResponseStatusGOINGDOWN,
 	api.V1ProjectWithDatabaseResponseStatusINITFAILED,
