@@ -48,6 +48,7 @@ jobs:
     outputs:
       acceptance: ${{ steps.select.outputs.acceptance }}
       run: ${{ steps.select.outputs.run }}
+      superseded: ${{ steps.fresh.outputs.superseded }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,13 +68,26 @@ jobs:
           fi
           # An empty base makes the script run every test.
           BASE="$base" EVENT_NAME=pull_request bash .github/scripts/select-acceptance-tests.sh
+      # A push to main cancels the run in progress, so a run for an older commit must not reach the
+      # concurrency group after a newer one, or it would cancel the run for the newer commit. A run
+      # joins the group when its acceptance job starts, which is after the build, so the order is
+      # not the order of the pushes. Here a push run for a commit that main has moved past is
+      # skipped. If main can't be read, the run goes ahead.
+      - id: fresh
+        if: github.event_name == 'push'
+        run: |
+          tip=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1 || true)
+          if [ -n "$tip" ] && [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "main is now at $tip, so $GITHUB_SHA is skipped and the newer commit is tested instead." >> "$GITHUB_STEP_SUMMARY"
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+          fi
 
   # Run acceptance tests with the latest stable Terraform CLI.
   testacc:
     # Pull requests run only the tests for changed files, so the name says which kind of run this is.
     name: Run acceptance tests (${{ github.event_name == 'pull_request_target' && 'changes' || 'all' }})
     needs: changes
-    if: needs.changes.outputs.acceptance == 'true'
+    if: needs.changes.outputs.acceptance == 'true' && needs.changes.outputs.superseded != 'true'
     runs-on: ubuntu-latest
     # Room for setup (about 5 minutes), go test's own 120-minute timeout, and the sweep step's 35
     # minutes, so a run that uses its full test budget still cleans up after itself.
@@ -83,7 +97,8 @@ jobs:
     # once. Pull requests get a group each, so one cannot cancel another. A push to main cancels the
     # run in progress on main, including the nightly run, because a push tests every acceptance test
     # on a commit that includes the earlier one. The nightly run doesn't cancel a run in progress.
-    # It waits, and a later push can still replace it while it waits.
+    # It waits, and a later push can still replace it while it waits. The `changes` job skips a push
+    # run whose commit is no longer the tip of main, so an older commit never cancels a newer one.
     concurrency:
       group: ${{ github.event_name == 'pull_request_target' && format('testacc-pr-{0}', github.event.pull_request.number) || 'testacc-main' }}
       cancel-in-progress: ${{ github.event_name != 'schedule' }}
