@@ -1,5 +1,0 @@
-kind: NOTES
-body: 'resource/supabase_branch: Deprecate `database.password` and `database.jwt_secret`. They are stored in Terraform state in plaintext and will be removed in a future major version. Use the `supabase_branch` ephemeral resource instead'
-time: 2026-12-21T09:38:19-05:00
-custom:
-    PR: "539"
