@@ -118,10 +118,11 @@ func TestBranchEphemeralResource_Open(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		status    int
-		body      string
-		want      BranchEphemeralResourceModel
-		wantError string
+		status      int
+		contentType string
+		body        string
+		want        BranchEphemeralResourceModel
+		wantError   string
 	}{
 		"all details": {
 			status: http.StatusOK,
@@ -167,6 +168,13 @@ func TestBranchEphemeralResource_Open(t *testing.T) {
 			body:      `{"message":"forbidden"}`,
 			wantError: "unable to read branch database, got status 403",
 		},
+		"details without a JSON content type": {
+			// The client doesn't decode the body, which holds the credentials, so the error must leave it out.
+			status:      http.StatusOK,
+			contentType: "text/plain",
+			body:        `{"ref":"ref","db_host":"host","db_port":5432,"db_pass":"secret-password","jwt_secret":"secret-jwt"}`,
+			wantError:   `unable to read branch database, got status 200 with content type "text/plain"`,
+		},
 	}
 
 	for name, tt := range tests {
@@ -179,7 +187,11 @@ func TestBranchEphemeralResource_Open(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				w.Header().Set("Content-Type", "application/json")
+				contentType := tt.contentType
+				if contentType == "" {
+					contentType = "application/json"
+				}
+				w.Header().Set("Content-Type", contentType)
 				w.WriteHeader(tt.status)
 				_, _ = w.Write([]byte(tt.body))
 			}))
@@ -200,8 +212,14 @@ func TestBranchEphemeralResource_Open(t *testing.T) {
 				if !resp.Diagnostics.HasError() {
 					t.Fatalf("expected an error containing %q", tt.wantError)
 				}
-				if got := resp.Diagnostics.Errors()[0].Detail(); !strings.Contains(got, tt.wantError) {
+				got := resp.Diagnostics.Errors()[0].Detail()
+				if !strings.Contains(got, tt.wantError) {
 					t.Errorf("error = %q, want it to contain %q", got, tt.wantError)
+				}
+				for _, secret := range []string{"secret-password", "secret-jwt"} {
+					if strings.Contains(got, secret) {
+						t.Errorf("error = %q, must not contain %q", got, secret)
+					}
 				}
 				return
 			}

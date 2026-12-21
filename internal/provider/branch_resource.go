@@ -403,6 +403,12 @@ func getBranchDetail(ctx context.Context, id string, client *api.ClientWithRespo
 	if httpResp.StatusCode() == http.StatusNotFound {
 		return nil, errs.NewNotFoundErr("branch", id)
 	}
+	if httpResp.StatusCode() == http.StatusOK && httpResp.JSON200 == nil {
+		// The client decodes a 200 only when it's labeled as JSON. The body holds the branch's password and JWT
+		// secret, so leave it out of the error.
+		return nil, fmt.Errorf("unable to read branch database, got status 200 with content type %q",
+			httpResp.HTTPResponse.Header.Get("Content-Type"))
+	}
 	if httpResp.JSON200 == nil {
 		return nil, fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
