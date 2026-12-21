@@ -29,6 +29,7 @@ import (
 
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/testhttp"
 )
 
 func TestAccProjectResource_basic(t *testing.T) {
@@ -577,11 +578,10 @@ func TestProjectResource_updatePassword(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		prior  projectPasswords
-		config projectPasswords
-		plan   *projectPasswords // Planned values; nil means config without the write-only value.
-		status int               // Status of the PATCH response; 0 means no PATCH is expected.
-		body   string            // Body of the PATCH response.
+		prior   projectPasswords
+		config  projectPasswords
+		plan    *projectPasswords // Planned values; nil means config without the write-only value.
+		replies []testhttp.Reply  // Responses to successive PATCH calls; empty means no PATCH is expected.
 
 		wantSent    string // Password in the PATCH body.
 		wantVersion int64  // database_password_wo_version in the returned state; 0 means null.
@@ -590,8 +590,7 @@ func TestProjectResource_updatePassword(t *testing.T) {
 		"version bump sends the write-only password": {
 			prior:       projectPasswords{version: 1},
 			config:      projectPasswords{writeOnly: "rotated", version: 2},
-			status:      http.StatusOK,
-			body:        `{"message":"ok"}`,
+			replies:     []testhttp.Reply{{Status: http.StatusOK, Body: `{"message":"ok"}`}},
 			wantSent:    "rotated",
 			wantVersion: 2,
 		},
@@ -603,17 +602,25 @@ func TestProjectResource_updatePassword(t *testing.T) {
 		"failed rotation keeps the old version": {
 			prior:       projectPasswords{version: 1},
 			config:      projectPasswords{writeOnly: "rotated", version: 2},
-			status:      http.StatusForbidden,
-			body:        `{"message":"rotation denied"}`,
+			replies:     []testhttp.Reply{{Status: http.StatusForbidden, Body: `{"message":"rotation denied"}`}},
 			wantSent:    "rotated",
 			wantVersion: 1,
-			wantErr:     "rotation denied",
+			wantErr:     `got status 403: {"message":"rotation denied"}`,
+		},
+		"dropped database connection is retried": {
+			prior:  projectPasswords{version: 1},
+			config: projectPasswords{writeOnly: "rotated", version: 2},
+			replies: []testhttp.Reply{
+				{Status: http.StatusInternalServerError, Body: `{"message":"Failed to update password: Connection terminated unexpectedly"}`},
+				{Status: http.StatusOK, Body: `{"message":"ok"}`},
+			},
+			wantSent:    "rotated",
+			wantVersion: 2,
 		},
 		"inline to write-only sends the write-only password": {
 			prior:       projectPasswords{password: "inline"},
 			config:      projectPasswords{writeOnly: "write-only", version: 1},
-			status:      http.StatusOK,
-			body:        `{"message":"ok"}`,
+			replies:     []testhttp.Reply{{Status: http.StatusOK, Body: `{"message":"ok"}`}},
 			wantSent:    "write-only",
 			wantVersion: 1,
 		},
@@ -623,16 +630,14 @@ func TestProjectResource_updatePassword(t *testing.T) {
 			prior:       projectPasswords{password: "inline"},
 			config:      projectPasswords{writeOnly: "newpass", version: 1},
 			plan:        &projectPasswords{password: "inline", version: 1},
-			status:      http.StatusOK,
-			body:        `{"message":"ok"}`,
+			replies:     []testhttp.Reply{{Status: http.StatusOK, Body: `{"message":"ok"}`}},
 			wantSent:    "newpass",
 			wantVersion: 1,
 		},
 		"write-only to inline sends the inline password": {
 			prior:    projectPasswords{version: 1},
 			config:   projectPasswords{password: "inline"},
-			status:   http.StatusOK,
-			body:     `{"message":"ok"}`,
+			replies:  []testhttp.Reply{{Status: http.StatusOK, Body: `{"message":"ok"}`}},
 			wantSent: "inline",
 		},
 	}
@@ -646,8 +651,7 @@ func TestProjectResource_updatePassword(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
 				defer mu.Unlock()
-				w.Header().Set("Content-Type", "application/json")
-				if tc.status == 0 || r.Method != http.MethodPatch || r.URL.Path != dbPasswordApiPath {
+				if len(sent) >= len(tc.replies) || r.Method != http.MethodPatch || r.URL.Path != dbPasswordApiPath {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					w.WriteHeader(http.StatusInternalServerError)
 					return
@@ -659,9 +663,9 @@ func TestProjectResource_updatePassword(t *testing.T) {
 				if want := map[string]any{"password": tc.wantSent}; !maps.Equal(body, want) {
 					t.Errorf("PATCH body = %v, want %v", body, want)
 				}
+				reply := tc.replies[len(sent)]
 				sent = append(sent, fmt.Sprint(body["password"]))
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
+				reply.Write(w)
 			}))
 			defer server.Close()
 
@@ -702,12 +706,8 @@ func TestProjectResource_updatePassword(t *testing.T) {
 
 			mu.Lock()
 			defer mu.Unlock()
-			wantPatches := 0
-			if tc.status != 0 {
-				wantPatches = 1
-			}
-			if len(sent) != wantPatches {
-				t.Errorf("PATCH calls = %d, want %d", len(sent), wantPatches)
+			if len(sent) != len(tc.replies) {
+				t.Errorf("PATCH calls = %d, want %d", len(sent), len(tc.replies))
 			}
 
 			var version types.Int64
