@@ -76,7 +76,7 @@ jobs:
       - id: fresh
         if: github.event_name == 'push'
         run: |
-          tip=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1 || true)
+          tip=$(timeout 60 git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1 || true)
           if [ -n "$tip" ] && [ "$tip" != "$GITHUB_SHA" ]; then
             echo "main is now at $tip, so $GITHUB_SHA is skipped and the newer commit is tested instead." >> "$GITHUB_STEP_SUMMARY"
             echo "superseded=true" >> "$GITHUB_OUTPUT"
