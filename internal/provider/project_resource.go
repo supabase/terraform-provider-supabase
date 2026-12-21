@@ -28,6 +28,7 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/retry"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
+	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
 const (
@@ -52,12 +53,16 @@ var (
 func NewProjectResource() resource.Resource {
 	r := projectResource{}
 	r.SetName("project")
+	r.SetDefaultCreateTimeout(30*time.Minute, "How long to wait for the new project to become active.")
+	r.SetDefaultUpdateTimeout(10*time.Minute, "Only used when `instance_size` changes: how long to wait for the project to become active again.")
+	r.SetDefaultDeleteTimeout(10*time.Minute, "Only used when `force_destroy` is `true`: how long to keep retrying the delete.")
 	return &r
 }
 
 // projectResource defines the resource implementation.
 type projectResource struct {
 	framework.ResourceWithConfigure
+	framework.WithTimeouts
 }
 
 // ProjectResourceModel describes the resource data model.
@@ -85,14 +90,7 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).",
 
 		Blocks: map[string]schema.Block{
-			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create:            true,
-				CreateDescription: "Defaults to `5m`. How long to wait for the new project to become active.",
-				Update:            true,
-				UpdateDescription: "Defaults to `5m`. Only used when `instance_size` changes: how long to wait for the project to become active again.",
-				Delete:            true,
-				DeleteDescription: "Defaults to `5m`. Only used when `force_destroy` is `true`: how long to keep retrying the delete.",
-			}),
+			"timeouts": r.TimeoutsBlock(ctx),
 		},
 		Attributes: map[string]schema.Attribute{
 			"organization_id": schema.StringAttribute{
@@ -263,7 +261,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	createTimeout, diags := data.Timeouts.Create(ctx, defaultWaitTimeout)
+	createTimeout, diags := r.CreateTimeout(ctx, data.Timeouts)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -285,7 +283,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.State.SetAttribute(ctx, path.Root("id"), data.Id.ValueString())
 
 	// Wait for project to be fully provisioned
-	resp.Diagnostics.Append(waitForProjectActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)...)
+	resp.Diagnostics.Append(wait.ProjectActive(ctx, data.Id.ValueString(), r.Client(), createTimeout)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -343,7 +341,7 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	updateTimeout, diags := plan.Timeouts.Update(ctx, defaultWaitTimeout)
+	updateTimeout, diags := r.UpdateTimeout(ctx, plan.Timeouts)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -390,7 +388,7 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	timeout := permissionRetryTimeout
 	retryMessages := []string{missingPermissionMessage}
 	if data.ForceDestroy.ValueBool() {
-		deleteTimeout, diags := data.Timeouts.Delete(ctx, defaultWaitTimeout)
+		deleteTimeout, diags := r.DeleteTimeout(ctx, data.Timeouts)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -579,7 +577,7 @@ func updateInstanceSize(ctx context.Context, plan *ProjectResourceModel, client 
 	}
 
 	// Wait for project to be active after resize
-	if diags := waitForProjectActive(ctx, plan.Id.ValueString(), client, timeout); diags.HasError() {
+	if diags := wait.ProjectActive(ctx, plan.Id.ValueString(), client, timeout); diags.HasError() {
 		return diags
 	}
 

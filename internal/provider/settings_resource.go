@@ -29,6 +29,7 @@ import (
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -54,12 +55,17 @@ func isSslEnforcementUnsupported(body []byte) bool {
 func NewSettingsResource() resource.Resource {
 	r := settingsResource{}
 	r.SetName("settings")
+	r.SetDefaultCreateTimeout(10*time.Minute, "How long to wait for the project and the services these settings configure to be healthy, "+
+		"before the settings are applied, and again after an `ssl_enforcement` change restarts the database. If they aren't healthy in time, the create fails.")
+	r.SetDefaultUpdateTimeout(10*time.Minute, "How long to wait for the project and the services these settings configure to be healthy, "+
+		"before the changes are applied, and again after an `ssl_enforcement` change restarts the database. If they aren't healthy in time, the update fails.")
 	return &r
 }
 
 // settingsResource defines the resource implementation.
 type settingsResource struct {
 	framework.ResourceWithConfigure
+	framework.WithTimeouts
 }
 
 // SettingsResourceModel describes the resource data model.
@@ -83,11 +89,7 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 			"-> **Plan requirements:** Some settings are only available on certain plans or incur additional cost, and the API may reject them on a plan that doesn't include them. See [Supabase pricing](https://supabase.com/pricing) for what each plan includes.",
 
 		Blocks: map[string]schema.Block{
-			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create: true,
-				Update: true,
-				Delete: false,
-			}),
+			"timeouts": r.TimeoutsBlock(ctx),
 		},
 		Attributes: map[string]schema.Attribute{
 			"project_ref": schema.StringAttribute{
@@ -266,7 +268,7 @@ func (r *settingsResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	createTimeout, diags := data.Timeouts.Create(ctx, defaultWaitTimeout)
+	createTimeout, diags := r.CreateTimeout(ctx, data.Timeouts)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -275,7 +277,7 @@ func (r *settingsResource) Create(ctx context.Context, req resource.CreateReques
 	// All waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(createTimeout)
 	services := servicesForSettings(data, nil)
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), services, deadline)...)
+	resp.Diagnostics.Append(wait.ProjectAndServicesActive(ctx, data.ProjectRef.ValueString(), r.Client(), services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -412,7 +414,7 @@ func (r *settingsResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
-	updateTimeout, diags := planData.Timeouts.Update(ctx, defaultWaitTimeout)
+	updateTimeout, diags := r.UpdateTimeout(ctx, planData.Timeouts)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -421,7 +423,7 @@ func (r *settingsResource) Update(ctx context.Context, req resource.UpdateReques
 	// All waits share the configured timeout instead of each getting the full duration.
 	deadline := time.Now().Add(updateTimeout)
 	services := servicesForSettings(planData, &stateData)
-	resp.Diagnostics.Append(waitForProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.Client(), services, deadline)...)
+	resp.Diagnostics.Append(wait.ProjectAndServicesActive(ctx, planData.ProjectRef.ValueString(), r.Client(), services, deadline)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -778,7 +780,7 @@ func updateSslEnforcementConfig(ctx context.Context, plan *SettingsResourceModel
 	}
 	plan.SslEnforcement = types.BoolValue(desired)
 	// Wait for the services this apply writes to recover from the database reboot.
-	return waitForServicesActive(ctx, projectRef, client, services, time.Until(deadline))
+	return wait.ServicesActive(ctx, projectRef, client, services, time.Until(deadline))
 }
 
 // unavailableSettings is the warning a read helper returns when a settings

@@ -1,0 +1,5 @@
+kind: FEATURES
+body: '**New Ephemeral Resource:** `supabase_branch`'
+time: 2026-12-18T14:17:42-05:00
+custom:
+    PR: "533"

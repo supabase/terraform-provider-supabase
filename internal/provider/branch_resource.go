@@ -25,12 +25,21 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/retry"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
+	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
 // branchInsertFailedMessage is the API error text returned, with status 409, when a branch can't be created yet, as
 // happens shortly after the parent project is created or branching is enabled on it. No branch is created, so the
 // request is safe to send again.
 const branchInsertFailedMessage = "failed to insert preview branch"
+
+// branchSecretDeprecationMessage returns the message shown when the database secret attribute name is used. The
+// secrets are stored in state in plaintext, and the supabase_branch ephemeral resource reads them without storing them.
+func branchSecretDeprecationMessage(name string) string {
+	return "database." + name + " is deprecated and will be removed in a future major version. " +
+		"It is stored in Terraform state in plaintext. " +
+		"Read it with the supabase_branch ephemeral resource instead, which doesn't store it in state."
+}
 
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
@@ -96,6 +105,8 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			"The first branch you create for a project also turns branching on for it, which creates the project's default `Production` branch. " +
 			"Destroying a branch deletes its database.\n\n" +
 			"~> **Note:** `database.password` and `database.jwt_secret` are stored in Terraform state in plaintext. " +
+			"They are deprecated and will be removed in a future major version. " +
+			"Read them with the `supabase_branch` ephemeral resource instead, which doesn't store them in state. " +
 			"See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).",
 
 		Blocks: map[string]schema.Block{
@@ -159,14 +170,20 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 						Computed:            true,
 					},
 					"password": schema.StringAttribute{
-						MarkdownDescription: "Password of the database user.",
-						Sensitive:           true,
-						Computed:            true,
+						MarkdownDescription: "Password of the database user. " +
+							"It is stored in state in plaintext and will be removed in a future major version. " +
+							"Read it with the `supabase_branch` ephemeral resource instead.",
+						DeprecationMessage: branchSecretDeprecationMessage("password"),
+						Sensitive:          true,
+						Computed:           true,
 					},
 					"jwt_secret": schema.StringAttribute{
-						MarkdownDescription: "Secret the branch uses to sign and verify JSON Web Tokens (JWTs).",
-						Sensitive:           true,
-						Computed:            true,
+						MarkdownDescription: "Secret the branch uses to sign and verify JSON Web Tokens (JWTs). " +
+							"It is stored in state in plaintext and will be removed in a future major version. " +
+							"Read it with the `supabase_branch` ephemeral resource instead.",
+						DeprecationMessage: branchSecretDeprecationMessage("jwt_secret"),
+						Sensitive:          true,
+						Computed:           true,
 					},
 					"version": schema.StringAttribute{
 						MarkdownDescription: "Postgres version of the branch database.",
@@ -223,7 +240,7 @@ func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	// The API returns the branch before its database is provisioned, so wait for it and keep the details of the
 	// healthy branch.
-	branch, diags := waitForBranchActive(ctx, data.Id.ValueString(), r.Client(), time.Until(deadline))
+	branch, diags := wait.BranchActive(ctx, data.Id.ValueString(), r.Client(), time.Until(deadline))
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -370,17 +387,33 @@ func readBranchFromList(ctx context.Context, state *BranchResourceModel, client 
 
 // readBranchDatabase refreshes the database block from the API. It returns an errs.NotFoundErr when the branch no longer exists.
 func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client *api.ClientWithResponses) error {
-	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, state.Id.ValueString())
+	branch, err := getBranchDetail(ctx, state.Id.ValueString(), client)
 	if err != nil {
-		return fmt.Errorf("unable to read branch database, got error: %w", err)
+		return err
+	}
+	return setBranchDatabase(ctx, state, branch)
+}
+
+// getBranchDetail returns the database details of the branch with UUID id. It returns an errs.NotFoundErr when the
+// branch doesn't exist.
+func getBranchDetail(ctx context.Context, id string, client *api.ClientWithResponses) (*api.BranchDetailResponse, error) {
+	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read branch database, got error: %w", err)
 	}
 	if httpResp.StatusCode() == http.StatusNotFound {
-		return errs.NewNotFoundErr("branch", state.Id.ValueString())
+		return nil, errs.NewNotFoundErr("branch", id)
+	}
+	if httpResp.StatusCode() == http.StatusOK && httpResp.JSON200 == nil {
+		// The client decodes a 200 only when it's labeled as JSON. The body holds the branch's password and JWT
+		// secret, so leave it out of the error.
+		return nil, fmt.Errorf("unable to read branch database, got status 200 with content type %q",
+			httpResp.HTTPResponse.Header.Get("Content-Type"))
 	}
 	if httpResp.JSON200 == nil {
-		return fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
+		return nil, fmt.Errorf("unable to read branch database, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
-	return setBranchDatabase(ctx, state, httpResp.JSON200)
+	return httpResp.JSON200, nil
 }
 
 // setBranchDatabase sets the database block of state from the branch details.

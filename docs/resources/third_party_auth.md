@@ -126,7 +126,7 @@ resource "supabase_third_party_auth" "custom_oidc" {
 
 Optional:
 
-- `create` (String) Defaults to `5m`. How long to wait for the project and its Auth service to be healthy before the integration is created. This only matters when the project isn't ready yet, for example because the same configuration just created it. If they aren't healthy in time, the create fails.
+- `create` (String) Defaults to `10m`. How long to wait for the project and its Auth service to be healthy before the integration is created. This only matters when the project isn't ready yet, for example because the same configuration just created it. If they aren't healthy in time, the create fails.
 
 ## Import
 

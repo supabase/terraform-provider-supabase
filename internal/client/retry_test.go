@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/supabase/cli/pkg/api"
+
+	"github.com/supabase/terraform-provider-supabase/internal/testhttp"
 )
 
 func testRetryClient(t *testing.T, serverURL string) *api.Client {
@@ -236,13 +238,6 @@ func TestRetry_WriteSucceedsAfter429WithoutRetryAfter(t *testing.T) {
 	}
 }
 
-// roundTripFunc answers requests without a network, so a test can run on synctest's fake clock.
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 // A request that keeps getting 429s is retried for the whole rate limit budget, however short the waits are. Then
 // the caller gets the API's 429 as it was sent.
 func TestRetry_RateLimitBudgetSpentReturns429(t *testing.T) {
@@ -251,7 +246,7 @@ func TestRetry_RateLimitBudgetSpentReturns429(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const message = `{"message":"Please wait a few seconds before retrying"}`
 		attempts := 0
-		base := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		base := &http.Client{Transport: testhttp.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			checkRequest(t, req, http.MethodDelete, "/v1/projects/project-ref")
 			attempts++
 			return &http.Response{

@@ -51,29 +51,6 @@ var allServicesHealthy = []api.V1ServiceHealthResponse{
 	{Name: api.V1ServiceHealthResponseNameStorage, Status: api.ACTIVEHEALTHY, Healthy: true},
 }
 
-// matchJSONBody is a gock matcher that fails unless the request body equals expected.
-func matchJSONBody(t *testing.T, expected map[string]any) func(*http.Request, *gock.Request) (bool, error) {
-	t.Helper()
-
-	return func(req *http.Request, _ *gock.Request) (bool, error) {
-		bodyBytes, err := io.ReadAll(req.Body)
-		if err != nil {
-			return false, err
-		}
-
-		var actual map[string]any
-		if err := json.Unmarshal(bodyBytes, &actual); err != nil {
-			return false, err
-		}
-
-		if !reflect.DeepEqual(actual, expected) {
-			return false, fmt.Errorf("unexpected request body: got %#v, want %#v", actual, expected)
-		}
-
-		return true, nil
-	}
-}
-
 // jsonSubsetCheck is a knownvalue.Check for JSON-encoded string attributes. It
 // passes when every expected key is present with an equal value, ignoring any
 // extra keys the API returns.
@@ -1011,80 +988,6 @@ func TestParseConfigGenericResponseWithoutState(t *testing.T) {
 	}
 }
 
-func TestAccSettingsResource_WaitsForProjectActive(t *testing.T) {
-	defer gock.OffAll()
-
-	gock.New(defaultApiEndpoint).
-		Get(projectApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
-			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusCOMINGUP,
-		})
-
-	gock.New(defaultApiEndpoint).
-		Get(projectApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
-			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
-		})
-	gock.New(defaultApiEndpoint).
-		Get(postgrestApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{DbSchema: "public,storage,graphql_public"})
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		Reply(http.StatusOK).
-		JSON(allServicesHealthy)
-
-	gock.New(defaultApiEndpoint).
-		Post(networkRestrictionsApiPath).
-		Reply(http.StatusCreated).
-		JSON(api.NetworkRestrictionsResponse{
-			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: new([]string{"0.0.0.0/0"}),
-			},
-		})
-
-	gock.New(defaultApiEndpoint).
-		Get(networkRestrictionsApiPath).
-		Reply(http.StatusOK).
-		JSON(api.NetworkRestrictionsResponse{
-			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: new([]string{"0.0.0.0/0"}),
-			},
-		})
-	gock.New(defaultApiEndpoint).
-		Get(networkRestrictionsApiPath).
-		Reply(http.StatusOK).
-		JSON(api.NetworkRestrictionsResponse{
-			Config: api.NetworkRestrictionsRequest{
-				DbAllowedCidrs: new([]string{"0.0.0.0/0"}),
-			},
-		})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-resource "supabase_settings" "test" {
-  project_ref = %q
-  network = jsonencode({
-    restrictions = ["0.0.0.0/0"]
-  })
-}
-`, testProjectRef),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("supabase_settings.test", "id", testProjectRef),
-				),
-			},
-		},
-	})
-}
-
 var sslEnforcementEnabled = fmt.Sprintf(`
 resource "supabase_settings" "test" {
   project_ref     = %q
@@ -1598,138 +1501,6 @@ func TestServicesForSettings(t *testing.T) {
 	}
 }
 
-// A service the configured settings don't touch must not block the apply (issue #395).
-func TestAccSettingsResource_WaitsOnlyForServicesItWrites(t *testing.T) {
-	defer gock.OffAll()
-
-	gock.New(defaultApiEndpoint).
-		Get(projectApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
-			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
-		})
-	// Only a request for exactly the db service matches; asking about realtime would be unmatched.
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		AddMatcher(func(req *http.Request, _ *gock.Request) (bool, error) {
-			return reflect.DeepEqual(req.URL.Query()["services"], []string{"db"}), nil
-		}).
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameDb, Status: api.ACTIVEHEALTHY, Healthy: true},
-		})
-	gock.New(defaultApiEndpoint).
-		Post(networkRestrictionsApiPath).
-		Reply(http.StatusCreated).
-		JSON(api.NetworkRestrictionsResponse{
-			Config: api.NetworkRestrictionsRequest{DbAllowedCidrs: new([]string{"0.0.0.0/0"})},
-		})
-	gock.New(defaultApiEndpoint).
-		Get(networkRestrictionsApiPath).
-		Reply(http.StatusOK).
-		JSON(api.NetworkRestrictionsResponse{
-			Config: api.NetworkRestrictionsRequest{DbAllowedCidrs: new([]string{"0.0.0.0/0"})},
-		})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-resource "supabase_settings" "test" {
-  project_ref = %q
-  network = jsonencode({
-    restrictions = ["0.0.0.0/0"]
-  })
-}
-`, testProjectRef),
-				Check: resource.TestCheckResourceAttr("supabase_settings.test", "id", testProjectRef),
-			},
-		},
-	})
-
-	if !gock.IsDone() {
-		t.Fatalf("unconsumed mocks: %v", gock.Pending())
-	}
-}
-
-// Covers issue #395 end to end: an apply that writes only auth ignores other services,
-// keeps polling while auth is briefly unhealthy, and succeeds once it recovers.
-func TestAccSettingsResource_RidesOutBriefUnhealthyService(t *testing.T) {
-	defer gock.OffAll()
-
-	onlyAuth := func(req *http.Request, _ *gock.Request) (bool, error) {
-		return reflect.DeepEqual(req.URL.Query()["services"], []string{"auth"}), nil
-	}
-	authConfig := api.AuthConfigResponse{
-		SiteUrl:           nullable.NewNullableWithValue("http://localhost:3000"),
-		MailerOtpExp:      3600,
-		MfaPhoneOtpLength: 6,
-		SmsOtpLength:      6,
-		SmtpAdminEmail:    nullable.NewNullNullable[openapi_types.Email](),
-	}
-
-	// Register sub-paths before the project path: gock matches paths as regexes.
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		AddMatcher(onlyAuth).
-		Times(2).
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.UNHEALTHY, Healthy: false, Error: new(`{"error": "Service health check failed"}`)},
-		})
-	gock.New(defaultApiEndpoint).
-		Get(healthApiPath).
-		AddMatcher(onlyAuth).
-		Reply(http.StatusOK).
-		JSON([]api.V1ServiceHealthResponse{
-			{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
-		})
-	gock.New(defaultApiEndpoint).
-		Patch(authConfigApiPath).
-		AddMatcher(matchJSONBody(t, map[string]any{"site_url": "http://localhost:3000"})).
-		Reply(http.StatusOK).
-		JSON(authConfig)
-	gock.New(defaultApiEndpoint).
-		Get(authConfigApiPath).
-		Reply(http.StatusOK).
-		JSON(authConfig)
-	gock.New(defaultApiEndpoint).
-		Get(projectApiPath).
-		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
-			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
-		})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-resource "supabase_settings" "test" {
-  project_ref = %q
-  auth = jsonencode({
-    site_url = "http://localhost:3000"
-  })
-  timeouts {
-    create = "1m"
-  }
-}
-`, testProjectRef),
-				Check: resource.TestCheckResourceAttr("supabase_settings.test", "id", testProjectRef),
-			},
-		},
-	})
-
-	if !gock.IsDone() {
-		t.Fatalf("unconsumed mocks: %v", gock.Pending())
-	}
-}
-
 // settingsReadReply is the canned response for one route of newSettingsReadClient.
 type settingsReadReply struct {
 	status int
@@ -1926,8 +1697,7 @@ func TestSettingsResource_Read(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := new(settingsResource)
-			r.SetClient(newSettingsReadClient(t, tc.routes))
+			r := newTestSettingsResource(t, newSettingsReadClient(t, tc.routes))
 			s := testResourceSchema(t, r)
 			attrs := map[string]string{"id": tc.ref, "project_ref": tc.ref}
 			maps.Copy(attrs, tc.state)
@@ -2043,8 +1813,7 @@ func TestSettingsResource_ImportState(t *testing.T) {
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := new(settingsResource)
-			r.SetClient(newSettingsReadClient(t, tc.routes))
+			r := newTestSettingsResource(t, newSettingsReadClient(t, tc.routes))
 			s := testResourceSchema(t, r)
 			resp := &fwresource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(t.Context()), nil)}}
 			r.ImportState(t.Context(), fwresource.ImportStateRequest{ID: testProjectRef}, resp)
@@ -2216,7 +1985,7 @@ func TestParseNetworkConfig(t *testing.T) {
 func TestSettingsResource_ValidateConfig(t *testing.T) {
 	t.Parallel()
 
-	r := new(settingsResource)
+	r := newTestSettingsResource(t, nil)
 	s := testResourceSchema(t, r)
 
 	testCases := map[string]struct {
@@ -2505,4 +2274,16 @@ func TestNetworkConfigRoundTrip(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newTestSettingsResource builds the resource through its constructor, which sets the default timeouts, and points it
+// at client.
+func newTestSettingsResource(t *testing.T, client *api.ClientWithResponses) *settingsResource {
+	t.Helper()
+	r, ok := NewSettingsResource().(*settingsResource)
+	if !ok {
+		t.Fatalf("NewSettingsResource returned %T, want *settingsResource", NewSettingsResource())
+	}
+	r.SetClient(client)
+	return r
 }

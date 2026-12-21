@@ -17,6 +17,7 @@ import (
 	sdkresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
 // sharedProject is a project that live tests share when they only need a project to put their objects in. It is
@@ -33,9 +34,7 @@ func testAccUniqueSuffix() string {
 	return strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 }
 
-// sharedProjectWaitTimeout is how long the shared project gets to become healthy. It is longer than
-// defaultWaitTimeout because a slow startup fails every test that uses the project: startups often take a few
-// minutes.
+// sharedProjectWaitTimeout is how long the shared project gets to become healthy.
 const sharedProjectWaitTimeout = 15 * time.Minute
 
 // testAccSharedProject returns the ref of the shared project, creating it on first use and waiting until it is
@@ -94,7 +93,7 @@ func createSharedProject(ctx context.Context, organizationID string) (string, er
 
 	ref := data.Id.ValueString()
 	log.Printf("[INFO] Created shared test project %q (id: %s)", data.Name.ValueString(), ref)
-	if diags := waitForProjectActive(ctx, ref, client, sharedProjectWaitTimeout); diags.HasError() {
+	if diags := wait.ProjectActive(ctx, ref, client, sharedProjectWaitTimeout); diags.HasError() {
 		return ref, fmt.Errorf("waiting for project %s to become healthy: %w", ref, diagnosticsError(diags))
 	}
 	return ref, nil
