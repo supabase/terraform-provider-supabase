@@ -26,8 +26,9 @@ import (
 // A call cancelled at the deadline fails with the context's error, so in that case this function returns the last
 // error that was retried instead, which says why the call never succeeded.
 //
-// Retry only errors that mean the request had no effect. A write that failed any other way may have taken effect, so
-// sending it again could do it twice.
+// Retry a write only when the error means the request had no effect, or when the write leaves the same result however
+// many times it is sent, such as setting a value. A write that failed any other way may have taken effect, so sending
+// it again could do it twice.
 func WhenErrMessageContains(ctx context.Context, timeout time.Duration, fn func(ctx context.Context) error, messages ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

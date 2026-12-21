@@ -41,6 +41,13 @@ const (
 
 	// permissionRetryTimeout is how long a delete without force_destroy is retried after a missing permission error.
 	permissionRetryTimeout = time.Minute
+
+	// connectionTerminatedMessage is the API error text returned when the API loses its connection to the project
+	// database while changing it.
+	connectionTerminatedMessage = "connection terminated unexpectedly"
+
+	// databasePasswordRetryTimeout is how long a database password update is retried after the connection drops.
+	databasePasswordRetryTimeout = time.Minute
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -357,7 +364,14 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		resp.Diagnostics.Append(updateDatabasePassword(ctx, &plan, r.Client(), dbPass)...)
+		// The API can lose its connection to the project database while changing the password. Setting the same
+		// password again leaves the same result, so sending it again is safe.
+		err := retry.WhenErrMessageContains(ctx, databasePasswordRetryTimeout, func(ctx context.Context) error {
+			return updateDatabasePassword(ctx, &plan, r.Client(), dbPass)
+		}, connectionTerminatedMessage)
+		if err != nil {
+			resp.Diagnostics.AddError("Client Error", err.Error())
+		}
 	}
 
 	// optional attributes
@@ -617,18 +631,16 @@ func updateName(ctx context.Context, plan *ProjectResourceModel, client *api.Cli
 	return nil
 }
 
-func updateDatabasePassword(ctx context.Context, plan *ProjectResourceModel, client *api.ClientWithResponses, dbPass string) diag.Diagnostics {
+func updateDatabasePassword(ctx context.Context, plan *ProjectResourceModel, client *api.ClientWithResponses, dbPass string) error {
 	httpResp, err := client.V1UpdateDatabasePasswordWithResponse(ctx, plan.Id.ValueString(), api.V1UpdatePasswordBody{
 		Password: dbPass,
 	})
 	if err != nil {
-		msg := fmt.Sprintf("Unable to update database password, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to update database password, got error: %w", err)
 	}
 
 	if httpResp.StatusCode() != http.StatusOK {
-		msg := fmt.Sprintf("Unable to update database password, got error: %s", string(httpResp.Body))
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return fmt.Errorf("unable to update database password, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
 	return nil

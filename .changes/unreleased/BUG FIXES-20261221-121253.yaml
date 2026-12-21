@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_project: Retry a database password update for up to a minute when the API loses its connection to the project database, instead of failing'
+time: 2026-12-21T12:12:53.584529-05:00
+custom:
+    PR: "542"
