@@ -1,5 +1,0 @@
-kind: ENHANCEMENTS
-body: 'resource/supabase_project, resource/supabase_branch: Reject a `region` the provider doesn''t know about at plan time, with an error that lists the valid regions'
-time: 2026-12-17T17:25:04-05:00
-custom:
-    PR: "527"
