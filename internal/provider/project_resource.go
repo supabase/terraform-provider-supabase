@@ -46,7 +46,7 @@ const (
 	// database while changing it.
 	connectionTerminatedMessage = "connection terminated unexpectedly"
 
-	// databasePasswordRetryTimeout is how long a database password update is retried after the connection first drops.
+	// databasePasswordRetryTimeout is how long a database password update is retried after the connection drops.
 	databasePasswordRetryTimeout = time.Minute
 )
 
@@ -365,14 +365,10 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 			return
 		}
 		// The API can lose its connection to the project database while changing the password. Setting the same
-		// password again leaves the same result, so sending it again is safe. The first call runs without the retry
-		// deadline, so the client can wait out rate limits for as long as the server asks.
-		err := updateDatabasePassword(ctx, &plan, r.Client(), dbPass)
-		if err != nil && strings.Contains(strings.ToLower(err.Error()), connectionTerminatedMessage) {
-			err = retry.WhenErrMessageContains(ctx, databasePasswordRetryTimeout, func(ctx context.Context) error {
-				return updateDatabasePassword(ctx, &plan, r.Client(), dbPass)
-			}, connectionTerminatedMessage)
-		}
+		// password again leaves the same result, so sending it again is safe.
+		err := retry.WhenErrMessageContains(ctx, databasePasswordRetryTimeout, func(ctx context.Context) error {
+			return updateDatabasePassword(ctx, &plan, r.Client(), dbPass)
+		}, connectionTerminatedMessage)
 		if err != nil {
 			resp.Diagnostics.AddError("Client Error", err.Error())
 		}
