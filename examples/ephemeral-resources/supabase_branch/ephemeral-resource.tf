@@ -13,8 +13,8 @@ ephemeral "supabase_branch" "preview" {
 locals {
   preview_database_url = format(
     "postgresql://%s:%s@%s:%d/postgres",
-    ephemeral.supabase_branch.preview.user,
-    ephemeral.supabase_branch.preview.password,
+    urlencode(ephemeral.supabase_branch.preview.user),
+    urlencode(ephemeral.supabase_branch.preview.password),
     ephemeral.supabase_branch.preview.host,
     ephemeral.supabase_branch.preview.port,
   )

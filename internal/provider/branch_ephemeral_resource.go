@@ -49,8 +49,10 @@ func (r *branchEphemeralResource) Schema(ctx context.Context, req ephemeral.Sche
 				Required:            true,
 			},
 			"project_ref": schema.StringAttribute{
-				MarkdownDescription: "Reference ID of the branch's own project. A branch is a separate project, so pass this as `project_ref` to resources and data sources that should target the branch.",
-				Computed:            true,
+				MarkdownDescription: "Reference ID of the branch's own project. Like every value of an ephemeral resource, it can only be used in ephemeral contexts. " +
+					"To target the branch from other resources and data sources, use the `project_ref` of a branch listed by the `supabase_branch` data source, " +
+					"or the `database.id` of a `supabase_branch` resource.",
+				Computed: true,
 			},
 			"host": schema.StringAttribute{
 				MarkdownDescription: "Hostname of the branch database.",

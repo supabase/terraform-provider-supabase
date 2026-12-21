@@ -30,8 +30,8 @@ ephemeral "supabase_branch" "preview" {
 locals {
   preview_database_url = format(
     "postgresql://%s:%s@%s:%d/postgres",
-    ephemeral.supabase_branch.preview.user,
-    ephemeral.supabase_branch.preview.password,
+    urlencode(ephemeral.supabase_branch.preview.user),
+    urlencode(ephemeral.supabase_branch.preview.password),
     ephemeral.supabase_branch.preview.host,
     ephemeral.supabase_branch.preview.port,
   )
@@ -51,7 +51,7 @@ locals {
 - `jwt_secret` (String, Sensitive) Secret the branch uses to sign and verify JSON Web Tokens (JWTs).
 - `password` (String, Sensitive) Password of the database user.
 - `port` (Number) Port of the branch database.
-- `project_ref` (String) Reference ID of the branch's own project. A branch is a separate project, so pass this as `project_ref` to resources and data sources that should target the branch.
+- `project_ref` (String) Reference ID of the branch's own project. Like every value of an ephemeral resource, it can only be used in ephemeral contexts. To target the branch from other resources and data sources, use the `project_ref` of a branch listed by the `supabase_branch` data source, or the `database.id` of a `supabase_branch` resource.
 - `status` (String) Status of the branch database when it was read, for example `ACTIVE_HEALTHY`.
 - `user` (String) Database user to connect as.
 - `version` (String) Postgres version of the branch database.
@@ -59,3 +59,5 @@ locals {
 ## Behavior
 
 Terraform reads the branch each time it plans or applies, and never stores the values in state or plan files. When `id` comes from a `supabase_branch` that Terraform hasn't created yet, the read waits until apply.
+
+~> **Note:** The `supabase_branch` resource still stores `database.password` and `database.jwt_secret` in state, and reading the same branch with this ephemeral resource doesn't remove them. Those attributes will be deprecated and removed from the `supabase_branch` resource in a future version. Use this ephemeral resource to read the branch's credentials instead.
