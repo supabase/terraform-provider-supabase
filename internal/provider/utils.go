@@ -211,73 +211,26 @@ const (
 	waitForServicesStatusPending = "WAIT_FOR_SERVICES_STATUS_PENDING"
 )
 
-var allProjectServices = []api.V1GetServicesHealthParamsServices{
-	api.V1GetServicesHealthParamsServicesAuth, api.V1GetServicesHealthParamsServicesDb, api.V1GetServicesHealthParamsServicesDbPostgresUser,
-	api.V1GetServicesHealthParamsServicesPgBouncer, api.V1GetServicesHealthParamsServicesPooler, api.V1GetServicesHealthParamsServicesRealtime,
-	api.V1GetServicesHealthParamsServicesRest, api.V1GetServicesHealthParamsServicesStorage,
-}
-
-// isDataApiDisabled checks whether the Data API (PostgREST) is currently disabled
-// by fetching the project's PostgREST config and checking if db_schema is empty.
-// This is the canonical mechanism used by the Supabase Dashboard to disable the Data API.
-func isDataApiDisabled(ctx context.Context, projectRef string, client *api.ClientWithResponses) (bool, diag.Diagnostics) {
+// isDataApiDisabled reports whether the project's Data API (PostgREST) is disabled, which the dashboard does by
+// emptying db_schema.
+func isDataApiDisabled(ctx context.Context, projectRef string, client *api.ClientWithResponses) (bool, error) {
 	httpResp, err := client.V1GetPostgrestServiceConfigWithResponse(ctx, projectRef)
 	if err != nil {
-		msg := fmt.Sprintf("Unable to fetch PostgREST config for project %s, got error: %s", projectRef, err)
-		return false, diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return false, fmt.Errorf("unable to fetch PostgREST config for project %s, got error: %w", projectRef, err)
 	}
 	if httpResp.JSON200 == nil {
-		msg := fmt.Sprintf("Unable to fetch PostgREST config for project %s, got status %d: %s", projectRef, httpResp.StatusCode(), httpResp.Body)
-		return false, diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return false, fmt.Errorf("unable to fetch PostgREST config for project %s, got status %d: %s", projectRef, httpResp.StatusCode(), httpResp.Body)
 	}
 	return strings.TrimSpace(httpResp.JSON200.DbSchema) == "", nil
 }
 
-// waitForServicesActive waits until the given services are healthy. The rest service is skipped while the Data API is disabled.
+// waitForServicesActive waits until the given services are healthy. The rest service is skipped when the Data API is
+// disabled. A service that is briefly unhealthy, for example while it starts, keeps the wait going until the timeout.
 func waitForServicesActive(ctx context.Context, projectRef string, client *api.ClientWithResponses, services []api.V1GetServicesHealthParamsServices, timeout time.Duration) diag.Diagnostics {
-	getServices := func() []api.V1GetServicesHealthParamsServices {
-		if !slices.Contains(services, api.V1GetServicesHealthParamsServicesRest) {
-			return services
-		}
-		disabled, diags := isDataApiDisabled(ctx, projectRef, client)
-		if diags.HasError() {
-			tflog.Warn(ctx, fmt.Sprintf("Failed to check Data API status for project %s, continuing to check all services: %s", projectRef, diags.Errors()))
-		} else if disabled {
-			return slices.DeleteFunc(slices.Clone(services), func(s api.V1GetServicesHealthParamsServices) bool {
-				return s == api.V1GetServicesHealthParamsServicesRest
-			})
-		}
-		return services
+	if len(services) == 0 {
+		return nil
 	}
 
-	return waitForProjectServicesActive(ctx, projectRef, client, timeout, getServices, "services", "Project Services Unhealthy")
-}
-
-// waitForProjectAndServicesActive waits for the project and then the given services, sharing one deadline.
-func waitForProjectAndServicesActive(ctx context.Context, projectRef string, client *api.ClientWithResponses, services []api.V1GetServicesHealthParamsServices, deadline time.Time) diag.Diagnostics {
-	if diags := waitForProjectActive(ctx, projectRef, client, time.Until(deadline)); diags.HasError() {
-		return diags
-	}
-	return waitForServicesActive(ctx, projectRef, client, services, time.Until(deadline))
-}
-
-func waitForAuthServiceActive(ctx context.Context, projectRef string, client *api.ClientWithResponses, timeout time.Duration) diag.Diagnostics {
-	getServices := func() []api.V1GetServicesHealthParamsServices {
-		return []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
-	}
-
-	return waitForProjectServicesActive(ctx, projectRef, client, timeout, getServices, "auth service", "Project Auth Service Unhealthy")
-}
-
-func waitForProjectServicesActive(
-	ctx context.Context,
-	projectRef string,
-	client *api.ClientWithResponses,
-	timeout time.Duration,
-	getServices func() []api.V1GetServicesHealthParamsServices,
-	serviceLabel string,
-	unhealthySummary string,
-) diag.Diagnostics {
 	// The last refresh can outlive WaitForStateContext, so share its result atomically.
 	var lastUnhealthyErr atomic.Pointer[error]
 
@@ -286,45 +239,42 @@ func waitForProjectServicesActive(
 		Pending: []string{waitForServicesStatusPending},
 		Target:  []string{waitForServicesStatusDone},
 		Refresh: func() (any, string, error) {
-			services := getServices()
+			// Checked on every poll, so a failed Data API check is retried and counts against the timeout.
+			checked := servicesToCheck(ctx, projectRef, client, services)
 			// The health endpoint rejects an empty service list, and there is nothing to wait for.
-			if len(services) == 0 {
-				return services, waitForServicesStatusDone, nil
+			if len(checked) == 0 {
+				return struct{}{}, waitForServicesStatusDone, nil
 			}
-			resp, err := client.V1GetServicesHealthWithResponse(ctx, projectRef, &api.V1GetServicesHealthParams{Services: services})
+			resp, err := client.V1GetServicesHealthWithResponse(ctx, projectRef, &api.V1GetServicesHealthParams{Services: checked})
 			if err != nil {
-				return nil, "", fmt.Errorf("failed to get health information for project %s: %w", serviceLabel, err)
+				return nil, "", fmt.Errorf("failed to get health information for project services: %w", err)
 			}
 			if resp.JSON200 == nil {
 				return nil, "", fmt.Errorf("unexpected status %d: %s", resp.StatusCode(), resp.Body)
 			}
-			tflog.Debug(ctx, fmt.Sprintf("Waiting for project %s to become active", serviceLabel), map[string]any{
+			tflog.Debug(ctx, "Waiting for project services to become active", map[string]any{
 				"project_ref": projectRef,
 				"status":      resp.JSON200,
 			})
 
-			comingupCount := 0
+			pending := false
 			var errs []error
-
 			for _, v := range *resp.JSON200 {
 				switch v.Status {
 				case api.UNHEALTHY:
-					// Services can be briefly unhealthy, e.g. while provisioning, so keep polling until the timeout.
-					errs = append(errs, errorFromServiceErrorDescription(v.Name, v.Error))
-					comingupCount++
+					errs = append(errs, serviceHealthError(v.Name, v.Error))
+					pending = true
 				case api.COMINGUP:
-					comingupCount++
+					pending = true
 				}
 			}
-
 			unhealthyErr := errors.Join(errs...)
 			lastUnhealthyErr.Store(&unhealthyErr)
 
-			if comingupCount > 0 {
+			if pending {
 				// Return a non-nil result: StateChangeConf treats nil as "not found" and gives up after 20 polls.
 				return resp.JSON200, waitForServicesStatusPending, nil
 			}
-
 			return resp.JSON200, waitForServicesStatusDone, nil
 		},
 	}
@@ -336,37 +286,51 @@ func waitForProjectServicesActive(
 			err = errors.Join(err, *last)
 		}
 		return diag.Diagnostics{diag.NewErrorDiagnostic(
-			unhealthySummary,
-			fmt.Sprintf("Project %s %s did not become active within timeout: %s", projectRef, serviceLabel, err),
+			"Project Services Unhealthy",
+			fmt.Sprintf("Project %s services did not become active within timeout: %s", projectRef, err),
 		)}
 	}
 	return nil
 }
 
-var (
-	errServiceNotFound        = errors.New("not found")
-	errFailedToRetrieveHealth = errors.New("failed to retrieve health information for the service")
-)
+// servicesToCheck returns services without rest when the Data API is disabled. If the Data API status can't be read,
+// it keeps rest.
+func servicesToCheck(ctx context.Context, projectRef string, client *api.ClientWithResponses, services []api.V1GetServicesHealthParamsServices) []api.V1GetServicesHealthParamsServices {
+	if !slices.Contains(services, api.V1GetServicesHealthParamsServicesRest) {
+		return services
+	}
+	disabled, err := isDataApiDisabled(ctx, projectRef, client)
+	if err != nil {
+		tflog.Warn(ctx, fmt.Sprintf("Failed to check Data API status for project %s, waiting for the rest service anyway: %s", projectRef, err))
+		return services
+	}
+	if !disabled {
+		return services
+	}
+	return slices.DeleteFunc(slices.Clone(services), func(s api.V1GetServicesHealthParamsServices) bool {
+		return s == api.V1GetServicesHealthParamsServicesRest
+	})
+}
 
-func errorFromServiceErrorDescription(service api.V1ServiceHealthResponseName, desc *string) error {
+// waitForProjectAndServicesActive waits for the project and then the given services, sharing one deadline.
+func waitForProjectAndServicesActive(ctx context.Context, projectRef string, client *api.ClientWithResponses, services []api.V1GetServicesHealthParamsServices, deadline time.Time) diag.Diagnostics {
+	if diags := waitForProjectActive(ctx, projectRef, client, time.Until(deadline)); diags.HasError() {
+		return diags
+	}
+	return waitForServicesActive(ctx, projectRef, client, services, time.Until(deadline))
+}
+
+// serviceHealthError describes an unhealthy service, using the message from the health endpoint's error JSON when
+// there is one.
+func serviceHealthError(service api.V1ServiceHealthResponseName, desc *string) error {
 	if desc == nil {
 		return fmt.Errorf("unhealthy service %s: unknown reason", service)
 	}
-
-	v := struct {
+	var v struct {
 		Error string `json:"error"`
-	}{}
-	if err := json.Unmarshal([]byte(*desc), &v); err != nil {
+	}
+	if err := json.Unmarshal([]byte(*desc), &v); err != nil || v.Error == "" {
 		return fmt.Errorf("unhealthy service %s: %s", service, *desc)
 	}
-
-	if v.Error == "not found" {
-		return fmt.Errorf("unhealthy service %s: %w", service, errServiceNotFound)
-	}
-
-	if v.Error == fmt.Sprintf("Failed to retrieve project's %s service health", service) {
-		return fmt.Errorf("unhealthy service %s: %w", service, errFailedToRetrieveHealth)
-	}
-
 	return fmt.Errorf("unhealthy service %s: %s", service, v.Error)
 }
