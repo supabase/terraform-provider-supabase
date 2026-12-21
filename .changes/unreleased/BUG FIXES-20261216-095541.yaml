@@ -1,5 +1,0 @@
-kind: BUG FIXES
-body: 'resource/supabase_project: Retry destroy for up to a minute when the API reports `Missing required permission(s)`, instead of failing. With `force_destroy`, this retry and the retry for a project that is not ready for deletion now both stop at the `delete` timeout'
-time: 2026-12-16T09:55:41.562736-05:00
-custom:
-    PR: "518"
