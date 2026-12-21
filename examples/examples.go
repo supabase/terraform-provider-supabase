@@ -33,6 +33,8 @@ var (
 	ThirdPartyAuthWorkOSConfig string
 	//go:embed resources/supabase_third_party_auth/jwks-url.tf
 	ThirdPartyAuthJWKSURLConfig string
+	//go:embed ephemeral-resources/supabase_branch/ephemeral-resource.tf
+	BranchEphemeralResourceConfig string
 	//go:embed data-sources/supabase_branch/data-source.tf
 	BranchDataSourceConfig string
 	//go:embed data-sources/supabase_pooler/data-source.tf

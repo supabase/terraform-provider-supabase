@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
@@ -22,7 +23,10 @@ import (
 )
 
 // Ensure SupabaseProvider satisfies various provider interfaces.
-var _ provider.Provider = &SupabaseProvider{}
+var (
+	_ provider.Provider                       = &SupabaseProvider{}
+	_ provider.ProviderWithEphemeralResources = &SupabaseProvider{}
+)
 
 // SupabaseProvider defines the provider implementation.
 type SupabaseProvider struct {
@@ -31,7 +35,7 @@ type SupabaseProvider struct {
 	// testing.
 	version        string
 	baseHTTPClient *http.Client
-	// registry supplies the resources and data sources. It defaults to the
+	// registry supplies the resources, data sources and ephemeral resources. It defaults to the
 	// generated registry when nil.
 	registry Registry
 }
@@ -196,6 +200,7 @@ func (p *SupabaseProvider) Configure(ctx context.Context, req provider.Configure
 
 	resp.DataSourceData = client
 	resp.ResourceData = client
+	resp.EphemeralResourceData = client
 }
 
 func (p *SupabaseProvider) Resources(ctx context.Context) []func() resource.Resource {
@@ -206,6 +211,11 @@ func (p *SupabaseProvider) Resources(ctx context.Context) []func() resource.Reso
 func (p *SupabaseProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	tflog.Debug(ctx, "supabase_provider returning data sources")
 	return p.getRegistry().DataSources()
+}
+
+func (p *SupabaseProvider) EphemeralResources(ctx context.Context) []func() ephemeral.EphemeralResource {
+	tflog.Debug(ctx, "supabase_provider returning ephemeral resources")
+	return p.getRegistry().EphemeralResources()
 }
 
 func New(version string) func() provider.Provider {
