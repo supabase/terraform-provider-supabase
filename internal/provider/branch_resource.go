@@ -32,6 +32,14 @@ import (
 // request is safe to send again.
 const branchInsertFailedMessage = "failed to insert preview branch"
 
+// branchSecretDeprecationMessage returns the message shown when the database secret attribute name is used. The
+// secrets are stored in state in plaintext, and the supabase_branch ephemeral resource reads them without storing them.
+func branchSecretDeprecationMessage(name string) string {
+	return "database." + name + " is deprecated and will be removed in a future major version. " +
+		"It is stored in Terraform state in plaintext. " +
+		"Read it with the supabase_branch ephemeral resource instead, which doesn't store it in state."
+}
+
 // Ensure provider defined types fully satisfy framework interfaces.
 var (
 	_ resource.Resource                = &branchResource{}
@@ -96,6 +104,8 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			"The first branch you create for a project also turns branching on for it, which creates the project's default `Production` branch. " +
 			"Destroying a branch deletes its database.\n\n" +
 			"~> **Note:** `database.password` and `database.jwt_secret` are stored in Terraform state in plaintext. " +
+			"They are deprecated and will be removed in a future major version. " +
+			"Read them with the `supabase_branch` ephemeral resource instead, which doesn't store them in state. " +
 			"See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).",
 
 		Blocks: map[string]schema.Block{
@@ -159,14 +169,20 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 						Computed:            true,
 					},
 					"password": schema.StringAttribute{
-						MarkdownDescription: "Password of the database user.",
-						Sensitive:           true,
-						Computed:            true,
+						MarkdownDescription: "Password of the database user. " +
+							"It is stored in state in plaintext and will be removed in a future major version. " +
+							"Read it with the `supabase_branch` ephemeral resource instead.",
+						DeprecationMessage: branchSecretDeprecationMessage("password"),
+						Sensitive:          true,
+						Computed:           true,
 					},
 					"jwt_secret": schema.StringAttribute{
-						MarkdownDescription: "Secret the branch uses to sign and verify JSON Web Tokens (JWTs).",
-						Sensitive:           true,
-						Computed:            true,
+						MarkdownDescription: "Secret the branch uses to sign and verify JSON Web Tokens (JWTs). " +
+							"It is stored in state in plaintext and will be removed in a future major version. " +
+							"Read it with the `supabase_branch` ephemeral resource instead.",
+						DeprecationMessage: branchSecretDeprecationMessage("jwt_secret"),
+						Sensitive:          true,
+						Computed:           true,
 					},
 					"version": schema.StringAttribute{
 						MarkdownDescription: "Postgres version of the branch database.",
