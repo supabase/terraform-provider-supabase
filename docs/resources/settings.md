@@ -93,8 +93,8 @@ Affected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_t
 
 Optional:
 
-- `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
-- `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+- `create` (String) Defaults to `10m`. How long to wait for the project and the services these settings configure to be healthy, before the settings are applied, and again after an `ssl_enforcement` change restarts the database. If they aren't healthy in time, the create fails.
+- `update` (String) Defaults to `10m`. How long to wait for the project and the services these settings configure to be healthy, before the changes are applied, and again after an `ssl_enforcement` change restarts the database. If they aren't healthy in time, the update fails.
 
 ## Import
 

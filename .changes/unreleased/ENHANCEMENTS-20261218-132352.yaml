@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: 'resource/supabase_settings: Increase the default `create` and `update` timeouts from `5m` to `10m`'
+time: 2026-12-18T13:23:52-05:00
+custom:
+    PR: "532"
