@@ -6,7 +6,7 @@ description: |-
   Creates and manages a database branch of a Supabase project: a separate project with its own database, for development, testing or previews. See Branching https://supabase.com/docs/guides/deployment/branching.
   -> Plan requirements: Branching is available on the Pro plan and above. On a Free plan, creating a branch fails. See Supabase pricing https://supabase.com/pricing for details.
   Creating a branch waits until its database is healthy. Set timeouts.create to change how long to wait. The first branch you create for a project also turns branching on for it, which creates the project's default Production branch. Destroying a branch deletes its database.
-  ~> Note: database.password and database.jwt_secret are stored in Terraform state in plaintext. See Sensitive data in state https://developer.hashicorp.com/terraform/language/state/sensitive-data.
+  ~> Note: database.password and database.jwt_secret are stored in Terraform state in plaintext. They are deprecated and will be removed in a future major version. Read them with the supabase_branch ephemeral resource instead, which doesn't store them in state. See Sensitive data in state https://developer.hashicorp.com/terraform/language/state/sensitive-data.
 ---
 
 # supabase_branch (Resource)
@@ -17,7 +17,7 @@ Creates and manages a database branch of a Supabase project: a separate project 
 
 Creating a branch waits until its database is healthy. Set `timeouts.create` to change how long to wait. The first branch you create for a project also turns branching on for it, which creates the project's default `Production` branch. Destroying a branch deletes its database.
 
-~> **Note:** `database.password` and `database.jwt_secret` are stored in Terraform state in plaintext. See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).
+~> **Note:** `database.password` and `database.jwt_secret` are stored in Terraform state in plaintext. They are deprecated and will be removed in a future major version. Read them with the `supabase_branch` ephemeral resource instead, which doesn't store them in state. See [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data).
 
 ## Example Usage
 
@@ -83,8 +83,8 @@ Read-Only:
 
 - `host` (String) Hostname of the branch database.
 - `id` (String) Reference ID of the branch's own project. A branch is a separate project, so pass this as `project_ref` to resources and data sources that should target the branch. It is not the same as `id`.
-- `jwt_secret` (String, Sensitive) Secret the branch uses to sign and verify JSON Web Tokens (JWTs).
-- `password` (String, Sensitive) Password of the database user.
+- `jwt_secret` (String, Sensitive, Deprecated) Secret the branch uses to sign and verify JSON Web Tokens (JWTs). It is stored in state in plaintext and will be removed in a future major version. Read it with the `supabase_branch` ephemeral resource instead.
+- `password` (String, Sensitive, Deprecated) Password of the database user. It is stored in state in plaintext and will be removed in a future major version. Read it with the `supabase_branch` ephemeral resource instead.
 - `port` (Number) Port of the branch database.
 - `status` (String) Current status of the branch database, for example `ACTIVE_HEALTHY`. It is updated on every refresh.
 - `user` (String) Database user to connect as.

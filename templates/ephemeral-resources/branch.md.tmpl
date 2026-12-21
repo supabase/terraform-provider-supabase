@@ -22,4 +22,4 @@ Requires Terraform 1.10 or later. Values from an ephemeral resource can only be 
 
 Terraform reads the branch each time it plans or applies, and never stores the values in state or plan files. When `id` comes from a `supabase_branch` that Terraform hasn't created yet, the read waits until apply.
 
-~> **Note:** The `supabase_branch` resource still stores `database.password` and `database.jwt_secret` in state, and reading the same branch with this ephemeral resource doesn't remove them. Those attributes will be deprecated and removed from the `supabase_branch` resource in a future version. Use this ephemeral resource to read the branch's credentials instead.
+~> **Note:** The `supabase_branch` resource still stores `database.password` and `database.jwt_secret` in state, and reading the same branch with this ephemeral resource doesn't remove them. Those attributes are deprecated and will be removed from the `supabase_branch` resource in a future major version. Use this ephemeral resource to read the branch's credentials instead.
