@@ -214,6 +214,10 @@ func TestBuildConnectionURLFunction_Run(t *testing.T) {
 			user: "postgres", password: "secret", host: "db.example.com", port: 5432, database: "my app/db?x",
 			want: "postgres:secret@db.example.com:5432/my%20app%2Fdb%3Fx",
 		},
+		"IPv6 host with a zone": {
+			user: "postgres", password: "secret", host: "fe80::1%eth0", port: 5432, database: "postgres",
+			want: "postgres:secret@[fe80::1%25eth0]:5432/postgres",
+		},
 		"IPv6 host": {
 			user: "postgres", password: "secret", host: "2001:db8::1", port: 5432, database: "postgres",
 			want: "postgres:secret@[2001:db8::1]:5432/postgres",

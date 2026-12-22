@@ -110,6 +110,8 @@ func (f *buildConnectionURLFunction) Run(ctx context.Context, req function.RunRe
 
 // buildConnectionURL returns the URL of database on host.
 func buildConnectionURL(user, password, host string, port int64, database string) string {
+	// An IPv6 zone, as in fe80::1%eth0, starts with a percent sign, which a URL must encode.
+	host = strings.ReplaceAll(host, "%", "%25")
 	return "postgresql://" + percentEncode(user) + ":" + percentEncode(password) +
 		"@" + net.JoinHostPort(host, strconv.FormatInt(port, 10)) + "/" + percentEncode(database)
 }
