@@ -589,12 +589,17 @@ func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
 		"git_branch":         "develop",
 		"parent_project_ref": testProjectRef,
 	})}
+	plan := tfsdk.Plan{Schema: s, Raw: testObjectValue(t, s, map[string]string{
+		"id":                 testBranchUUID,
+		"git_branch":         "feature",
+		"parent_project_ref": testProjectRef,
+	})}
+	// Simulate an update plan where database is unknown so updateBranch attempts to read it.
+	if diags := plan.SetAttribute(t.Context(), path.Root("database"), types.ObjectUnknown(BranchDatabaseModel{}.AttributeTypes())); diags.HasError() {
+		t.Fatalf("setting unknown database on plan: %v", diags)
+	}
 	req := fwresource.UpdateRequest{
-		Plan: tfsdk.Plan{Schema: s, Raw: testObjectValue(t, s, map[string]string{
-			"id":                 testBranchUUID,
-			"git_branch":         "feature",
-			"parent_project_ref": testProjectRef,
-		})},
+		Plan:  plan,
 		State: prior,
 	}
 	resp := new(fwresource.UpdateResponse{State: prior})
@@ -605,6 +610,65 @@ func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
 	}
 	if got, want := resp.Diagnostics.Errors()[0].Detail(), "unable to read branch database, got status 403"; !strings.Contains(got, want) {
 		t.Errorf("error = %q, want it to contain %q", got, want)
+	}
+}
+
+func TestBranchResource_UpdateSkipsDatabaseReadWhenKnown(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPatch && r.URL.Path == branchApiPath:
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode PATCH body: %v", err)
+			}
+			if want := map[string]any{"branch_name": "feature", "git_branch": "feature", "persistent": false}; !maps.Equal(body, want) {
+				t.Errorf("PATCH body = %v, want %v", body, want)
+			}
+			fmt.Fprintf(w, `{"id":"%s","name":"feature","git_branch":"feature","parent_project_ref":"%s","project_ref":"%s","persistent":false}`,
+				testBranchUUID, testProjectRef, testBranchRef)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+
+	client, err := api.NewClientWithResponses(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantDB, diags := types.ObjectValueFrom(t.Context(), BranchDatabaseModel{}.AttributeTypes(), BranchDatabaseModel{
+		Id:        types.StringValue(testBranchRef),
+		Host:      types.StringValue("db." + testBranchRef + ".supabase.co"),
+		Port:      types.Int64Value(5432),
+		User:      types.StringValue("postgres"),
+		Password:  types.StringValue("secret"),
+		JwtSecret: types.StringValue("jwt"),
+		Version:   types.StringValue("supabase-postgres-17.6.1.000"),
+		Status:    types.StringValue(string(api.BranchDetailResponseStatusACTIVEHEALTHY)),
+	})
+	if diags.HasError() {
+		t.Fatalf("building database object: %v", diags)
+	}
+
+	plan := BranchResourceModel{
+		Id:               types.StringValue(testBranchUUID),
+		ParentProjectRef: types.StringValue(testProjectRef),
+		GitBranch:        types.StringValue("feature"),
+		Persistent:       types.BoolValue(false),
+		Database:         wantDB,
+	}
+
+	diags = updateBranch(t.Context(), &plan, client)
+	if diags.HasError() {
+		t.Fatalf("unexpected error: %v", diags)
+	}
+	if !plan.Database.Equal(wantDB) {
+		t.Errorf("database = %s, want unchanged %s", plan.Database, wantDB)
 	}
 }
 

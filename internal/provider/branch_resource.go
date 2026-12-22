@@ -348,6 +348,9 @@ func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	plan.ParentProjectRef = types.StringValue(httpResp.JSON200.ParentProjectRef)
 	plan.GitBranch = types.StringPointerValue(httpResp.JSON200.GitBranch)
 	plan.Persistent = types.BoolValue(httpResp.JSON200.Persistent)
+	if !plan.Database.IsUnknown() {
+		return nil
+	}
 	if err := readBranchDatabase(ctx, plan, client); err != nil {
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
 	}
