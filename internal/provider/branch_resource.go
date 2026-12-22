@@ -348,8 +348,12 @@ func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 	plan.ParentProjectRef = types.StringValue(httpResp.JSON200.ParentProjectRef)
 	plan.GitBranch = types.StringPointerValue(httpResp.JSON200.GitBranch)
 	plan.Persistent = types.BoolValue(httpResp.JSON200.Persistent)
-	if err := readBranchDatabase(ctx, plan, client); err != nil {
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	// Terraform fails the apply if a value that was known in the plan changes, and the database details can change on
+	// the server after planning. Read them only when the plan doesn't have them; the next refresh picks up changes.
+	if plan.Database.IsUnknown() {
+		if err := readBranchDatabase(ctx, plan, client); err != nil {
+			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+		}
 	}
 	return nil
 }
