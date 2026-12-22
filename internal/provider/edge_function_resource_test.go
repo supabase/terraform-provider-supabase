@@ -288,6 +288,25 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(true)),
 				},
 			},
+			// Editing the entrypoint in place redeploys, although the configuration is unchanged.
+			{
+				PreConfig: func() {
+					if err := os.WriteFile(updatedEntrypoint, []byte(`Deno.serve((req) => new Response("Edited"));`), 0o600); err != nil {
+						t.Fatalf("editing the entrypoint: %v", err)
+					}
+				},
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/own_project/"),
+				ConfigVariables: testAccEdgeFunctionLiveVariables(organizationID, projectName, slug, updatedEntrypoint, &updatedName, new(true)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+						plancheck.ExpectUnknownValue(resourceName, tfjsonpath.New("version")),
+						plancheck.ExpectUnknownValue(resourceName, tfjsonpath.New("status")),
+						plancheck.ExpectUnknownValue(resourceName, tfjsonpath.New("checksum")),
+						plancheck.ExpectUnknownValue(resourceName, tfjsonpath.New("updated_at")),
+					},
+				},
+			},
 		},
 	})
 }
