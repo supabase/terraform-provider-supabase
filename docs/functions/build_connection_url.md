@@ -6,13 +6,17 @@ description: |-
   Builds a Postgres connection URL
 ---
 
-# function: build_connection_url
+# build_connection_url (function)
 
 Builds a connection URL for a Postgres database, in the form `postgresql://user:password@host:port/database`, for example from the connection details of a preview branch. The user, password and database name are percent-encoded, so pass them as they are, without `urlencode`. To set connection options such as `sslmode`, pass a map of query parameters as an optional last argument. The URL contains the password: it is sensitive or ephemeral when any of the arguments is.
 
-Requires Terraform 1.8 or later. The `supabase_branch` ephemeral resource used in the example requires Terraform 1.10 or later.
+Requires Terraform 1.8 or later.
 
 ## Example Usage
+
+### Connect to a preview branch
+
+Builds the URL from the connection details of a `supabase_branch` ephemeral resource, which requires Terraform 1.10 or later. The URL is ephemeral too, so it can only be used in other ephemeral contexts, such as provider configurations, write-only arguments and locals. See [Ephemeral resources](https://developer.hashicorp.com/terraform/language/resources/ephemeral).
 
 ```terraform
 resource "supabase_branch" "preview" {
@@ -34,10 +38,59 @@ locals {
     ephemeral.supabase_branch.preview.host,
     ephemeral.supabase_branch.preview.port,
     "postgres",
-    { sslmode = "require" }, # Optional query parameters.
   )
 }
 ```
+
+### Set query parameters
+
+Pass a map as the last argument to add connection options to the URL. Parameters set to `null` are left out, so a variable can make an option optional.
+
+```terraform
+variable "database_password" {
+  type      = string
+  sensitive = true
+}
+
+variable "connect_timeout" {
+  type        = number
+  default     = null
+  description = "Seconds to wait for a connection. Leave it unset to use the client's default."
+}
+
+locals {
+  # Sets several query parameters. The URL ends with
+  # ?application_name=my-app&connect_timeout=10&sslmode=require
+  app_database_url = provider::supabase::build_connection_url(
+    "postgres",
+    var.database_password,
+    "db.mayuaycdtijbctgqbycg.supabase.co",
+    5432,
+    "postgres",
+    {
+      sslmode          = "require"
+      connect_timeout  = 10
+      application_name = "my-app"
+    },
+  )
+
+  # Leaves out parameters that are null. While var.connect_timeout is unset,
+  # the URL ends with ?sslmode=require
+  worker_database_url = provider::supabase::build_connection_url(
+    "postgres",
+    var.database_password,
+    "db.mayuaycdtijbctgqbycg.supabase.co",
+    5432,
+    "postgres",
+    {
+      sslmode         = "require"
+      connect_timeout = var.connect_timeout
+    },
+  )
+}
+```
+
+~> **Note:** The URL in this example is sensitive, not ephemeral. Terraform hides it in its output, but stores it in state, with the password, if you pass it to a regular resource argument.
 
 ## Signature
 

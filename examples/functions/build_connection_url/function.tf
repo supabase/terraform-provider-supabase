@@ -17,6 +17,5 @@ locals {
     ephemeral.supabase_branch.preview.host,
     ephemeral.supabase_branch.preview.port,
     "postgres",
-    { sslmode = "require" }, # Optional query parameters.
   )
 }

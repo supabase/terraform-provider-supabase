@@ -41,7 +41,7 @@ func (f *buildConnectionURLFunction) Definition(ctx context.Context, req functio
 			"The user, password and database name are percent-encoded, so pass them as they are, without `urlencode`. " +
 			"To set connection options such as `sslmode`, pass a map of query parameters as an optional last argument. " +
 			"The URL contains the password: it is sensitive or ephemeral when any of the arguments is.\n\n" +
-			"Requires Terraform 1.8 or later. The `supabase_branch` ephemeral resource used in the example requires Terraform 1.10 or later.",
+			"Requires Terraform 1.8 or later.",
 		Parameters: []function.Parameter{
 			function.StringParameter{
 				Name:                "user",

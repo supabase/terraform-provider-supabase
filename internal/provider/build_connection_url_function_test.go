@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/function"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
@@ -30,6 +31,37 @@ func TestAccBuildConnectionURLFunction_example(t *testing.T) {
 				Config:             offlineProviderConfig + examples.BuildConnectionURLFunctionConfig,
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: true,
+			},
+		},
+	})
+}
+
+// Applies the query parameters example and checks the URL endings that its comments promise. It needs no API.
+func TestAccBuildConnectionURLFunction_queryParametersExample(t *testing.T) {
+	const outputs = `
+output "app" {
+  value = nonsensitive(local.app_database_url)
+}
+
+output "worker" {
+  value = nonsensitive(local.worker_database_url)
+}
+`
+	resource.ParallelTest(t, resource.TestCase{
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_8_0),
+		},
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			{
+				Config:          examples.BuildConnectionURLFunctionQueryParametersConfig + outputs,
+				ConfigVariables: config.Variables{"database_password": config.StringVariable("secret")},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownOutputValue("app",
+						knownvalue.StringRegexp(regexp.MustCompile(`/postgres\?application_name=my-app&connect_timeout=10&sslmode=require$`))),
+					statecheck.ExpectKnownOutputValue("worker",
+						knownvalue.StringRegexp(regexp.MustCompile(`/postgres\?sslmode=require$`))),
+				},
 			},
 		},
 	})
