@@ -49,11 +49,11 @@ resource "supabase_edge_function" "hello" {
 ### Read-Only
 
 - `checksum` (String) SHA-256 checksum of the bundle that Supabase stored for the deployed function.
-- `created_at` (Number) When the function was created, in milliseconds since the Unix epoch.
+- `created_at` (String) When the function was created, as an RFC 3339 timestamp in UTC, for example `2026-01-01T00:00:00Z`.
 - `id` (String) Unique ID of the function, assigned by Supabase.
 - `local_checksum` (String) SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply, and shows as known after apply in a plan when a file path comes from another resource.
 - `status` (String) Status of the function as reported by Supabase, for example `ACTIVE`. Terraform records it but doesn't wait for or check it.
-- `updated_at` (Number) When the function was last deployed, in milliseconds since the Unix epoch.
+- `updated_at` (String) When the function was last deployed, as an RFC 3339 timestamp in UTC, for example `2026-01-01T00:00:00Z`.
 - `version` (Number) Deployed version number. Supabase increments it each time the function is deployed.
 
 ## Import

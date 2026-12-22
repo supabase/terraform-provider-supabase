@@ -19,7 +19,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework-timetypes/timetypes"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	tfpath "github.com/hashicorp/terraform-plugin-framework/path"
@@ -37,8 +39,9 @@ import (
 )
 
 var (
-	_ resource.Resource                = &edgeFunctionResource{}
-	_ resource.ResourceWithImportState = &edgeFunctionResource{}
+	_ resource.Resource                 = &edgeFunctionResource{}
+	_ resource.ResourceWithImportState  = &edgeFunctionResource{}
+	_ resource.ResourceWithUpgradeState = &edgeFunctionResource{}
 )
 
 // computes checksum from local files during plan phase
@@ -124,13 +127,13 @@ type EdgeFunctionResourceModel struct {
 	StaticFiles types.List   `tfsdk:"static_files"`
 	VerifyJwt   types.Bool   `tfsdk:"verify_jwt"`
 
-	Id            types.String `tfsdk:"id"`
-	Version       types.Int64  `tfsdk:"version"`
-	Status        types.String `tfsdk:"status"`
-	Checksum      types.String `tfsdk:"checksum"`
-	LocalChecksum types.String `tfsdk:"local_checksum"`
-	CreatedAt     types.Int64  `tfsdk:"created_at"`
-	UpdatedAt     types.Int64  `tfsdk:"updated_at"`
+	Id            types.String      `tfsdk:"id"`
+	Version       types.Int64       `tfsdk:"version"`
+	Status        types.String      `tfsdk:"status"`
+	Checksum      types.String      `tfsdk:"checksum"`
+	LocalChecksum types.String      `tfsdk:"local_checksum"`
+	CreatedAt     timetypes.RFC3339 `tfsdk:"created_at"`
+	UpdatedAt     timetypes.RFC3339 `tfsdk:"updated_at"`
 }
 
 type functionMetadata struct {
@@ -162,6 +165,9 @@ func getPartPath(header textproto.MIMEHeader) string {
 
 func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
+		// Version 1 changed created_at and updated_at from numbers to RFC 3339 strings. See UpgradeState.
+		Version: 1,
+
 		MarkdownDescription: "Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.\n\n" +
 			"Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.\n\n" +
 			"Terraform doesn't check the deployment `status` after uploading.",
@@ -239,12 +245,14 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 					localChecksumPlanModifier{},
 				},
 			},
-			"created_at": schema.Int64Attribute{
-				MarkdownDescription: "When the function was created, in milliseconds since the Unix epoch.",
+			"created_at": schema.StringAttribute{
+				MarkdownDescription: "When the function was created, as an RFC 3339 timestamp in UTC, for example `2026-01-01T00:00:00Z`.",
+				CustomType:          timetypes.RFC3339Type{},
 				Computed:            true,
 			},
-			"updated_at": schema.Int64Attribute{
-				MarkdownDescription: "When the function was last deployed, in milliseconds since the Unix epoch.",
+			"updated_at": schema.StringAttribute{
+				MarkdownDescription: "When the function was last deployed, as an RFC 3339 timestamp in UTC, for example `2026-01-01T00:00:00Z`.",
+				CustomType:          timetypes.RFC3339Type{},
 				Computed:            true,
 			},
 		},
@@ -386,8 +394,8 @@ func (r *edgeFunctionResource) ImportState(ctx context.Context, req resource.Imp
 	} else {
 		data.Checksum = types.StringNull()
 	}
-	data.CreatedAt = types.Int64Value(result.CreatedAt)
-	data.UpdatedAt = types.Int64Value(result.UpdatedAt)
+	data.CreatedAt = millisToRFC3339(result.CreatedAt)
+	data.UpdatedAt = millisToRFC3339(result.UpdatedAt)
 
 	outputDir := filepath.Join(".", "supabase", "functions", slug)
 	downloadDiags := downloadFunctionSource(ctx, &data, outputDir, r.Client(), result.EntrypointPath, result.ImportMapPath)
@@ -583,10 +591,10 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 		data.Checksum = types.StringNull()
 	}
 	if result.CreatedAt != nil {
-		data.CreatedAt = types.Int64Value(*result.CreatedAt)
+		data.CreatedAt = millisToRFC3339(*result.CreatedAt)
 	}
 	if result.UpdatedAt != nil {
-		data.UpdatedAt = types.Int64Value(*result.UpdatedAt)
+		data.UpdatedAt = millisToRFC3339(*result.UpdatedAt)
 	}
 
 	return nil
@@ -625,8 +633,8 @@ func readEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, clie
 	} else {
 		data.Checksum = types.StringNull()
 	}
-	data.CreatedAt = types.Int64Value(result.CreatedAt)
-	data.UpdatedAt = types.Int64Value(result.UpdatedAt)
+	data.CreatedAt = millisToRFC3339(result.CreatedAt)
+	data.UpdatedAt = millisToRFC3339(result.UpdatedAt)
 
 	return true, nil
 }
@@ -846,6 +854,12 @@ func downloadFunctionSource(ctx context.Context, data *EdgeFunctionResourceModel
 
 	tflog.Info(ctx, fmt.Sprintf("downloaded function source to %s", outputDir))
 	return nil
+}
+
+// millisToRFC3339 converts a time in milliseconds since the Unix epoch, as the API returns it, to an RFC 3339 timestamp
+// in UTC. Fractions of a second are dropped.
+func millisToRFC3339(millis int64) timetypes.RFC3339 {
+	return timetypes.NewRFC3339TimeValue(time.UnixMilli(millis).UTC())
 }
 
 // hasUnknownChecksumInputs reports whether any file path that goes into the local checksum is unknown.
