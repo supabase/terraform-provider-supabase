@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_branch: Keep the planned database value during an in-place update when it is already known, preventing inconsistent apply errors if branch database details change between plan and apply'
+time: 2026-12-22T23:02:45.0683645+05:30
+custom:
+    PR: "550"
