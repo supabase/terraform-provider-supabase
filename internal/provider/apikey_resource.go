@@ -140,6 +140,10 @@ func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 					"Treat a secret key like a password.",
 				Computed:  true,
 				Sensitive: true,
+				PlanModifiers: []planmodifier.String{
+					// The key value never changes for the life of a key.
+					stringplanmodifier.UseNonNullStateForUnknown(),
+				},
 			},
 			"secret_jwt_template": schema.SingleNestedAttribute{
 				MarkdownDescription: "How the key authenticates to the project's services. Set by Supabase and read-only.",
@@ -418,22 +422,27 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 		return fmt.Errorf("unable to read api key, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
 	}
 
-	idValue := NullableToString(httpResp.JSON200.Id)
-	apiKeyValue := NullableToString(httpResp.JSON200.ApiKey)
-	typeValue := NullableToString(httpResp.JSON200.Type)
-	descriptionValue := NullableToString(httpResp.JSON200.Description)
+	return setApiKeyState(state, httpResp.JSON200)
+}
+
+// setApiKeyState fills every attribute of a key, other than project_ref, from an API response.
+func setApiKeyState(state *ApiKeyResourceModel, key *api.ApiKeyResponse) error {
+	idValue := NullableToString(key.Id)
+	apiKeyValue := NullableToString(key.ApiKey)
+	typeValue := NullableToString(key.Type)
+	descriptionValue := NullableToString(key.Description)
 
 	database := ApiKeyDatabaseModel{
 		Id:          idValue,
 		ApiKey:      apiKeyValue,
-		Name:        types.StringValue(httpResp.JSON200.Name),
+		Name:        types.StringValue(key.Name),
 		Type:        typeValue,
 		Description: descriptionValue,
 	}
 
 	var secretJwtTemplate types.Object
-	if httpResp.JSON200.SecretJwtTemplate.IsSpecified() && !httpResp.JSON200.SecretJwtTemplate.IsNull() {
-		templateMap := httpResp.JSON200.SecretJwtTemplate.MustGet()
+	if key.SecretJwtTemplate.IsSpecified() && !key.SecretJwtTemplate.IsNull() {
+		templateMap := key.SecretJwtTemplate.MustGet()
 		roleValue := ""
 		if role, ok := templateMap["role"].(string); ok {
 			roleValue = role
@@ -442,7 +451,7 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 			"role": types.StringValue(roleValue),
 		})
 		if diags.HasError() {
-			return fmt.Errorf("unable to read api key, got error: %v", diags)
+			return fmt.Errorf("unable to parse the api key's JWT template, got error: %v", diags)
 		}
 		secretJwtTemplate = obj
 	} else {
@@ -450,7 +459,7 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 			"role": types.StringNull(),
 		})
 		if diags.HasError() {
-			return fmt.Errorf("unable to read api key, got error: %v", diags)
+			return fmt.Errorf("unable to parse the api key's JWT template, got error: %v", diags)
 		}
 		secretJwtTemplate = obj
 	}
@@ -486,9 +495,7 @@ func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	// Read the key back to fill in every computed attribute.
-	plan.Id = NullableToString(httpResp.JSON201.Id)
-	if err := readApiKeyDatabase(ctx, plan, client); err != nil {
+	if err := setApiKeyState(plan, httpResp.JSON201); err != nil {
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
 	}
 	return nil
@@ -518,10 +525,10 @@ func updateApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	plan.Description = NullableToString(httpResp.JSON200.Description)
-
-	if err := readApiKeyDatabase(ctx, plan, client); err != nil {
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	// The planned values stay, even if the key was changed outside Terraform after planning, and the next refresh
+	// picks that up. The key value is only unknown when the state didn't have one.
+	if plan.ApiKey.IsUnknown() {
+		plan.ApiKey = NullableToString(httpResp.JSON200.ApiKey)
 	}
 	return nil
 }
