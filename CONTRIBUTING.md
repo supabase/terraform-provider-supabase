@@ -6,15 +6,23 @@ If anything here is unclear or out of date, please let the maintainers know. A f
 
 ## Table of contents
 
-- [Your first contribution](#your-first-contribution)
-- [Setting up](#setting-up)
-- [Working on the provider](#working-on-the-provider)
-- [Adding a resource or data source](#adding-a-resource-or-data-source)
-- [Updating the docs](#updating-the-docs)
-- [Review](#review)
-- [Commit guidelines](#commit-guidelines)
-- [Where to ask](#where-to-ask)
-- [License](#license)
+- [Contributing to the Supabase Terraform provider](#contributing-to-the-supabase-terraform-provider)
+  - [Table of contents](#table-of-contents)
+  - [Your first contribution](#your-first-contribution)
+  - [Setting up](#setting-up)
+    - [Go version policy](#go-version-policy)
+  - [Working on the provider](#working-on-the-provider)
+    - [Building and testing](#building-and-testing)
+    - [Trying your build with Terraform](#trying-your-build-with-terraform)
+    - [Cleaning up test resources with sweepers](#cleaning-up-test-resources-with-sweepers)
+  - [Adding a resource or data source](#adding-a-resource-or-data-source)
+  - [Updating the docs](#updating-the-docs)
+  - [Review](#review)
+    - [Working through review](#working-through-review)
+  - [Commit guidelines](#commit-guidelines)
+  - [Where to ask](#where-to-ask)
+  - [License](#license)
+  - [Changelog](#changelog)
 
 ## Your first contribution
 
@@ -71,28 +79,23 @@ Most of your work happens in `internal/provider/`, where each resource lives in 
 
 ### Building and testing
 
-Three commands cover most of what a change needs. `make build` builds the provider, `make test` runs the full test suite, and `make lint` checks the code against the rules in [`.golangci.yml`](.golangci.yml):
+Four commands cover most of what a change needs. `make build` builds the provider, `make test` runs the unit test suite, `make testacc` runs the live integration tests, and `make lint` checks the code against the rules in [`.golangci.yml`](.golangci.yml):
 
 ```shell
 make build
 make test
+make testacc
 make lint
 ```
 
-When the tests pass, the output of `make test` ends with a line similar to the following:
+There are two kinds of tests. _Unit tests_ check the code directly (run with `make test`), so they need no Supabase account or network. _Acceptance tests_ run Terraform against the live Management API (run with `make testacc`), and they create and delete real projects in a Supabase organization. To run them, set `SUPABASE_ACCESS_TOKEN` to an access token and `ORGANIZATION_ID` to the organization's slug, which is in your dashboard URL. Without `ORGANIZATION_ID`, they're skipped, so `make testacc` on its own never changes anything real. `make testacc` runs the tests verbosely and several at a time. Some older acceptance tests still run offline against [gock](https://github.com/h2non/gock) mocks; we're phasing those out.
 
-```
-ok  	github.com/supabase/terraform-provider-supabase/internal/provider	12.561s
-```
-
-There are two kinds of tests. _Unit tests_ check the code directly, so they need no Supabase account or network. _Acceptance tests_ run Terraform against the live Management API, and they create and delete real projects in a Supabase organization. To run them, set `SUPABASE_ACCESS_TOKEN` to an access token and `ORGANIZATION_ID` to the organization's slug, which is in your dashboard URL. Without `ORGANIZATION_ID`, they're skipped, so `make test` on its own never changes anything real. `make testacc` runs the tests verbosely and several at a time. Some older acceptance tests still run offline against [gock](https://github.com/h2non/gock) mocks; we're phasing those out.
-
-The Terraform testing framework also skips acceptance tests unless the `TF_ACC` environment variable is set. `make test` sets it for you. If you run `go test` yourself, set `TF_ACC=1` too, because otherwise `go test` still reports success while skipping those tests.
+The Terraform testing framework also skips acceptance tests unless the `TF_ACC` environment variable is set, so if you run `go test` yourself, set `TF_ACC=1` too, because otherwise `go test` still reports success while skipping those tests.
 
 While you work, you can run only the tests you care about by passing extra flags through `TESTARGS`. For example, to run the API key resource tests with verbose output, run the following command:
 
 ```shell
-make test TESTARGS="-run TestAccApiKeyResource -v"
+make testacc TESTARGS="-run TestAccApiKeyResource"
 ```
 
 ### Trying your build with Terraform
