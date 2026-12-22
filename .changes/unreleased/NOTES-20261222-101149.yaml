@@ -1,0 +1,5 @@
+kind: NOTES
+body: 'resource/supabase_edge_function: `created_at` and `updated_at` are now RFC 3339 strings in UTC, such as `2026-01-01T00:00:00Z`, instead of numbers of milliseconds since the Unix epoch. Existing state is upgraded automatically, but configurations that use these attributes as numbers must be updated, and earlier provider versions cannot read the upgraded state'
+time: 2026-12-22T10:11:49.27581-05:00
+custom:
+    PR: "548"
