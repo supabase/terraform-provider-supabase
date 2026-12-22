@@ -17,7 +17,7 @@
 #     files under examples/ count. If none changed, run nothing.
 #   - On a pull request, when every counted file is one of the following, run
 #     only the acceptance tests in the matching test files:
-#       - a resource or data source (or its test) in internal/provider
+#       - a resource, data source or function (or its test) in internal/provider
 #       - a test fixture, which maps to the test files that mention its
 #         test-fixtures/<Name>/<case> directory
 #       - an example embedded in examples/examples.go, which maps to the test
@@ -32,7 +32,7 @@ ignored='^((tools|docs|assets|templates)/|README\.md$)'
 counted='(\.go$|^(go\.mod|go\.sum|\.go-version)$|^internal/provider/test-fixtures/|^examples/.*\.tf$)'
 fixture_file='^internal/provider/(test-fixtures/[^/]+/[^/]+)/'
 example_file='^examples/(.+\.tf)$'
-resource_file='^internal/provider/([a-z0-9_]+_(resource|data_source))(_test)?\.go$'
+resource_file='^internal/provider/([a-z0-9_]+_(resource|data_source|function))(_test)?\.go$'
 
 emit() {
   printf 'acceptance=%s\nrun=%s\n' "$1" "$2" >> "$output"
