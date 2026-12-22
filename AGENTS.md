@@ -40,7 +40,7 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 | Regenerate `docs/`                        | `make generate`                                                                   |
 | Find API client methods                   | `go doc github.com/supabase/cli/pkg/api ClientWithResponses \| grep -i <keyword>` |
 
-- `make test` sets `TF_ACC=0`, so it skips every test that runs through `resource.Test` or `resource.ParallelTest` (`TestAcc*`) and still prints `ok`. That includes the offline gock and example-plan `TestAcc*` tests. `make check` runs `make test`, so it does not run them either. If you run `go test` directly, set `TF_ACC=1` to include them.
+- `make test` sets `TF_ACC=`, so it skips every test that runs through `resource.Test` or `resource.ParallelTest` (`TestAcc*`) and still prints `ok`. That includes the offline gock and example-plan `TestAcc*` tests. `make check` runs `make test`, so it does not run them either. If you run `go test` directly, set `TF_ACC=1` to include them.
 - `make testacc` sets `TF_ACC=1` and runs everything in `internal/provider`, with `-v`, `-parallel $(PARALLEL)` (default 8) and a 120 minute timeout. Without `ORGANIZATION_ID`, the live tests skip themselves and only the offline `TestAcc*` tests run. With it set, every live test runs.
 - Live acceptance tests run against the Management API and create and delete real projects. They are skipped unless `ORGANIZATION_ID` is set, so don't set it unless you mean to run them. Unit tests and the remaining gock-based `TestAcc*` tests need no credentials or network.
 - `make check` may modify files under `docs/`. Commit those changes. CI fails when committed docs differ from generated ones.
