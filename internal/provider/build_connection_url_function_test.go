@@ -119,6 +119,14 @@ output "url" {
 			{
 				Config: `
 output "url" {
+  value = provider::supabase::build_connection_url("postgres", "secret", "db.example.com:6543", 5432, "postgres")
+}
+`,
+				ExpectError: regexp.MustCompile(`pass\s+the\s+port\s+as\s+its\s+own\s+argument`),
+			},
+			{
+				Config: `
+output "url" {
   value = provider::supabase::build_connection_url("postgres", null, "db.example.com", 5432, "postgres")
 }
 `,

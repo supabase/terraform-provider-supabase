@@ -13,6 +13,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/function"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/supabase/terraform-provider-supabase/internal/validators"
 )
 
 var _ function.Function = &buildConnectionURLFunction{}
@@ -55,8 +57,8 @@ func (f *buildConnectionURLFunction) Definition(ctx context.Context, req functio
 			},
 			function.StringParameter{
 				Name:                "host",
-				MarkdownDescription: "Hostname or IP address of the database, without a port.",
-				Validators:          notEmpty,
+				MarkdownDescription: "Hostname or IP address of the database, without a scheme or port. Write an IPv6 address without brackets.",
+				Validators:          []function.StringParameterValidator{stringvalidator.LengthAtLeast(1), validators.Host()},
 			},
 			function.Int64Parameter{
 				Name:                "port",
