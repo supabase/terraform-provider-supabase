@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
+	"github.com/hashicorp/terraform-plugin-framework/function"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
@@ -442,6 +443,10 @@ func (fakeRegistry) EphemeralResources() []func() ephemeral.EphemeralResource {
 	return []func() ephemeral.EphemeralResource{NewBranchEphemeralResource}
 }
 
+func (fakeRegistry) Functions() []func() function.Function {
+	return []func() function.Function{NewBuildConnectionURLFunction}
+}
+
 func TestProviderUsesInjectedRegistry(t *testing.T) {
 	p := &SupabaseProvider{registry: fakeRegistry{}}
 	if got := len(p.Resources(context.Background())); got != 1 {
@@ -452,6 +457,9 @@ func TestProviderUsesInjectedRegistry(t *testing.T) {
 	}
 	if got := len(p.EphemeralResources(context.Background())); got != 1 {
 		t.Errorf("expected 1 ephemeral resource, got %d", got)
+	}
+	if got := len(p.Functions(context.Background())); got != 1 {
+		t.Errorf("expected 1 function, got %d", got)
 	}
 
 	def := &SupabaseProvider{}

@@ -43,6 +43,10 @@ var (
 	APIKeysDataSourceConfig string
 	//go:embed data-sources/supabase_network_bans/data-source.tf
 	NetworkBansDataSourceConfig string
+	//go:embed functions/build_connection_url/function.tf
+	BuildConnectionURLFunctionConfig string
+	//go:embed functions/build_connection_url/function_query_parameters.tf
+	BuildConnectionURLFunctionQueryParametersConfig string
 	//go:embed guides/getting-started/provider.tf
 	GuideGettingStartedProviderConfig string
 	//go:embed guides/getting-started/main.tf
