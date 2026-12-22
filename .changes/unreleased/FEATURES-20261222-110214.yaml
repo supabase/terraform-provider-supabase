@@ -1,0 +1,5 @@
+kind: FEATURES
+body: '**New Function:** `build_connection_url`'
+time: 2026-12-22T11:02:14.760636-05:00
+custom:
+    PR: "549"
