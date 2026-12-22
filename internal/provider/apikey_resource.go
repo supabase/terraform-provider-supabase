@@ -495,6 +495,11 @@ func createApiKey(ctx context.Context, plan *ApiKeyResourceModel, client *api.Cl
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
+	// A key without an ID can't be read or deleted later.
+	if NullableToString(httpResp.JSON201.Id).IsNull() {
+		msg := fmt.Sprintf("Unable to create apiKey, the response has no id (status %d)", httpResp.StatusCode())
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+	}
 	if err := setApiKeyState(plan, httpResp.JSON201); err != nil {
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
 	}

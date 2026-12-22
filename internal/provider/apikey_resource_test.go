@@ -315,10 +315,12 @@ func TestCreateApiKey(t *testing.T) {
 
 	tests := map[string]struct {
 		keyType  types.String
+		wantType api.ApiKeyResponseType
 		requests []apiKeyRequest
 	}{
 		"publishable key": {
-			keyType: types.StringValue("publishable"),
+			keyType:  types.StringValue("publishable"),
+			wantType: api.ApiKeyResponseTypePublishable,
 			requests: []apiKeyRequest{
 				{
 					method: http.MethodPost, path: apiKeysApiPath,
@@ -329,13 +331,15 @@ func TestCreateApiKey(t *testing.T) {
 		},
 		// Secret keys are created directly: the provider doesn't create a "default" publishable key first.
 		"secret key when type is not set": {
-			keyType: types.StringUnknown(),
+			keyType:  types.StringUnknown(),
+			wantType: api.ApiKeyResponseTypeSecret,
 			requests: []apiKeyRequest{
 				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
 			},
 		},
 		"secret key": {
-			keyType: types.StringValue("secret"),
+			keyType:  types.StringValue("secret"),
+			wantType: api.ApiKeyResponseTypeSecret,
 			requests: []apiKeyRequest{
 				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
 			},
@@ -365,11 +369,11 @@ func TestCreateApiKey(t *testing.T) {
 			if plan.ApiKey.ValueString() == "" {
 				t.Error("expected api_key to be set")
 			}
-			if plan.Type.IsUnknown() {
-				t.Error("expected type to be known")
+			if got := plan.Type.ValueString(); got != string(tt.wantType) {
+				t.Errorf("expected type %q, got %q", tt.wantType, got)
 			}
 			wantRole := types.StringNull()
-			if plan.Type.ValueString() == "secret" {
+			if tt.wantType == api.ApiKeyResponseTypeSecret {
 				wantRole = types.StringValue("service_role")
 			}
 			want := types.ObjectValueMust(secretJwtTemplateAttrTypes, map[string]attr.Value{"role": wantRole})
@@ -377,6 +381,24 @@ func TestCreateApiKey(t *testing.T) {
 				t.Errorf("expected secret_jwt_template %s, got %s", want, plan.SecretJwtTemplate)
 			}
 		})
+	}
+}
+
+// A key without an ID couldn't be read or deleted later, so it must not reach state.
+func TestCreateApiKeyWithoutID(t *testing.T) {
+	t.Parallel()
+
+	client := newApiKeyTestClient(t, []apiKeyRequest{
+		{method: http.MethodPost, path: apiKeysApiPath, status: http.StatusCreated, reply: api.ApiKeyResponse{Name: "web_key"}},
+	})
+	plan := ApiKeyResourceModel{
+		ProjectRef: types.StringValue(testProjectRef),
+		Name:       types.StringValue("web_key"),
+		Type:       types.StringUnknown(),
+		Id:         types.StringUnknown(),
+	}
+	if diags := createApiKey(t.Context(), &plan, client); !diags.HasError() {
+		t.Fatal("expected an error for a response without an id")
 	}
 }
 
