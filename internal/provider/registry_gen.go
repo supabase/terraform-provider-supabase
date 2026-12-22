@@ -5,6 +5,7 @@ package provider
 import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
+	"github.com/hashicorp/terraform-plugin-framework/function"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 )
 
@@ -40,5 +41,12 @@ func (generatedRegistry) DataSources() []func() datasource.DataSource {
 func (generatedRegistry) EphemeralResources() []func() ephemeral.EphemeralResource {
 	return []func() ephemeral.EphemeralResource{
 		NewBranchEphemeralResource,
+	}
+}
+
+// Functions returns every function.Function constructor found by registry.
+func (generatedRegistry) Functions() []func() function.Function {
+	return []func() function.Function{
+		NewBuildConnectionURLFunction,
 	}
 }

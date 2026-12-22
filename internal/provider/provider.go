@@ -11,6 +11,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
+	"github.com/hashicorp/terraform-plugin-framework/function"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
@@ -26,6 +27,7 @@ import (
 var (
 	_ provider.Provider                       = &SupabaseProvider{}
 	_ provider.ProviderWithEphemeralResources = &SupabaseProvider{}
+	_ provider.ProviderWithFunctions          = &SupabaseProvider{}
 )
 
 // SupabaseProvider defines the provider implementation.
@@ -35,7 +37,7 @@ type SupabaseProvider struct {
 	// testing.
 	version        string
 	baseHTTPClient *http.Client
-	// registry supplies the resources, data sources and ephemeral resources. It defaults to the
+	// registry supplies the resources, data sources, ephemeral resources and functions. It defaults to the
 	// generated registry when nil.
 	registry Registry
 }
@@ -216,6 +218,11 @@ func (p *SupabaseProvider) DataSources(ctx context.Context) []func() datasource.
 func (p *SupabaseProvider) EphemeralResources(ctx context.Context) []func() ephemeral.EphemeralResource {
 	tflog.Debug(ctx, "supabase_provider returning ephemeral resources")
 	return p.getRegistry().EphemeralResources()
+}
+
+func (p *SupabaseProvider) Functions(ctx context.Context) []func() function.Function {
+	tflog.Debug(ctx, "supabase_provider returning functions")
+	return p.getRegistry().Functions()
 }
 
 func New(version string) func() provider.Provider {
