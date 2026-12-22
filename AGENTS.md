@@ -4,8 +4,8 @@ Instructions for AI coding agents working in this repository. It collects what m
 
 ## Repository map
 
-- `internal/provider/`: all provider code, one file per resource or data source (`<name>_resource.go`, `<name>_data_source.go`) with tests alongside (`<name>_resource_test.go`).
-- `internal/provider/provider.go`: provider config, the API client, and the provider entry point. `Resources()` / `DataSources()` return the generated `registry_gen.go` lists.
+- `internal/provider/`: all provider code, one file per resource, data source, ephemeral resource or function (`<name>_resource.go`, `<name>_data_source.go`, `<name>_ephemeral_resource.go`, `<name>_function.go`) with tests alongside (`<name>_resource_test.go`).
+- `internal/provider/provider.go`: provider config, the API client, and the provider entry point. `Resources()`, `DataSources()`, `EphemeralResources()` and `Functions()` return the generated `registry_gen.go` lists.
 - `internal/provider/utils.go`: shared helpers (`NullableToString`, `parseProjectScopedImportID`).
 - `internal/errs/`: typed errors shared across resources (`NewNotFoundErr`, `NotFound`).
 - `internal/framework/`: embeddable structs. `ResourceWithConfigure` and `DataSourceWithConfigure` provide `Configure`, `Metadata`, `Client()`, `SetName()` and `SetClient()`. `WithTimeouts` holds a resource's default timeouts and provides `SetDefaultCreateTimeout()` (and the Read, Update and Delete variants), `TimeoutsBlock()` and `CreateTimeout()` (and the other getters).
@@ -35,7 +35,7 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 | Unit tests (no `TestAcc*` tests)          | `make test`                                                                       |
 | Some unit tests                           | `make test TESTARGS="-run TestResolveAPIKeyImportID"`                                  |
 | Acceptance tests for one resource         | `make testacc TESTARGS="-run TestAccThirdPartyAuthResource_"` (see below)         |
-| Register new resources and data sources   | `make register`                                                                   |
+| Register new constructors                 | `make register`                                                                   |
 | Lint                                      | `make lint`                                                                       |
 | Regenerate `docs/`                        | `make generate`                                                                   |
 | Find API client methods                   | `go doc github.com/supabase/cli/pkg/api ClientWithResponses \| grep -i <keyword>` |
@@ -135,7 +135,8 @@ A resource has two kinds of tests. `third_party_auth_resource_test.go` shows bot
 - Keep configurations in `test-fixtures/<Name>/` and pass values with `ConfigVariables`. A test that only needs a project to put its objects in uses the shared project: call `t.Parallel()`, then `testAccSharedProject` (`shared_project_test.go`), then `resource.Test` instead of `resource.ParallelTest`, and pass the ref as a variable. The helper's comment explains why. Give its objects unique names. When tests of one resource still collide in the shared project, for example because the API allows one object per URL in a project, make them take turns with a package-level `sync.Mutex` held for the whole test, as the third-party auth tests do. A test that changes project-wide state, such as the project's settings or default keys, or enabling branching, creates its own project.
 - Cover create, every attribute in state, import with `ImportStateVerify`, replacement on changes that require it, and deletion outside Terraform (delete the object with `acctest.Client()` in a step's `PreConfig`, then expect a plan that creates it again).
 - Import steps use `ImportStateVerify`, which compares every attribute, not a subset. List an attribute in `ImportStateVerifyIgnore` only when the API can't return it, such as a write-only secret or a local file path, and say why in a comment.
-- The one acceptance test that doesn't call the API plans the embedded example: `Config: offlineProviderConfig + examples.<Name>ResourceConfig` with `PlanOnly: true` and `ExpectNonEmptyPlan: true`. `offlineProviderConfig` points the provider at a closed local port so the test can never reach a real API. This only works when planning makes no API calls: not for data sources, or for resources whose `ModifyPlan` reads from the API. Skip it there.
+- Functions make no API calls, so the live test rules above don't apply to them. See "Adding a function".
+- The one acceptance test of a resource that doesn't call the API plans the embedded example: `Config: offlineProviderConfig + examples.<Name>ResourceConfig` with `PlanOnly: true` and `ExpectNonEmptyPlan: true`. `offlineProviderConfig` points the provider at a closed local port so the test can never reach a real API. This only works when planning makes no API calls: not for data sources, or for resources whose `ModifyPlan` reads from the API. Skip it there.
 
 **Unit tests** cover everything that isn't an integration test: validators, plan modifiers, import ID parsing, request builders, response handling, and `Update` when it makes no API call.
 
@@ -155,11 +156,28 @@ Also:
 ## Adding a resource or data source
 
 1. `internal/provider/<name>_resource.go` (or `_data_source.go`), modeled on the reference.
-2. Run `make register` to add the constructor to `registry_gen.go`. Any top-level `NewX() resource.Resource` or `NewX() datasource.DataSource` is picked up automatically; commit the result.
+2. Run `make register` to add the constructor to `registry_gen.go`. Any top-level `NewX()` that returns `resource.Resource`, `datasource.DataSource`, `ephemeral.EphemeralResource` or `function.Function` is picked up automatically; commit the result.
 3. `examples/resources/supabase_<name>/resource.tf` and `import.sh` (data sources: `examples/data-sources/supabase_<name>/data-source.tf`).
 4. Embed the example in `examples/examples.go`.
 5. `internal/provider/<name>_resource_test.go` and `test-fixtures/<Name>/`, following the test rules above.
 6. `make check`, then commit the generated docs.
+
+## Adding a function
+
+Reference implementation: `internal/provider/build_connection_url_function.go` and its test.
+
+1. `internal/provider/<name>_function.go`, with a `NewXFunction() function.Function` constructor. Functions don't call the API: use a data source or an ephemeral resource for that.
+2. Run `make register` and commit the result.
+3. `examples/functions/<name>/function.tf`, embedded in `examples/examples.go`. The docs show every `function*.tf` file in the folder. Add a template in `templates/functions/` only when the page needs titles or text for several examples; a template has to list each example itself.
+4. Unit tests that call `Run` directly, and offline `TestAcc<Name>Function_<case>` tests that call the function through Terraform with known values. Planning an example whose arguments are unknown doesn't call the function, so it isn't enough on its own.
+5. `make check`, then run `make testacc TESTARGS="-run TestAcc<Name>Function_"`, which needs no credentials. Commit the generated docs.
+
+Rules for functions:
+
+- Arguments are positional, and adding a required one after release is a breaking change. The only argument callers can leave out is the variadic one, so decide what it's for before release.
+- Report a problem with one argument with `function.NewArgumentFuncError` and the argument's zero-based position.
+- Never put argument values that may be secret in error messages.
+- Say in the description that functions require Terraform 1.8 or later.
 
 ## Docs
 
