@@ -1,4 +1,4 @@
-// Package validators holds Terraform Plugin Framework validators shared across resources and data sources.
+// Package validators holds Terraform Plugin Framework validators shared across resources, data sources and functions.
 package validators
 
 import (

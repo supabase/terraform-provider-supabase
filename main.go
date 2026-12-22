@@ -16,7 +16,7 @@ import (
 // ensure the documentation is formatted properly.
 //go:generate terraform fmt -recursive ./examples/
 
-// Generate the list of resources and data sources. This must run before the docs
+// Generate the list of resources, data sources, ephemeral resources and functions. This must run before the docs
 // generation below, which builds the provider.
 //go:generate go run ./internal/generate/registry -dir internal/provider
 
