@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,7 +152,7 @@ func TestAccSettingsResource_live(t *testing.T) {
 	}{
 		{"basic", testAccSettingsResourceBasic},
 		{"update", testAccSettingsResourceUpdate},
-		{"smtpPass", testAccSettingsResourceSmtpPass},
+		{"hashedSecrets", testAccSettingsResourceHashedSecrets},
 		{"apple", testAccSettingsResourceApple},
 		{"database", testAccSettingsResourceDatabase},
 		{"ssl", testAccSettingsResourceSsl},
@@ -370,34 +371,82 @@ func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceSmtpPass(t *testing.T, organizationID string) {
+// hashedAuthSecrets are the auth secrets the API returns as hashes, apart from smtp_pass and the hook secrets.
+var hashedAuthSecrets = []string{
+	"external_apple_secret",
+	"external_azure_secret",
+	"external_bitbucket_secret",
+	"external_discord_secret",
+	"external_facebook_secret",
+	"external_figma_secret",
+	"external_github_secret",
+	"external_gitlab_secret",
+	"external_google_secret",
+	"external_kakao_secret",
+	"external_keycloak_secret",
+	"external_linkedin_oidc_secret",
+	"external_notion_secret",
+	"external_slack_secret",
+	"external_slack_oidc_secret",
+	"external_spotify_secret",
+	"external_twitch_secret",
+	"external_twitter_secret",
+	"external_workos_secret",
+	"external_x_secret",
+	"external_zoom_secret",
+	"security_captcha_secret",
+	"nimbus_oauth_client_secret",
+	"sms_messagebird_access_key",
+	"sms_textlocal_api_key",
+	"sms_twilio_auth_token",
+	"sms_twilio_verify_auth_token",
+	"sms_vonage_api_key",
+	"sms_vonage_api_secret",
+}
+
+// hookAuthSecrets are the auth hook secrets, which the API accepts only in the Standard Webhooks format.
+var hookAuthSecrets = []string{
+	"hook_after_user_created_secrets",
+	"hook_before_user_created_secrets",
+	"hook_custom_access_token_secrets",
+	"hook_mfa_verification_attempt_secrets",
+	"hook_password_verification_attempt_secrets",
+	"hook_send_email_secrets",
+	"hook_send_sms_secrets",
+}
+
+func testAccSettingsResourceHashedSecrets(t *testing.T, organizationID string) {
 	resourceName := "supabase_settings.test"
-	vars := testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{
-		"auth": {
-			"smtp_admin_email": "admin@example.com",
-			"smtp_host":        "smtp.example.com",
-			"smtp_port":        "587",
-			"smtp_user":        "smtp-user",
-			"smtp_pass":        "secret_password_123",
-			"smtp_sender_name": "Test",
-		},
-	})
+	auth := map[string]any{
+		"smtp_admin_email": "admin@example.com",
+		"smtp_host":        "smtp.example.com",
+		"smtp_port":        "587",
+		"smtp_user":        "smtp-user",
+		"smtp_pass":        "secret_password_123",
+		"smtp_sender_name": "Test",
+	}
+	// Each secret gets its own value, so one copied into the wrong field shows up too.
+	for _, field := range hashedAuthSecrets {
+		auth[field] = field + "_value"
+	}
+	for i, field := range hookAuthSecrets {
+		key := fmt.Sprintf("test-only-hook-secret-%07d", i)
+		auth[field] = "v1,whsec_" + base64.StdEncoding.EncodeToString([]byte(key))
+	}
+	vars := testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{"auth": auth})
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
-			// The API returns smtp_pass as a hash; state must keep the configured plaintext.
+			// The API returns these secrets as hashes; state must keep the configured plaintext.
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
 				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("auth"), jsonSubsetCheck{map[string]any{
-						"smtp_host": "smtp.example.com",
-						"smtp_pass": "secret_password_123",
-					}}),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("auth"), jsonSubsetCheck{auth}),
 				},
 			},
-			// A refresh must not show drift from the hashed value.
+			// A refresh must not show drift from the hashed values.
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
 				ConfigVariables: vars,
