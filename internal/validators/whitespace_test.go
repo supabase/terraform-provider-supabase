@@ -29,6 +29,7 @@ func TestNoSurroundingWhitespace(t *testing.T) {
 		"trailing carriage return": {value: types.StringValue("my-project\r"), wantErr: true},
 		"trailing no-break space":  {value: types.StringValue("my-project\u00a0"), wantErr: true},
 		"leading byte order mark":  {value: types.StringValue("\ufeffmy-project"), wantErr: true},
+		"trailing byte order mark": {value: types.StringValue("my-project\ufeff"), wantErr: true},
 		"only whitespace":          {value: types.StringValue("   "), wantErr: true},
 	}
 
