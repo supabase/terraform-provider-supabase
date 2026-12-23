@@ -619,8 +619,8 @@ func TestBranchResource_UpdateKeepsPlannedValues(t *testing.T) {
 	if got := plan.GitBranch.ValueString(); got != "feature" {
 		t.Errorf("git_branch = %q, want the planned %q", got, "feature")
 	}
-	if plan.Persistent.ValueBool() {
-		t.Error("persistent = true, want the planned false")
+	if !plan.Persistent.Equal(types.BoolValue(false)) {
+		t.Errorf("persistent = %s, want the planned false", plan.Persistent)
 	}
 	if !plan.ParentProjectRef.IsNull() {
 		t.Errorf("parent_project_ref = %s, want the planned null", plan.ParentProjectRef)
