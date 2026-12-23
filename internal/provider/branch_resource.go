@@ -232,8 +232,10 @@ func (r *branchResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	// Set the id first so Terraform taints the branch if waiting for it fails.
+	// Set the id first so Terraform taints the branch if waiting for it fails. Set parent_project_ref with it: a
+	// refresh can't recover it, and without it an untainted branch is replaced.
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), data.Id)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("parent_project_ref"), data.ParentProjectRef)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -345,16 +347,6 @@ func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.Cl
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	plan.ParentProjectRef = types.StringValue(httpResp.JSON200.ParentProjectRef)
-	plan.GitBranch = types.StringPointerValue(httpResp.JSON200.GitBranch)
-	plan.Persistent = types.BoolValue(httpResp.JSON200.Persistent)
-	// Terraform fails the apply if a value that was known in the plan changes, and the database details can change on
-	// the server after planning. Read them only when the plan doesn't have them; the next refresh picks up changes.
-	if plan.Database.IsUnknown() {
-		if err := readBranchDatabase(ctx, plan, client); err != nil {
-			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
-		}
-	}
 	return nil
 }
 
