@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_branch: Fix a branch being replaced, which deletes its database, after terraform untaint on a branch whose create failed or timed out'
+time: 2026-12-23T11:36:25-05:00
+custom:
+    PR: "553"
