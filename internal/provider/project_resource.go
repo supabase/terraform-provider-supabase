@@ -111,6 +111,10 @@ func (r *projectResource) Schema(ctx context.Context, req resource.SchemaRequest
 			"name": schema.StringAttribute{
 				MarkdownDescription: "Name of the project, as shown in the dashboard. Changing it renames the project in place.",
 				Required:            true,
+				// The API trims whitespace from the name, so allowing it would fail the apply with an inconsistent result.
+				Validators: []validator.String{
+					validators.NoSurroundingWhitespace(),
+				},
 			},
 			"database_password": schema.StringAttribute{
 				MarkdownDescription: "Password for the project database. Must be at least 4 characters. Use a long, random value. " +
