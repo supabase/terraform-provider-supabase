@@ -90,10 +90,21 @@ func checkJSONSubset(raw string, expected map[string]any) error {
 }
 
 func testAccSettingsLiveVariables(organizationID, projectName string, settings map[string]map[string]any) config.Variables {
-	vars := config.Variables{
-		"organization_id": config.StringVariable(organizationID),
-		"project_name":    config.StringVariable(projectName),
-	}
+	vars := testAccSettingsVariables(settings)
+	vars["organization_id"] = config.StringVariable(organizationID)
+	vars["project_name"] = config.StringVariable(projectName)
+	return vars
+}
+
+// testAccSettingsProjectVariables are the variables of the existing_project fixture.
+func testAccSettingsProjectVariables(projectRef string, settings map[string]map[string]any) config.Variables {
+	vars := testAccSettingsVariables(settings)
+	vars["project_ref"] = config.StringVariable(projectRef)
+	return vars
+}
+
+func testAccSettingsVariables(settings map[string]map[string]any) config.Variables {
+	vars := config.Variables{}
 	for name, values := range settings {
 		obj := map[string]config.Variable{}
 		for k, v := range values {
@@ -129,13 +140,14 @@ func testAccSettingsImportStateID(projectResource string) resource.ImportStateId
 	}
 }
 
-// TestAccSettingsResource_live runs the live settings tests. Each one creates its own project,
-// because settings are project-wide.
+// TestAccSettingsResource_live runs the live settings tests. basic creates its own project, because it deletes it.
+// The others share one project that only they use, because settings are project-wide. A setting one of them leaves
+// behind is seen by the next, so a test that needs default settings must create its own project.
 //
-// The tests run one at a time, as subtests, because they behaved inconsistently when they ran
-// in parallel with each other. The parent test calls t.Parallel(), so the sequence takes one
-// parallel slot and runs alongside the other resources' tests rather than before them, as
-// top-level serial tests would. Add new live settings tests here.
+// The tests run one at a time, as subtests, because they share that project and behaved inconsistently when they ran
+// in parallel with each other. The parent test calls t.Parallel(), so the sequence takes one parallel slot and runs
+// alongside the other resources' tests rather than before them, as top-level serial tests would. Add new live
+// settings tests here.
 //
 // To run one case, name the subtest: -run 'TestAccSettingsResource_live/ssl'. The old top-level names,
 // such as TestAccSettingsResource_ssl, no longer match any test.
@@ -144,13 +156,19 @@ func TestAccSettingsResource_live(t *testing.T) {
 	if organizationID == "" {
 		t.Skip("Organization ID not set")
 	}
+	// The shared project is created outside resource.Test, so skip without TF_ACC the way resource.Test does.
+	if os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skipf("Acceptance tests skipped unless env '%s' set", resource.EnvTfAcc)
+	}
 	t.Parallel()
 
+	t.Run("basic", func(t *testing.T) { testAccSettingsResourceBasic(t, organizationID) })
+
+	project := testAccSettingsProject(t, organizationID)
 	for _, tc := range []struct {
 		name string
 		test func(*testing.T, string)
 	}{
-		{"basic", testAccSettingsResourceBasic},
 		{"update", testAccSettingsResourceUpdate},
 		{"hashedSecrets", testAccSettingsResourceHashedSecrets},
 		{"apple", testAccSettingsResourceApple},
@@ -158,7 +176,34 @@ func TestAccSettingsResource_live(t *testing.T) {
 		{"ssl", testAccSettingsResourceSsl},
 		{"network", testAccSettingsResourceNetwork},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.test(t, organizationID) })
+		t.Run(tc.name, func(t *testing.T) { tc.test(t, project(t)) })
+	}
+}
+
+// testAccSettingsProject returns a function that gives the settings subtests their shared project. The first call
+// creates it, so running only basic creates none, and it is deleted when parent finishes.
+func testAccSettingsProject(parent *testing.T, organizationID string) func(*testing.T) string {
+	var once sync.Once
+	var ref string
+	var err error
+	return func(t *testing.T) string {
+		t.Helper()
+		once.Do(func() {
+			ref, err = createSharedProject(parent.Context(), organizationID)
+			// A project that never became healthy still has to be deleted.
+			if ref == "" {
+				return
+			}
+			parent.Cleanup(func() {
+				if err := deleteTestProject(ref); err != nil {
+					parent.Errorf("deleting the settings project %s: %v. Run make sweep to delete it.", ref, err)
+				}
+			})
+		})
+		if err != nil {
+			t.Fatalf("creating the settings project: %v", err)
+		}
+		return ref
 	}
 }
 
@@ -300,9 +345,8 @@ func testAccDeleteProject(t *testing.T, projectRef string) {
 	t.Fatalf("project %s was not fully deleted %s after the delete request, last check got %s", projectRef, timeout, last)
 }
 
-func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
+func testAccSettingsResourceUpdate(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
-	projectName := acctest.RandomName()
 
 	api := map[string]any{"db_schema": "public,storage", "max_rows": 1000}
 	auth := map[string]any{"site_url": "http://localhost:3000", "mailer_otp_exp": 3600}
@@ -316,8 +360,8 @@ func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
 
 	update := func(settings map[string]map[string]any, checks ...statecheck.StateCheck) resource.TestStep {
 		return resource.TestStep{
-			ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-			ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, settings),
+			ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+			ConfigVariables: testAccSettingsProjectVariables(projectRef, settings),
 			ConfigPlanChecks: resource.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -332,8 +376,8 @@ func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// Create
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{
 					"api": api, "auth": auth, "database": database, "storage": storage,
 				}),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -415,7 +459,7 @@ var hookAuthSecrets = []string{
 	"hook_send_sms_secrets",
 }
 
-func testAccSettingsResourceHashedSecrets(t *testing.T, organizationID string) {
+func testAccSettingsResourceHashedSecrets(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
 	auth := map[string]any{
 		"smtp_admin_email": "admin@example.com",
@@ -433,14 +477,14 @@ func testAccSettingsResourceHashedSecrets(t *testing.T, organizationID string) {
 		key := fmt.Sprintf("test-only-hook-secret-%07d", i)
 		auth[field] = "v1,whsec_" + base64.StdEncoding.EncodeToString([]byte(key))
 	}
-	vars := testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{"auth": auth})
+	vars := testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"auth": auth})
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
 			// The API returns these secrets as hashes; state must keep the configured plaintext.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("auth"), jsonSubsetCheck{auth}),
@@ -448,7 +492,7 @@ func testAccSettingsResourceHashedSecrets(t *testing.T, organizationID string) {
 			},
 			// A refresh must not show drift from the hashed values.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: vars,
 				PlanOnly:        true,
 			},
@@ -456,7 +500,7 @@ func testAccSettingsResourceHashedSecrets(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceApple(t *testing.T, organizationID string) {
+func testAccSettingsResourceApple(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
 	auth := map[string]any{
 		"site_url":                             "http://localhost:3000",
@@ -471,8 +515,8 @@ func testAccSettingsResourceApple(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// The API merges additional client ids into client_id; state must keep them separate.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{"auth": auth}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"auth": auth}),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("auth"), jsonSubsetCheck{auth}),
 				},
@@ -481,7 +525,7 @@ func testAccSettingsResourceApple(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceDatabase(t *testing.T, organizationID string) {
+func testAccSettingsResourceDatabase(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
 	database := map[string]any{
 		"log_connections":    true,
@@ -494,8 +538,8 @@ func testAccSettingsResourceDatabase(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// Every configured parameter is sent to the API and read back
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{"database": database}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"database": database}),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("database"), jsonSubsetCheck{database}),
 				},
@@ -504,11 +548,10 @@ func testAccSettingsResourceDatabase(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
+func testAccSettingsResourceSsl(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
-	projectName := acctest.RandomName()
 	withSSL := func(enabled bool) config.Variables {
-		vars := testAccSettingsLiveVariables(organizationID, projectName, nil)
+		vars := testAccSettingsProjectVariables(projectRef, nil)
 		vars["ssl_enforcement"] = config.BoolVariable(enabled)
 		return vars
 	}
@@ -518,7 +561,7 @@ func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// Enable (reboots the database, so the provider waits for services to recover)
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: withSSL(true),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
@@ -531,13 +574,13 @@ func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
 			},
 			// A plan-only refresh must stay empty
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: withSSL(true),
 				PlanOnly:        true,
 			},
 			// Disable
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: withSSL(false),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
@@ -552,9 +595,8 @@ func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceNetwork(t *testing.T, organizationID string) {
+func testAccSettingsResourceNetwork(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
-	projectName := acctest.RandomName()
 	empty := map[string]any{"restrictions": []string{}}
 	mixed := map[string]any{"restrictions": []string{"2001:db8::/48", "203.0.113.1/32"}}
 
@@ -563,28 +605,28 @@ func testAccSettingsResourceNetwork(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// Empty restrictions must stay [] rather than drifting to null.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": empty}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"network": empty}),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("network"), knownvalue.StringExact(`{"restrictions":[]}`)),
 				},
 			},
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": empty}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"network": empty}),
 				PlanOnly:        true,
 			},
 			// IPv6 before IPv4 must preserve the configured order across refreshes.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": mixed}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"network": mixed}),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("network"), knownvalue.StringExact(`{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`)),
 				},
 			},
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": mixed}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"network": mixed}),
 				PlanOnly:        true,
 			},
 		},
