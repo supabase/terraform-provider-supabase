@@ -39,6 +39,7 @@ import (
 var (
 	_ resource.Resource                = &edgeFunctionResource{}
 	_ resource.ResourceWithImportState = &edgeFunctionResource{}
+	_ resource.ResourceWithModifyPlan  = &edgeFunctionResource{}
 )
 
 // computes checksum from local files during plan phase
@@ -249,6 +250,28 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 			},
 		},
 	}
+}
+
+// ModifyPlan marks the values that a deployment changes as unknown when the local files differ from the deployed
+// ones. The framework only does that by itself when the configuration changes, and editing a file or importing a
+// function leaves the configuration as it was.
+func (r *edgeFunctionResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Creating and destroying need no help.
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var planned, prior types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, tfpath.Root("local_checksum"), &planned)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, tfpath.Root("local_checksum"), &prior)...)
+	if resp.Diagnostics.HasError() || planned.Equal(prior) {
+		return
+	}
+
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, tfpath.Root("version"), types.Int64Unknown())...)
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, tfpath.Root("status"), types.StringUnknown())...)
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, tfpath.Root("checksum"), types.StringUnknown())...)
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, tfpath.Root("updated_at"), types.Int64Unknown())...)
 }
 
 func (r *edgeFunctionResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
