@@ -173,8 +173,9 @@ func TestAccSettingsResource_live(t *testing.T) {
 		{"hashedSecrets", testAccSettingsResourceHashedSecrets},
 		{"apple", testAccSettingsResourceApple},
 		{"database", testAccSettingsResourceDatabase},
-		{"ssl", testAccSettingsResourceSsl},
 		{"network", testAccSettingsResourceNetwork},
+		// Last, because it reboots the database the others share.
+		{"ssl", testAccSettingsResourceSsl},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.test(t, project(t)) })
 	}
