@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_project: Reject a `name` with leading or trailing whitespace at plan time'
+time: 2026-12-23T12:58:49-05:00
+custom:
+    PR: "554"
