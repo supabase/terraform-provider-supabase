@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,7 +172,7 @@ func TestAccSettingsResource_live(t *testing.T) {
 		test func(*testing.T, string)
 	}{
 		{"update", testAccSettingsResourceUpdate},
-		{"hashedSecrets", testAccSettingsResourceHashedSecrets},
+		{"keptValues", testAccSettingsResourceKeptValues},
 		{"apple", testAccSettingsResourceApple},
 		{"database", testAccSettingsResourceDatabase},
 		{"network", testAccSettingsResourceNetwork},
@@ -460,7 +462,9 @@ var hookAuthSecrets = []string{
 	"hook_send_sms_secrets",
 }
 
-func testAccSettingsResourceHashedSecrets(t *testing.T, projectRef string) {
+// testAccSettingsResourceKeptValues covers auth values the API returns differently from how they were sent, where state
+// must keep the configured value.
+func testAccSettingsResourceKeptValues(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
 	auth := map[string]any{
 		"smtp_admin_email": "admin@example.com",
@@ -469,6 +473,22 @@ func testAccSettingsResourceHashedSecrets(t *testing.T, projectRef string) {
 		"smtp_user":        "smtp-user",
 		"smtp_pass":        "secret_password_123",
 		"smtp_sender_name": "Test",
+		// The API removes all whitespace from the list.
+		"uri_allow_list": "https://a.example.com, https://b.example.com,\n\thttps://c.example.com\n",
+		// The API trims URLs and client IDs.
+		"site_url":                  "https://example.com\n",
+		"saml_external_url":         " https://saml.example.com ",
+		"external_github_client_id": "github-client\n",
+		"external_keycloak_url":     " https://keycloak.example.com ",
+		"hook_send_email_uri":       "https://hooks.example.com/email\n",
+		// The API adds the additional client IDs to the client ID.
+		"external_google_client_id":             "one.apps",
+		"external_google_additional_client_ids": "two.apps, three.apps",
+		// The API normalizes these lists and names.
+		"sessions_tags":            "a,b,",
+		"webauthn_rp_display_name": " Example ",
+		"webauthn_rp_id":           " Example.com ",
+		"webauthn_rp_origins":      "https://Example.com:443/, https://b.example.com",
 	}
 	// Each secret gets its own value, so one copied into the wrong field shows up too.
 	for _, field := range hashedAuthSecrets {
@@ -483,7 +503,7 @@ func testAccSettingsResourceHashedSecrets(t *testing.T, projectRef string) {
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
-			// The API returns these secrets as hashes; state must keep the configured plaintext.
+			// The API returns secrets as hashes and rewrites some values; state must keep what was configured.
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: vars,
@@ -491,7 +511,7 @@ func testAccSettingsResourceHashedSecrets(t *testing.T, projectRef string) {
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("auth"), jsonSubsetCheck{auth}),
 				},
 			},
-			// A refresh must not show drift from the hashed values.
+			// A refresh must not show drift from either.
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: vars,
@@ -507,13 +527,21 @@ func testAccSettingsResourceApple(t *testing.T, projectRef string) {
 		"site_url":                             "http://localhost:3000",
 		"external_apple_enabled":               true,
 		"external_apple_client_id":             "com.example.service",
-		"external_apple_additional_client_ids": "com.example.ios,com.example.macos",
+		"external_apple_additional_client_ids": "com.example.ios, com.example.macos",
 		"external_apple_email_optional":        false,
 	}
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
+			// An empty value is saved, and the API keeps returning it after later updates.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"auth": {
+					"external_apple_client_id":             "com.example.service",
+					"external_apple_additional_client_ids": "",
+				}}),
+			},
 			// The API merges additional client ids into client_id; state must keep them separate.
 			{
 				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
@@ -2378,4 +2406,177 @@ func newTestSettingsResource(t *testing.T, client *api.ClientWithResponses) *set
 	}
 	r.SetClient(client)
 	return r
+}
+
+func TestSettingsResource_RewrittenAuthValues(t *testing.T) {
+	t.Parallel()
+
+	type values = map[string]any
+	type testCase struct {
+		configured values
+		returned   values
+		// want is nil when state must keep the configured values.
+		want values
+	}
+	testCases := map[string]testCase{
+		"uri_allow_list whitespace": {
+			configured: values{"uri_allow_list": "https://a.example.com,\n https://b.example.com"},
+			returned:   values{"uri_allow_list": "https://a.example.com,https://b.example.com"},
+		},
+		"byte order mark": {
+			configured: values{"site_url": "\ufeffhttps://example.com", "uri_allow_list": "\ufeffhttps://a.example.com"},
+			returned:   values{"site_url": "https://example.com", "uri_allow_list": "https://a.example.com"},
+		},
+		"sessions_tags": {
+			configured: values{"sessions_tags": "a,b,"},
+			returned:   values{"sessions_tags": "a, b"},
+		},
+		"webauthn names": {
+			configured: values{"webauthn_rp_display_name": " Example ", "webauthn_rp_id": " Example.com "},
+			returned:   values{"webauthn_rp_display_name": "Example", "webauthn_rp_id": "example.com"},
+		},
+		"webauthn web origins": {
+			configured: values{"webauthn_rp_origins": "https://Example.com:443/, http://LocalHost:80, https://b.example.com:8443,"},
+			returned:   values{"webauthn_rp_origins": "https://example.com,http://localhost,https://b.example.com:8443"},
+		},
+		"webauthn app origin": {
+			configured: values{"webauthn_rp_origins": " android:apk-key-hash:AbC "},
+			returned:   values{"webauthn_rp_origins": "android:apk-key-hash:AbC"},
+		},
+		"field the API does not trim": {
+			configured: values{"nimbus_oauth_client_id": "nimbus "},
+			returned:   values{"nimbus_oauth_client_id": "nimbus"},
+			want:       values{"nimbus_oauth_client_id": "nimbus"},
+		},
+		"changed outside Terraform": {
+			configured: values{"site_url": "https://example.com\n", "sessions_tags": "a,b", "webauthn_rp_origins": "https://a.example.com/"},
+			returned:   values{"site_url": "https://other.example.com", "sessions_tags": "a", "webauthn_rp_origins": "https://b.example.com"},
+			want:       values{"site_url": "https://other.example.com", "sessions_tags": "a", "webauthn_rp_origins": "https://b.example.com"},
+		},
+	}
+	for _, key := range []string{
+		"site_url", "saml_external_url",
+		"external_azure_url", "external_gitlab_url", "external_keycloak_url", "external_workos_url",
+		"external_github_client_id", "external_linkedin_oidc_client_id", "external_slack_oidc_client_id",
+		"hook_after_user_created_uri", "hook_before_user_created_uri", "hook_custom_access_token_uri",
+		"hook_mfa_verification_attempt_uri", "hook_password_verification_attempt_uri", "hook_send_email_uri", "hook_send_sms_uri",
+	} {
+		testCases["trimmed "+key] = testCase{
+			configured: values{key: " https://example.com/x\n"},
+			returned:   values{key: "https://example.com/x"},
+		}
+	}
+	for _, provider := range []string{"apple", "google"} {
+		id, additional := "external_"+provider+"_client_id", "external_"+provider+"_additional_client_ids"
+		testCases[provider+" additional IDs joined"] = testCase{
+			configured: values{id: " one", additional: "two, three"},
+			returned:   values{id: "one,two,three", additional: nil},
+		}
+		testCases[provider+" additional IDs joined after an empty value was saved"] = testCase{
+			configured: values{id: "one", additional: "two"},
+			returned:   values{id: "one,two", additional: ""},
+		}
+		testCases[provider+" additional IDs joined with an older value still saved"] = testCase{
+			configured: values{id: "one", additional: "two"},
+			returned:   values{id: "one,two", additional: "old"},
+		}
+		testCases[provider+" additional IDs with only separators"] = testCase{
+			configured: values{id: "one", additional: ","},
+			returned:   values{id: "one", additional: ""},
+		}
+		testCases[provider+" blank additional IDs with a null client ID"] = testCase{
+			configured: values{id: nil, additional: " "},
+			returned:   values{id: "", additional: nil},
+		}
+		testCases[provider+" additional IDs with a null client ID"] = testCase{
+			configured: values{id: nil, additional: "two"},
+			returned:   values{id: "two", additional: nil},
+		}
+		testCases[provider+" additional IDs only"] = testCase{
+			configured: values{additional: "two"},
+			returned:   values{id: "two", additional: nil},
+		}
+		testCases[provider+" additional ID removed outside Terraform"] = testCase{
+			configured: values{id: "one", additional: "two,three"},
+			returned:   values{id: "one,two", additional: nil},
+			want:       values{id: "one,two", additional: ""},
+		}
+		testCases[provider+" all additional IDs removed outside Terraform"] = testCase{
+			configured: values{id: "one", additional: "two"},
+			returned:   values{id: "one", additional: nil},
+			want:       values{id: "one", additional: ""},
+		}
+	}
+
+	operations := map[string]struct {
+		method string
+		run    func(context.Context, *SettingsResourceModel, *api.ClientWithResponses) diag.Diagnostics
+	}{
+		"read":   {http.MethodGet, readAuthConfig},
+		"update": {http.MethodPatch, updateAuthConfig},
+	}
+
+	for name, tc := range testCases {
+		for operation, op := range operations {
+			t.Run(name+" on "+operation, func(t *testing.T) {
+				t.Parallel()
+				// The response needs smtp_admin_email: without it the conversion fails and yields an empty body.
+				response := values{"smtp_admin_email": nil}
+				maps.Copy(response, tc.returned)
+				body, err := json.Marshal(response)
+				if err != nil {
+					t.Fatal(err)
+				}
+				configured, err := json.Marshal(tc.configured)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var requests atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requests.Add(1)
+					if r.Method != op.method || r.URL.Path != authConfigApiPath {
+						t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					}
+					// Update must send the values as configured: the rewrites are the API's to make.
+					if r.Method == http.MethodPatch {
+						var sent values
+						if err := json.NewDecoder(r.Body).Decode(&sent); err != nil || !maps.Equal(sent, tc.configured) {
+							t.Errorf("request body = %v (error %v), want %v", sent, err, tc.configured)
+						}
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write(body)
+				}))
+				t.Cleanup(server.Close)
+				client, err := api.NewClientWithResponses(server.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				model := SettingsResourceModel{
+					Id:         types.StringValue(testProjectRef),
+					ProjectRef: types.StringValue(testProjectRef),
+					Auth:       jsontypes.NewNormalizedValue(string(configured)),
+				}
+				if diags := op.run(t.Context(), &model, client); diags.HasError() {
+					t.Fatalf("unexpected error: %v", diags)
+				}
+
+				if n := requests.Load(); n != 1 {
+					t.Fatalf("requests = %d, want 1", n)
+				}
+
+				var got values
+				if err := json.Unmarshal([]byte(model.Auth.ValueString()), &got); err != nil {
+					t.Fatal(err)
+				}
+				want := tc.want
+				if want == nil {
+					want = tc.configured
+				}
+				if !maps.Equal(got, want) {
+					t.Errorf("auth = %v, want %v", got, want)
+				}
+			})
+		}
+	}
 }
