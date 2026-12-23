@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -292,12 +293,17 @@ func TestCreateApiKey(t *testing.T) {
 	const keyName, description = "web_key", "Key for the browser"
 
 	keyReply := func(keyType api.ApiKeyResponseType) api.ApiKeyResponse {
+		template := nullable.NewNullNullable[map[string]any]()
+		if keyType == api.ApiKeyResponseTypeSecret {
+			template = nullable.NewNullableWithValue(map[string]any{"role": "service_role"})
+		}
 		return api.ApiKeyResponse{
-			Id:          nullable.NewNullableWithValue(testApiKeyUUID),
-			Name:        keyName,
-			Type:        nullable.NewNullableWithValue(keyType),
-			ApiKey:      nullable.NewNullableWithValue("sb_" + string(keyType) + "_test"),
-			Description: nullable.NewNullableWithValue(description),
+			SecretJwtTemplate: template,
+			Id:                nullable.NewNullableWithValue(testApiKeyUUID),
+			Name:              keyName,
+			Type:              nullable.NewNullableWithValue(keyType),
+			ApiKey:            nullable.NewNullableWithValue("sb_" + string(keyType) + "_test"),
+			Description:       nullable.NewNullableWithValue(description),
 		}
 	}
 	secretBody := map[string]any{
@@ -309,32 +315,33 @@ func TestCreateApiKey(t *testing.T) {
 
 	tests := map[string]struct {
 		keyType  types.String
+		wantType api.ApiKeyResponseType
 		requests []apiKeyRequest
 	}{
 		"publishable key": {
-			keyType: types.StringValue("publishable"),
+			keyType:  types.StringValue("publishable"),
+			wantType: api.ApiKeyResponseTypePublishable,
 			requests: []apiKeyRequest{
 				{
 					method: http.MethodPost, path: apiKeysApiPath,
 					body:   map[string]any{"name": keyName, "type": "publishable", "description": description},
 					status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypePublishable),
 				},
-				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypePublishable)},
 			},
 		},
 		// Secret keys are created directly: the provider doesn't create a "default" publishable key first.
 		"secret key when type is not set": {
-			keyType: types.StringUnknown(),
+			keyType:  types.StringUnknown(),
+			wantType: api.ApiKeyResponseTypeSecret,
 			requests: []apiKeyRequest{
 				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
-				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret)},
 			},
 		},
 		"secret key": {
-			keyType: types.StringValue("secret"),
+			keyType:  types.StringValue("secret"),
+			wantType: api.ApiKeyResponseTypeSecret,
 			requests: []apiKeyRequest{
 				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
-				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret)},
 			},
 		},
 	}
@@ -359,7 +366,39 @@ func TestCreateApiKey(t *testing.T) {
 			if plan.Id.ValueString() != testApiKeyUUID {
 				t.Errorf("expected id %q, got %q", testApiKeyUUID, plan.Id.ValueString())
 			}
+			if plan.ApiKey.ValueString() == "" {
+				t.Error("expected api_key to be set")
+			}
+			if got := plan.Type.ValueString(); got != string(tt.wantType) {
+				t.Errorf("expected type %q, got %q", tt.wantType, got)
+			}
+			wantRole := types.StringNull()
+			if tt.wantType == api.ApiKeyResponseTypeSecret {
+				wantRole = types.StringValue("service_role")
+			}
+			want := types.ObjectValueMust(secretJwtTemplateAttrTypes, map[string]attr.Value{"role": wantRole})
+			if !plan.SecretJwtTemplate.Equal(want) {
+				t.Errorf("expected secret_jwt_template %s, got %s", want, plan.SecretJwtTemplate)
+			}
 		})
+	}
+}
+
+// A key without an ID couldn't be read or deleted later, so it must not reach state.
+func TestCreateApiKeyWithoutID(t *testing.T) {
+	t.Parallel()
+
+	client := newApiKeyTestClient(t, []apiKeyRequest{
+		{method: http.MethodPost, path: apiKeysApiPath, status: http.StatusCreated, reply: api.ApiKeyResponse{Name: "web_key"}},
+	})
+	plan := ApiKeyResourceModel{
+		ProjectRef: types.StringValue(testProjectRef),
+		Name:       types.StringValue("web_key"),
+		Type:       types.StringUnknown(),
+		Id:         types.StringUnknown(),
+	}
+	if diags := createApiKey(t.Context(), &plan, client); !diags.HasError() {
+		t.Fatal("expected an error for a response without an id")
 	}
 }
 
@@ -368,17 +407,22 @@ func TestUpdateApiKey(t *testing.T) {
 
 	const keyName, description = "web_key", "Updated description"
 
-	keyReply := func(keyType api.ApiKeyResponseType, description nullable.Nullable[string]) api.ApiKeyResponse {
+	// The reply differs from the plan, as if the key changed outside Terraform after planning.
+	keyReply := func(keyType api.ApiKeyResponseType) api.ApiKeyResponse {
 		return api.ApiKeyResponse{
-			Id:          nullable.NewNullableWithValue(testApiKeyUUID),
-			Name:        keyName,
-			Type:        nullable.NewNullableWithValue(keyType),
-			Description: description,
+			Id:                nullable.NewNullableWithValue(testApiKeyUUID),
+			Name:              "renamed_elsewhere",
+			Type:              nullable.NewNullableWithValue(keyType),
+			Description:       nullable.NewNullableWithValue("Changed elsewhere"),
+			ApiKey:            nullable.NewNullableWithValue("sb_secret_test"),
+			SecretJwtTemplate: nullable.NewNullNullable[map[string]any](),
 		}
 	}
 	tests := map[string]struct {
 		keyType     api.ApiKeyResponseType
 		description types.String
+		apiKey      types.String
+		wantAPIKey  string
 		requests    []apiKeyRequest
 	}{
 		// The API keeps a JWT template that's left out of the request. Sending one would replace the key's
@@ -386,26 +430,29 @@ func TestUpdateApiKey(t *testing.T) {
 		"secret key is updated without the JWT template": {
 			keyType:     api.ApiKeyResponseTypeSecret,
 			description: types.StringValue(description),
+			apiKey:      types.StringValue("sb_secret_planned"),
+			wantAPIKey:  "sb_secret_planned",
 			requests: []apiKeyRequest{
 				{
 					method: http.MethodPatch, path: apiKeyApiPath,
 					body:   map[string]any{"name": keyName, "description": description},
-					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(description)),
+					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret),
 				},
-				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(description))},
 			},
 		},
 		// The API keeps a description that's left out of the request, so removing it must send null.
 		"removed description is sent as null": {
 			keyType:     api.ApiKeyResponseTypeSecret,
 			description: types.StringNull(),
+			// A state without a stored key leaves it unknown in the plan.
+			apiKey:     types.StringUnknown(),
+			wantAPIKey: "sb_secret_test",
 			requests: []apiKeyRequest{
 				{
 					method: http.MethodPatch, path: apiKeyApiPath,
 					body:   map[string]any{"name": keyName, "description": nil},
-					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullNullable[string]()),
+					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret),
 				},
-				{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullNullable[string]())},
 			},
 		},
 	}
@@ -415,20 +462,34 @@ func TestUpdateApiKey(t *testing.T) {
 			t.Parallel()
 
 			client := newApiKeyTestClient(t, tt.requests)
+			template := types.ObjectValueMust(
+				secretJwtTemplateAttrTypes,
+				map[string]attr.Value{"role": types.StringValue("service_role")},
+			)
 			plan := ApiKeyResourceModel{
 				ProjectRef:        types.StringValue(testProjectRef),
 				Id:                types.StringValue(testApiKeyUUID),
 				Name:              types.StringValue(keyName),
 				Description:       tt.description,
 				Type:              types.StringValue(string(tt.keyType)),
-				ApiKey:            types.StringUnknown(),
-				SecretJwtTemplate: types.ObjectUnknown(secretJwtTemplateAttrTypes),
+				ApiKey:            tt.apiKey,
+				SecretJwtTemplate: template,
 			}
 			if diags := updateApiKey(t.Context(), &plan, client); diags.HasError() {
 				t.Fatalf("updateApiKey: %v", diags)
 			}
+			if got := plan.Name.ValueString(); got != keyName {
+				t.Errorf("expected name %q, got %q", keyName, got)
+			}
 			if !plan.Description.Equal(tt.description) {
 				t.Errorf("expected description %s, got %s", tt.description, plan.Description)
+			}
+			// Terraform rejects a result that differs from a planned value.
+			if !plan.SecretJwtTemplate.Equal(template) {
+				t.Errorf("expected secret_jwt_template %s, got %s", template, plan.SecretJwtTemplate)
+			}
+			if got := plan.ApiKey.ValueString(); got != tt.wantAPIKey {
+				t.Errorf("expected api_key %q, got %q", tt.wantAPIKey, got)
 			}
 		})
 	}
@@ -638,6 +699,8 @@ func TestAccApiKeyResource_update(t *testing.T) {
 	projectRef := testAccSharedProject(t, organizationID)
 	keyName := testAccApiKeyName("test_key")
 
+	sameKey := statecheck.CompareValue(compare.ValuesSame())
+
 	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
@@ -652,6 +715,7 @@ func TestAccApiKeyResource_update(t *testing.T) {
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
+					sameKey.AddStateValue(resourceName, tfjsonpath.New("api_key")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("name"), knownvalue.StringExact(keyName)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.Null()),
@@ -666,9 +730,12 @@ func TestAccApiKeyResource_update(t *testing.T) {
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+						// An update keeps the key, so nothing that reads it should see a change.
+						plancheck.ExpectKnownValue(resourceName, tfjsonpath.New("api_key"), knownvalue.NotNull()),
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
+					sameKey.AddStateValue(resourceName, tfjsonpath.New("api_key")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("name"), knownvalue.StringExact(keyName)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.StringExact("Service key for test")),
@@ -683,9 +750,12 @@ func TestAccApiKeyResource_update(t *testing.T) {
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+						// An update keeps the key, so nothing that reads it should see a change.
+						plancheck.ExpectKnownValue(resourceName, tfjsonpath.New("api_key"), knownvalue.NotNull()),
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
+					sameKey.AddStateValue(resourceName, tfjsonpath.New("api_key")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.StringExact("Updated description")),
 				},
 			},
@@ -696,9 +766,12 @@ func TestAccApiKeyResource_update(t *testing.T) {
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
 						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+						// An update keeps the key, so nothing that reads it should see a change.
+						plancheck.ExpectKnownValue(resourceName, tfjsonpath.New("api_key"), knownvalue.NotNull()),
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
+					sameKey.AddStateValue(resourceName, tfjsonpath.New("api_key")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("description"), knownvalue.Null()),
 				},
 			},
