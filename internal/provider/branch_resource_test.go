@@ -570,7 +570,8 @@ func TestBranchResource_UpdateKeepsPlannedValues(t *testing.T) {
 			if want := map[string]any{"branch_name": "feature", "git_branch": "feature", "persistent": false}; !maps.Equal(body, want) {
 				t.Errorf("PATCH body = %v, want %v", body, want)
 			}
-			fmt.Fprintf(w, `{"id":"%s","name":"feature","git_branch":"feature","parent_project_ref":"%s","project_ref":"%s","persistent":false}`,
+			// The response differs from the plan, so copying any of it over the planned values shows up below.
+			fmt.Fprintf(w, `{"id":"%s","name":"other","git_branch":"other","parent_project_ref":"%s","project_ref":"%s","persistent":true}`,
 				testBranchUUID, testProjectRef, testBranchRef)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -614,6 +615,12 @@ func TestBranchResource_UpdateKeepsPlannedValues(t *testing.T) {
 	}
 	if !plan.Database.Equal(wantDB) {
 		t.Errorf("database = %s, want unchanged %s", plan.Database, wantDB)
+	}
+	if got := plan.GitBranch.ValueString(); got != "feature" {
+		t.Errorf("git_branch = %q, want the planned %q", got, "feature")
+	}
+	if plan.Persistent.ValueBool() {
+		t.Error("persistent = true, want the planned false")
 	}
 	if !plan.ParentProjectRef.IsNull() {
 		t.Errorf("parent_project_ref = %s, want the planned null", plan.ParentProjectRef)
