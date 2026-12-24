@@ -1339,6 +1339,20 @@ func TestUploadPath_Symlinks(t *testing.T) {
 	if got, err := uploadPath(linkedRoot, filepath.Join(linkedRoot, "hello", "data.json"), "legacy"); err != nil || got != "hello/data.json" {
 		t.Errorf("a file under a symlinked source_root = %q, %v", got, err)
 	}
+	// The system follows symlinks before applying ".."
+	if err := os.MkdirAll(filepath.Join(dir, "elsewhere"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(root, "hello", "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "hello", "secret.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	throughLink := filepath.Join(root, "hello", "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "secret.json"
+	if _, err := uploadPath(root, throughLink, "legacy"); err == nil {
+		t.Errorf("a path whose .. follows a symlink out of source_root was accepted")
+	}
 	if got, err := uploadPath("", toOutside, "legacy"); err != nil || got != "legacy" {
 		t.Errorf("without source_root symlinks are followed as before: %q, %v", got, err)
 	}

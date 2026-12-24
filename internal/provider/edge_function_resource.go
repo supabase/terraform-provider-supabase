@@ -1038,9 +1038,10 @@ func uploadPath(sourceRoot, file, legacy string) (string, error) {
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("%s is outside source_root %s: every file must be inside it", file, sourceRoot)
 	}
-	// A file that exists must also resolve inside the root, so a symlink can't upload a file from elsewhere.
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		resolvedRoot, err := filepath.EvalSymlinks(root)
+	// A file must resolve inside the root, so a symlink can't upload a file from elsewhere. The path
+	// is resolved as given, because the system follows a symlink before applying a later "..".
+	if resolved, err := resolvedAbsPath(file); err == nil {
+		resolvedRoot, err := resolvedAbsPath(sourceRoot)
 		if err != nil {
 			return "", fmt.Errorf("unable to resolve source_root %s: %w", sourceRoot, err)
 		}
@@ -1049,4 +1050,13 @@ func uploadPath(sourceRoot, file, legacy string) (string, error) {
 		}
 	}
 	return filepath.ToSlash(rel), nil
+}
+
+// resolvedAbsPath returns the absolute path a relative path leads to once its symlinks are followed.
+func resolvedAbsPath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(resolved)
 }
