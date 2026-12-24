@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: 'resource/supabase_edge_function: Add `source_root`, so functions that import modules from outside their own directory, such as `../_shared/cors.ts`, can be deployed'
+time: 2026-12-24T14:43:31.379816814+01:00
+custom:
+    PR: "561"
