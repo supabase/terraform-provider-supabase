@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -1094,6 +1096,288 @@ func TestReadEdgeFunction_VerifyJwt(t *testing.T) {
 			}
 			if !data.VerifyJwt.Equal(tc.want) {
 				t.Errorf("verify_jwt = %v, want %v", data.VerifyJwt, tc.want)
+			}
+		})
+	}
+}
+
+// Writes a function that imports a module from a sibling directory, laid out as in a
+// Supabase project, and returns the functions directory.
+func writeTestFunctionTree(t *testing.T) string {
+	t.Helper()
+	functions := filepath.Join(t.TempDir(), "supabase", "functions")
+	files := map[string]string{
+		"hello/index.ts":   `import { greet } from "../_shared/greet.ts"; Deno.serve(() => new Response(greet()));`,
+		"hello/deno.json":  `{"imports":{}}`,
+		"_shared/greet.ts": `export const greet = () => "Hello";`,
+	}
+	for name, content := range files {
+		file := filepath.Join(functions, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return functions
+}
+
+func TestAccEdgeFunctionResource_sourceRoot(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	resourceName := "supabase_edge_function.test"
+	projectRef := testAccSharedProject(t, organizationID)
+	slug := testAccEdgeFunctionSlug()
+	functions := writeTestFunctionTree(t)
+	vars := func(sourceRoot config.Variable) config.Variables {
+		return config.Variables{
+			"project_ref":   config.StringVariable(projectRef),
+			"slug":          config.StringVariable(slug),
+			"functions_dir": config.StringVariable(functions),
+			"source_root":   sourceRoot,
+		}
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			// Without source_root the import of ../_shared/greet.ts doesn't resolve, so bundling fails.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/source-root/"),
+				ConfigVariables: vars(config.StringVariable("")),
+				ExpectError:     regexp.MustCompile(`Unable to deploy edge function`),
+			},
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/source-root/"),
+				ConfigVariables: vars(config.StringVariable(functions)),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("source_root"), knownvalue.StringExact(functions)),
+				},
+			},
+		},
+	})
+}
+
+func TestDeployEdgeFunction_SourceRoot(t *testing.T) {
+	t.Parallel()
+
+	functions := writeTestFunctionTree(t)
+	sharedPattern := filepath.Join(functions, "_shared", "*.ts")
+
+	for name, tc := range map[string]struct {
+		sourceRoot   types.String
+		wantFiles    []string
+		wantMetadata map[string]any
+	}{
+		"relative to source_root": {
+			sourceRoot: types.StringValue(functions),
+			wantFiles:  []string{"_shared/greet.ts", "hello/deno.json", "hello/index.ts"},
+			wantMetadata: map[string]any{
+				"entrypoint_path": "hello/index.ts",
+				"import_map_path": "hello/deno.json",
+				"static_patterns": []any{"_shared/*.ts"},
+			},
+		},
+		"unchanged without source_root": {
+			sourceRoot: types.StringNull(),
+			wantFiles:  []string{filepath.Join(functions, "_shared", "greet.ts"), "deno.json", "index.ts"},
+			wantMetadata: map[string]any{
+				"entrypoint_path": "index.ts",
+				"import_map_path": "deno.json",
+				"static_patterns": []any{sharedPattern},
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotFiles []string
+			var gotMetadata map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mr, err := r.MultipartReader()
+				if err != nil {
+					t.Errorf("read multipart body: %v", err)
+				}
+				for mr != nil {
+					part, err := mr.NextPart()
+					if err != nil {
+						if !errors.Is(err, io.EOF) {
+							t.Errorf("read multipart part: %v", err)
+						}
+						break
+					}
+					switch part.FormName() {
+					case "metadata":
+						if err := json.NewDecoder(part).Decode(&gotMetadata); err != nil {
+							t.Errorf("decode metadata: %v", err)
+						}
+					case "file":
+						gotFiles = append(gotFiles, getPartPath(part.Header))
+					}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprintf(w, `{"id":"%s","slug":"%s","name":"%s","status":"ACTIVE","version":1}`,
+					testThirdPartyAuthUUID, functionSlug, functionSlug)
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := EdgeFunctionResourceModel{
+				ProjectRef:  types.StringValue(testProjectRef),
+				Slug:        types.StringValue(functionSlug),
+				Entrypoint:  types.StringValue(filepath.Join(functions, "hello", "index.ts")),
+				ImportMap:   types.StringValue(filepath.Join(functions, "hello", "deno.json")),
+				StaticFiles: types.ListValueMust(types.StringType, []attr.Value{types.StringValue(sharedPattern)}),
+				SourceRoot:  tc.sourceRoot,
+				VerifyJwt:   types.BoolUnknown(),
+			}
+			if diags := deployEdgeFunction(t.Context(), &data, client); diags.HasError() {
+				t.Fatalf("deployEdgeFunction: %v", diags)
+			}
+
+			slices.Sort(gotFiles)
+			if !slices.Equal(gotFiles, tc.wantFiles) {
+				t.Errorf("uploaded files = %v, want %v", gotFiles, tc.wantFiles)
+			}
+			for key, want := range tc.wantMetadata {
+				if got := gotMetadata[key]; fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("metadata %s = %v, want %v", key, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestComputeLocalChecksum_SourceRoot(t *testing.T) {
+	t.Parallel()
+
+	functions := writeTestFunctionTree(t)
+	model := func(sourceRoot types.String, staticPattern string) *EdgeFunctionResourceModel {
+		return &EdgeFunctionResourceModel{
+			Entrypoint:  types.StringValue(filepath.Join(functions, "hello", "index.ts")),
+			ImportMap:   types.StringNull(),
+			StaticFiles: types.ListValueMust(types.StringType, []attr.Value{types.StringValue(staticPattern)}),
+			SourceRoot:  sourceRoot,
+		}
+	}
+	shared := filepath.Join(functions, "_shared", "*.ts")
+
+	without, diags := computeLocalChecksum(t.Context(), model(types.StringNull(), shared))
+	if diags.HasError() {
+		t.Fatalf("without source_root: %v", diags)
+	}
+	withRoot, diags := computeLocalChecksum(t.Context(), model(types.StringValue(functions), shared))
+	if diags.HasError() {
+		t.Fatalf("with source_root: %v", diags)
+	}
+	withParent, diags := computeLocalChecksum(t.Context(), model(types.StringValue(filepath.Dir(functions)), shared))
+	if diags.HasError() {
+		t.Fatalf("with the parent as source_root: %v", diags)
+	}
+	if without == withRoot || withRoot == withParent {
+		t.Errorf("checksums should change with source_root: %s, %s, %s", without, withRoot, withParent)
+	}
+
+	// A file outside source_root fails the plan
+	outside := filepath.Join(t.TempDir(), "elsewhere.ts")
+	if err := os.WriteFile(outside, []byte(`export {};`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, diags = computeLocalChecksum(t.Context(), model(types.StringValue(filepath.Join(functions, "hello")), shared))
+	if !diags.HasError() || !regexp.MustCompile(`_shared.*is outside source_root`).MatchString(diags[0].Detail()) {
+		t.Errorf("a static file pattern outside source_root: got %v", diags)
+	}
+	_, diags = computeLocalChecksum(t.Context(), model(types.StringValue(functions), outside))
+	if !diags.HasError() || !regexp.MustCompile(`elsewhere\.ts is outside source_root`).MatchString(diags[0].Detail()) {
+		t.Errorf("a file outside source_root: got %v", diags)
+	}
+}
+
+func TestUploadPath_Symlinks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	root := filepath.Join(dir, "functions")
+	if err := os.MkdirAll(filepath.Join(root, "hello"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(root, "hello", "data.json")
+	outside := filepath.Join(dir, "secret.json")
+	for _, file := range []string{inside, outside} {
+		if err := os.WriteFile(file, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	toOutside := filepath.Join(root, "hello", "to-outside.json")
+	toInside := filepath.Join(root, "hello", "to-inside.json")
+	if err := os.Symlink(outside, toOutside); err != nil {
+		t.Skipf("symlinks not supported here: %v", err)
+	}
+	if err := os.Symlink(inside, toInside); err != nil {
+		t.Fatal(err)
+	}
+	linkedRoot := filepath.Join(dir, "linked-functions")
+	if err := os.Symlink(root, linkedRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := uploadPath(root, toOutside, "legacy"); err == nil {
+		t.Errorf("a symlink to a file outside source_root was accepted")
+	}
+	if got, err := uploadPath(root, toInside, "legacy"); err != nil || got != "hello/to-inside.json" {
+		t.Errorf("a symlink to a file inside source_root = %q, %v", got, err)
+	}
+	if got, err := uploadPath(linkedRoot, filepath.Join(linkedRoot, "hello", "data.json"), "legacy"); err != nil || got != "hello/data.json" {
+		t.Errorf("a file under a symlinked source_root = %q, %v", got, err)
+	}
+	// The system follows symlinks before applying ".."
+	if err := os.MkdirAll(filepath.Join(dir, "elsewhere"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(root, "hello", "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "hello", "secret.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	throughLink := filepath.Join(root, "hello", "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "secret.json"
+	if _, err := uploadPath(root, throughLink, "legacy"); err == nil {
+		t.Errorf("a path whose .. follows a symlink out of source_root was accepted")
+	}
+	if got, err := uploadPath("", toOutside, "legacy"); err != nil || got != "legacy" {
+		t.Errorf("without source_root symlinks are followed as before: %q, %v", got, err)
+	}
+}
+
+func TestUploadPath(t *testing.T) {
+	t.Parallel()
+
+	root := filepath.Join(t.TempDir(), "functions")
+	for name, tc := range map[string]struct {
+		sourceRoot, file, want string
+		wantErr                bool
+	}{
+		"legacy name without a root": {sourceRoot: "", file: "a/b/index.ts", want: "legacy"},
+		"inside the root":            {sourceRoot: root, file: filepath.Join(root, "hello", "index.ts"), want: "hello/index.ts"},
+		"cleaned before checking":    {sourceRoot: root, file: filepath.Join(root, "hello", "..", "_shared", "x.ts"), want: "_shared/x.ts"},
+		"a sibling of the root":      {sourceRoot: root, file: filepath.Join(filepath.Dir(root), "other", "x.ts"), wantErr: true},
+		"a prefix is not inside":     {sourceRoot: root, file: root + "-other/x.ts", wantErr: true},
+		"the root itself":            {sourceRoot: root, file: root, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := uploadPath(tc.sourceRoot, tc.file, "legacy")
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Errorf("uploadPath = %q, %v; want %q, error %v", got, err, tc.want, tc.wantErr)
 			}
 		})
 	}

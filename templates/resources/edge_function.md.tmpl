@@ -30,6 +30,21 @@ resource "supabase_edge_function" "hello" {
 }
 ```
 
+A function that imports shared modules from a sibling directory, such as `import { cors } from "../_shared/cors.ts"`, keeps its layout with `source_root`:
+
+```terraform
+resource "supabase_edge_function" "hello" {
+  project_ref = "mayuaycdtijbctgqbycg"
+  slug        = "hello"
+  source_root = "${path.module}/supabase/functions"
+  entrypoint  = "${path.module}/supabase/functions/hello/index.ts"
+  import_map  = "${path.module}/supabase/functions/hello/deno.json"
+  static_files = [
+    "${path.module}/supabase/functions/_shared/*.ts",
+  ]
+}
+```
+
 {{ .SchemaMarkdown | trimspace }}
 {{- if or .HasImport .HasImportIDConfig .HasImportIdentityConfig }}
 
