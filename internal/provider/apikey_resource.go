@@ -11,7 +11,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
@@ -23,6 +22,7 @@ import (
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
 
+	"github.com/supabase/terraform-provider-supabase/internal/client"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 )
@@ -31,17 +31,25 @@ import (
 var (
 	_ resource.Resource                = &apiKeyResource{}
 	_ resource.ResourceWithImportState = &apiKeyResource{}
+	_ resource.ResourceWithIdentity    = &apiKeyResource{}
 )
 
 func NewApiKeyResource() resource.Resource {
 	r := apiKeyResource{}
 	r.SetName("apikey")
+	r.AddOptions(
+		framework.WithIdentityAttribute("id", "UUID of the key, as shown by supabase projects api-keys.", framework.IdentityTypeNameString, true),
+		framework.WithIdentityAttribute("project_ref", "Reference ID of the project the key belongs to", framework.IdentityTypeNameString, true),
+	)
+	r.WithCustomImporter(&apiKeyImporter{client: r.Client})
+
 	return &r
 }
 
 // apiKeyResource defines the resource implementation.
 type apiKeyResource struct {
 	framework.ResourceWithConfigure
+	framework.WithIdentity
 }
 
 var secretJwtTemplateAttrTypes = map[string]attr.Type{
@@ -227,14 +235,25 @@ func (r *apiKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *apiKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	projectRef, apiKeyID, diag := resolveAPIKeyImportID(ctx, r.Client(), req.ID)
-	if diag != nil {
-		resp.Diagnostics.Append(diag)
-		return
+type apiKeyImporter struct {
+	client client.ClientFunc
+}
+
+func (a *apiKeyImporter) Import(ctx context.Context, id string) (map[string]any, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	projectRef, apiKeyID, d := resolveAPIKeyImportID(ctx, a.client(), id)
+	diags.Append(d)
+	if diags.HasError() {
+		return nil, diags
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_ref"), types.StringValue(projectRef))...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), types.StringValue(apiKeyID))...)
+
+	result := map[string]any{
+		"project_ref": projectRef,
+		"id":          apiKeyID,
+	}
+
+	return result, diags
 }
 
 func resolveAPIKeyImportID(ctx context.Context, client *api.ClientWithResponses, importID string) (projectRef, apiKeyID string, _ diag.Diagnostic) {
