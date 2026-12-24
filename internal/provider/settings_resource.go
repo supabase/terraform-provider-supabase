@@ -125,7 +125,7 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 				CustomType: jsontypes.NormalizedType{},
 				MarkdownDescription: "Auth settings as [serialised JSON](https://api.supabase.com/api/v1#tag/rest/patch/v1/projects/{ref}/postgrest/tag/auth).\n\n" +
 					"~> Several fields are returned as a hash by the API rather than plaintext. The provider preserves these fields from prior state, so out-of-band changes will not appear in `terraform plan`.\n\n" +
-					"Affected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_secret`, " +
+					"Affected fields: `smtp_pass`, `sms_twilio_auth_token`, `sms_twilio_verify_auth_token`, `sms_messagebird_access_key`, `sms_textlocal_api_key`, `sms_vonage_api_key`, `sms_vonage_api_secret`, " +
 					"`security_captcha_secret`, `external_apple_secret`, `external_azure_secret`, `external_bitbucket_secret`, `external_discord_secret`, `external_facebook_secret`, " +
 					"`external_figma_secret`, `external_github_secret`, `external_gitlab_secret`, `external_google_secret`, `external_kakao_secret`, `external_keycloak_secret`, " +
 					"`external_linkedin_oidc_secret`, `external_notion_secret`, `external_slack_oidc_secret`, `external_slack_secret`, `external_spotify_secret`, `external_twitch_secret`, " +
@@ -1028,6 +1028,7 @@ func copySensitiveFields(source api.UpdateAuthConfigBody, target *api.UpdateAuth
 	target.SmsTwilioVerifyAuthToken = source.SmsTwilioVerifyAuthToken
 	target.SmsMessagebirdAccessKey = source.SmsMessagebirdAccessKey
 	target.SmsTextlocalApiKey = source.SmsTextlocalApiKey
+	target.SmsVonageApiKey = source.SmsVonageApiKey
 	target.SmsVonageApiSecret = source.SmsVonageApiSecret
 	// Captcha provider secrets
 	target.SecurityCaptchaSecret = source.SecurityCaptchaSecret
