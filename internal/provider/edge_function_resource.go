@@ -199,7 +199,7 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				Optional:            true,
 			},
 			"static_files": schema.ListAttribute{
-				MarkdownDescription: "Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `[\"${path.module}/functions/hello/*.json\"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here, and a deployment that needs a module that wasn't uploaded fails with a bundling error. Changing the matched files or their contents redeploys the function in place.",
+				MarkdownDescription: "Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `[\"${path.module}/functions/hello/*.json\"]`. Null elements are ignored, so you can include files conditionally. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here, and a deployment that needs a module that wasn't uploaded fails with a bundling error. Changing the matched files or their contents redeploys the function in place.",
 				Optional:            true,
 				ElementType:         types.StringType,
 				PlanModifiers: []planmodifier.List{
@@ -499,8 +499,7 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 
 	var staticPatterns []string
 	if !data.StaticFiles.IsNull() && !data.StaticFiles.IsUnknown() {
-		var patterns []string
-		diags := data.StaticFiles.ElementsAs(ctx, &patterns, false)
+		patterns, diags := staticFilePatterns(ctx, data.StaticFiles)
 		if diags.HasError() {
 			return diags
 		}
@@ -879,6 +878,22 @@ func hasUnknownChecksumInputs(entrypoint, importMap types.String, staticFiles ty
 	return slices.ContainsFunc(staticFiles.Elements(), func(v attr.Value) bool { return v.IsUnknown() })
 }
 
+func staticFilePatterns(ctx context.Context, files types.List) ([]string, diag.Diagnostics) {
+	var values []types.String
+	diags := files.ElementsAs(ctx, &values, false)
+	if diags.HasError() {
+		return nil, diags
+	}
+
+	var patterns []string
+	for _, value := range values {
+		if !value.IsNull() && !value.IsUnknown() {
+			patterns = append(patterns, value.ValueString())
+		}
+	}
+	return patterns, diags
+}
+
 // Computes a SHA256 checksum of all local source files.
 func computeLocalChecksum(ctx context.Context, data *EdgeFunctionResourceModel) (string, diag.Diagnostics) {
 	hasher := sha256.New()
@@ -910,8 +925,7 @@ func computeLocalChecksum(ctx context.Context, data *EdgeFunctionResourceModel) 
 	}
 
 	if !data.StaticFiles.IsNull() && !data.StaticFiles.IsUnknown() {
-		var patterns []string
-		diags := data.StaticFiles.ElementsAs(ctx, &patterns, false)
+		patterns, diags := staticFilePatterns(ctx, data.StaticFiles)
 		if diags.HasError() {
 			return "", diags
 		}

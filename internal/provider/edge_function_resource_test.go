@@ -13,9 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -943,6 +946,93 @@ func TestLocalChecksumPlanModifier(t *testing.T) {
 			t.Fatal("adding an import map should change the checksum")
 		}
 	})
+}
+
+func TestDeployEdgeFunction_NullStaticFiles(t *testing.T) {
+	t.Parallel()
+
+	entrypoint := writeTestEntrypoint(t, "Deno.serve(() => new Response('ok'));")
+	dir := filepath.Dir(entrypoint)
+	if err := os.WriteFile(filepath.Join(dir, "data.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pattern := filepath.Join(dir, "*.json")
+
+	for name, tc := range map[string]struct {
+		files types.List
+		want  []string
+	}{
+		"mixed": {
+			files: types.ListValueMust(types.StringType, []attr.Value{types.StringNull(), types.StringValue(pattern)}),
+			want:  []string{pattern},
+		},
+		"null only": {
+			files: types.ListValueMust(types.StringType, []attr.Value{types.StringNull()}),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != deployFunctionApiPath {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+				reader, err := r.MultipartReader()
+				if err != nil {
+					t.Errorf("read multipart body: %v", err)
+					return
+				}
+				form, err := reader.ReadForm(1 << 20)
+				if err != nil {
+					t.Errorf("parse multipart form: %v", err)
+					return
+				}
+				var meta functionMetadata
+				if err := json.Unmarshal([]byte(strings.Join(form.Value["metadata"], "")), &meta); err != nil {
+					t.Errorf("decode metadata: %v", err)
+				}
+				if !slices.Equal(meta.StaticPatterns, tc.want) {
+					t.Errorf("static patterns = %q, want %q", meta.StaticPatterns, tc.want)
+				}
+				files := form.File["file"]
+				if len(files) != 1+len(tc.want) || (len(files) == 2 && files[1].Filename != "data.json") {
+					t.Errorf("unexpected uploaded files: %v", files)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprint(w, `{"status":"ACTIVE","version":1}`)
+			}))
+			defer server.Close()
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := EdgeFunctionResourceModel{
+				ProjectRef:  types.StringValue(testProjectRef),
+				Slug:        types.StringValue(functionSlug),
+				Entrypoint:  types.StringValue(entrypoint),
+				StaticFiles: tc.files,
+			}
+			if diags := deployEdgeFunction(t.Context(), &data, client); diags.HasError() {
+				t.Fatalf("deployEdgeFunction: %v", diags)
+			}
+			if !data.StaticFiles.Equal(tc.files) {
+				t.Errorf("static_files changed to %s", data.StaticFiles)
+			}
+			files, diags := types.ListValueFrom(t.Context(), types.StringType, tc.want)
+			if diags.HasError() {
+				t.Fatal(diags)
+			}
+			data.StaticFiles = files
+			want, diags := computeLocalChecksum(t.Context(), &data)
+			if diags.HasError() || data.LocalChecksum.ValueString() != want {
+				t.Errorf("checksum = %s, want %s: %v", data.LocalChecksum, want, diags)
+			}
+		})
+	}
 }
 
 func TestDeployEdgeFunction_VerifyJwt(t *testing.T) {
