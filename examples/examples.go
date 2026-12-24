@@ -19,6 +19,8 @@ var (
 	ApiKeyResourceConfig string
 	//go:embed resources/supabase_apikey/publishable.tf
 	ApiKeyResourcePublishableConfig string
+	//go:embed resources/supabase_migration/resource.tf
+	MigrationResourceConfig string
 	//go:embed resources/supabase_third_party_auth/resource.tf
 	ThirdPartyAuthResourceConfig string
 	//go:embed resources/supabase_third_party_auth/firebase.tf
