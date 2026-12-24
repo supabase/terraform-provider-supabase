@@ -7,11 +7,14 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
@@ -25,6 +28,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
@@ -589,9 +593,14 @@ func readAuthConfig(ctx context.Context, state *SettingsResourceModel, client *a
 	resultBody := convertAuthResponse(ctx, httpResp.JSON200)
 	// Override sensitive fields with values from state
 	copySensitiveFields(stateBody.UpdateAuthConfigBody, &resultBody)
-	preserveAppleAdditionalClientIDs(stateBody.UpdateAuthConfigBody, &resultBody)
+	keepAdditionalClientIDs(stateBody.UpdateAuthConfigBody, &resultBody)
 
+	prior := state.Auth
 	if state.Auth, err = parseConfig(state.Auth, resultBody); err != nil {
+		msg := fmt.Sprintf("Unable to read auth settings, got error: %s", err)
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+	}
+	if state.Auth, err = restoreRewrittenAuthValues(prior, state.Auth); err != nil {
 		msg := fmt.Sprintf("Unable to read auth settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
@@ -617,9 +626,14 @@ func updateAuthConfig(ctx context.Context, plan *SettingsResourceModel, client *
 	resultBody := convertAuthResponse(ctx, httpResp.JSON200)
 	// Copy over sensitive fields from TF plan
 	copySensitiveFields(body, &resultBody)
-	preserveAppleAdditionalClientIDs(body, &resultBody)
+	keepAdditionalClientIDs(body, &resultBody)
 
+	prior := plan.Auth
 	if plan.Auth, err = parseConfig(plan.Auth, resultBody); err != nil {
+		msg := fmt.Sprintf("Unable to update auth settings, got error: %s", err)
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+	}
+	if plan.Auth, err = restoreRewrittenAuthValues(prior, plan.Auth); err != nil {
 		msg := fmt.Sprintf("Unable to update auth settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
@@ -1066,17 +1080,117 @@ func copySensitiveFields(source api.UpdateAuthConfigBody, target *api.UpdateAuth
 	target.NimbusOauthClientSecret = source.NimbusOauthClientSecret
 }
 
-func preserveAppleAdditionalClientIDs(source api.UpdateAuthConfigBody, target *api.UpdateAuthConfigBody) {
-	if !source.ExternalAppleAdditionalClientIds.IsSpecified() {
-		return
+// keepAdditionalClientIDs handles the additional client IDs, which the API joins onto the client ID instead of saving
+// them separately. It returns whatever was saved for them before: null, or an older value.
+func keepAdditionalClientIDs(source api.UpdateAuthConfigBody, target *api.UpdateAuthConfigBody) {
+	keep := func(id, additional nullable.Nullable[string], targetID, targetAdditional *nullable.Nullable[string]) {
+		configured := additional.GetOrEmpty()
+		if configured == "" {
+			return
+		}
+		joined := append([]string{id.GetOrEmpty()}, strings.Split(configured, ",")...)
+		if targetID.GetOrEmpty() != joinTrimmed(joined, ",") {
+			// The joined value changed, so report the additional IDs as gone and let the next apply send them again.
+			targetAdditional.Set("")
+			return
+		}
+		*targetID, *targetAdditional = id, additional
+	}
+	keep(source.ExternalAppleClientId, source.ExternalAppleAdditionalClientIds,
+		&target.ExternalAppleClientId, &target.ExternalAppleAdditionalClientIds)
+	keep(source.ExternalGoogleClientId, source.ExternalGoogleAdditionalClientIds,
+		&target.ExternalGoogleClientId, &target.ExternalGoogleAdditionalClientIds)
+}
+
+// The API rewrites some auth values before saving them. These match the keys it trims, and rewrittenAuthKeys holds
+// the other rewrites.
+var trimmedAuthKey = regexp.MustCompile(`_(url|uri)$|^external_.+_client_id$`)
+
+// rewrittenAuthKeys leaves out sms_test_otp_valid_until on purpose. The API client reads it as a time, so fractional
+// seconds such as ".000" are dropped, and an offset such as "+02:00" may come back converted to UTC. Writing it as
+// "2030-01-01T00:00:00Z" avoids both.
+var rewrittenAuthKeys = map[string]func(string) string{
+	"sessions_tags":            normalizeSessionsTags,
+	"uri_allow_list":           removeWhitespace,
+	"webauthn_rp_display_name": trimAuthValue,
+	"webauthn_rp_id":           normalizeRpID,
+	"webauthn_rp_origins":      normalizeRpOrigins,
+}
+
+// restoreRewrittenAuthValues puts back the values from prior where the refreshed value differs only by a rewrite the
+// API makes. Any other difference is a real change, so the refreshed value is kept.
+func restoreRewrittenAuthValues(prior, refreshed jsontypes.Normalized) (jsontypes.Normalized, error) {
+	// Null or unknown values leave the maps empty; errors are deliberately ignored.
+	before, after := map[string]any{}, map[string]any{}
+	_ = prior.Unmarshal(&before)
+	_ = refreshed.Unmarshal(&after)
+
+	for key, value := range before {
+		configured, isConfigured := value.(string)
+		returned, isReturned := after[key].(string)
+		rewrite := rewrittenAuthKeys[key]
+		if rewrite == nil && trimmedAuthKey.MatchString(key) {
+			rewrite = trimAuthValue
+		}
+		if isConfigured && isReturned && rewrite != nil && returned == rewrite(configured) {
+			after[key] = configured
+		}
 	}
 
-	// API can fold additional Apple client IDs into external_apple_client_id.
-	// Preserve the user's split fields to avoid post-apply state drift.
-	target.ExternalAppleAdditionalClientIds = source.ExternalAppleAdditionalClientIds
-	if source.ExternalAppleClientId.IsSpecified() {
-		target.ExternalAppleClientId = source.ExternalAppleClientId
+	value, err := json.Marshal(after)
+	if err != nil {
+		return refreshed, fmt.Errorf("failed to parse config: %w", err)
 	}
+	return jsontypes.NewNormalizedValue(string(value)), nil
+}
+
+// trimAuthValue trims what the API trims, which includes the byte order mark.
+func trimAuthValue(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })
+}
+
+// joinTrimmed trims each item, drops the empty ones and joins the rest.
+func joinTrimmed(items []string, separator string) string {
+	var kept []string
+	for _, item := range items {
+		if item = trimAuthValue(item); item != "" {
+			kept = append(kept, item)
+		}
+	}
+	return strings.Join(kept, separator)
+}
+
+// removeWhitespace matches what the API does to uri_allow_list, which also removes the byte order mark.
+func removeWhitespace(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "\ufeff", "")), "")
+}
+
+// normalizeSessionsTags matches what the API does to sessions_tags.
+func normalizeSessionsTags(s string) string {
+	return joinTrimmed(strings.Split(s, ","), ", ")
+}
+
+// normalizeRpID matches what the API does to webauthn_rp_id.
+func normalizeRpID(s string) string {
+	return strings.ToLower(trimAuthValue(s))
+}
+
+// normalizeRpOrigins matches what the API does to webauthn_rp_origins: web origins get a lowercase host and no
+// default port or trailing slash, and app origins are kept as written. International domain names are not converted.
+func normalizeRpOrigins(s string) string {
+	origins := strings.Split(s, ",")
+	for i, origin := range origins {
+		u, err := url.Parse(trimAuthValue(origin))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		defaultPort := ":443"
+		if u.Scheme == "http" {
+			defaultPort = ":80"
+		}
+		origins[i] = u.Scheme + "://" + strings.TrimSuffix(strings.ToLower(u.Host), defaultPort)
+	}
+	return joinTrimmed(origins, ",")
 }
 
 type NetworkConfig struct {
