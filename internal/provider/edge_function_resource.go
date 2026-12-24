@@ -84,9 +84,16 @@ func (m localChecksumPlanModifier) PlanModifyString(ctx context.Context, req pla
 		return
 	}
 
+	var sourceRoot types.String
+	diags = req.Plan.GetAttribute(ctx, tfpath.Root("source_root"), &sourceRoot)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	// The checksum can only be computed from files whose paths are known. When a path comes from another resource,
 	// leave the checksum unknown so that it is computed when the function is deployed.
-	if hasUnknownChecksumInputs(entrypoint, importMap, staticFiles) {
+	if hasUnknownChecksumInputs(entrypoint, importMap, staticFiles) || sourceRoot.IsUnknown() {
 		resp.PlanValue = types.StringUnknown()
 		return
 	}
@@ -95,6 +102,7 @@ func (m localChecksumPlanModifier) PlanModifyString(ctx context.Context, req pla
 		Entrypoint:  entrypoint,
 		ImportMap:   importMap,
 		StaticFiles: staticFiles,
+		SourceRoot:  sourceRoot,
 	}
 
 	checksum, checksumDiags := computeLocalChecksum(ctx, data)
@@ -123,6 +131,7 @@ type EdgeFunctionResourceModel struct {
 	Entrypoint  types.String `tfsdk:"entrypoint"`
 	ImportMap   types.String `tfsdk:"import_map"`
 	StaticFiles types.List   `tfsdk:"static_files"`
+	SourceRoot  types.String `tfsdk:"source_root"`
 	VerifyJwt   types.Bool   `tfsdk:"verify_jwt"`
 
 	Id            types.String `tfsdk:"id"`
@@ -191,20 +200,24 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				},
 			},
 			"entrypoint": schema.StringAttribute{
-				MarkdownDescription: "Path to the function's entrypoint file, for example `supabase/functions/hello/index.ts`. Only the file's base name is uploaded, so the entrypoint is deployed at the root of the function. Changing the path or the contents redeploys the function in place.",
+				MarkdownDescription: "Path to the function's entrypoint file, for example `supabase/functions/hello/index.ts`. Without `source_root`, only the file's base name is uploaded, so the entrypoint is deployed at the root of the function. Changing the path or the contents redeploys the function in place.",
 				Required:            true,
 			},
 			"import_map": schema.StringAttribute{
-				MarkdownDescription: "Path to a [Deno import map](https://supabase.com/docs/guides/functions/dependencies) JSON file. Like the entrypoint, only its base name is uploaded. Changing the path or the contents redeploys the function in place.",
+				MarkdownDescription: "Path to a [Deno import map](https://supabase.com/docs/guides/functions/dependencies) JSON file, such as the function's `deno.json`. Without `source_root`, only its base name is uploaded, like the entrypoint's. Changing the path or the contents redeploys the function in place.",
 				Optional:            true,
 			},
 			"static_files": schema.ListAttribute{
-				MarkdownDescription: "Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `[\"${path.module}/functions/hello/*.json\"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under its full relative path. Modules that the entrypoint imports are not uploaded unless they match a pattern here, and a deployment that needs a module that wasn't uploaded fails with a bundling error. Changing the matched files or their contents redeploys the function in place.",
+				MarkdownDescription: "Glob patterns for extra files to upload with the function, such as templates or JSON data, for example `[\"${path.module}/functions/hello/*.json\"]`. Patterns use Go's [`filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax, so `**` isn't supported, and a pattern that matches no files is silently ignored. Each matching file is uploaded under the path as matched, or relative to `source_root` when that is set. Modules that the entrypoint imports are not uploaded unless they match a pattern here, and a deployment that needs a module that wasn't uploaded fails with a bundling error. Changing the matched files or their contents redeploys the function in place.",
 				Optional:            true,
 				ElementType:         types.StringType,
 				PlanModifiers: []planmodifier.List{
 					listplanmodifier.UseStateForUnknown(),
 				},
+			},
+			"source_root": schema.StringAttribute{
+				MarkdownDescription: "Directory that the entrypoint, import map and static files are uploaded relative to, keeping their layout, for example `supabase/functions`. Set it when the entrypoint imports modules outside its own directory, such as `../_shared/cors.ts`: without it the entrypoint is uploaded at the root of the function and static files under their paths as matched, so such imports don't resolve. Every file must be inside this directory, or the plan fails. Changing it redeploys the function in place.",
+				Optional:            true,
 			},
 			"verify_jwt": schema.BoolAttribute{
 				MarkdownDescription: "Whether incoming requests must carry a valid JWT. Set it to `false` for functions that are called without a Supabase JWT, such as webhook receivers that verify requests themselves. If you leave it out, a new function requires a JWT and an existing function keeps its current setting, including a change you made in the dashboard. Removing the argument stops Terraform managing the setting and keeps the last known value. Changing it deploys a new version of the function.",
@@ -466,7 +479,13 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	entrypointPart, err := writer.CreateFormFile("file", filepath.Base(entrypoint))
+	sourceRoot := data.SourceRoot.ValueString()
+	entrypointName, err := uploadPath(sourceRoot, entrypoint, filepath.Base(entrypoint))
+	if err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+	}
+
+	entrypointPart, err := writer.CreateFormFile("file", entrypointName)
 	if err != nil {
 		msg := fmt.Sprintf("Unable to create form file for entrypoint, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
@@ -485,7 +504,12 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 		}
 
-		importMapPart, err := writer.CreateFormFile("file", filepath.Base(importMapFile))
+		importMapName, err := uploadPath(sourceRoot, importMapFile, filepath.Base(importMapFile))
+		if err != nil {
+			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+		}
+
+		importMapPart, err := writer.CreateFormFile("file", importMapName)
 		if err != nil {
 			msg := fmt.Sprintf("Unable to create form file for import map, got error: %s", err)
 			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
@@ -494,7 +518,7 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 			msg := fmt.Sprintf("Unable to write import map content, got error: %s", err)
 			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 		}
-		importMapPath = &importMapFile
+		importMapPath = &importMapName
 	}
 
 	var staticPatterns []string
@@ -524,7 +548,12 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 					return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 				}
 
-				part, err := writer.CreateFormFile("file", match)
+				matchName, err := uploadPath(sourceRoot, match, match)
+				if err != nil {
+					return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+				}
+
+				part, err := writer.CreateFormFile("file", matchName)
 				if err != nil {
 					msg := fmt.Sprintf("Unable to create form file for static file %s, got error: %s", match, err)
 					return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
@@ -535,16 +564,21 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 				}
 			}
 		}
-		staticPatterns = patterns
+		for _, pattern := range patterns {
+			patternName, err := uploadPath(sourceRoot, pattern, pattern)
+			if err != nil {
+				return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
+			}
+			staticPatterns = append(staticPatterns, patternName)
+		}
 	}
 
 	meta := functionMetadata{
-		EntrypointPath: filepath.Base(entrypoint),
+		EntrypointPath: entrypointName,
 		Name:           name,
 	}
 	if importMapPath != nil {
-		basePath := filepath.Base(*importMapPath)
-		meta.ImportMapPath = &basePath
+		meta.ImportMapPath = importMapPath
 	}
 	if len(staticPatterns) > 0 {
 		meta.StaticPatterns = staticPatterns
@@ -881,7 +915,12 @@ func hasUnknownChecksumInputs(entrypoint, importMap types.String, staticFiles ty
 
 // Computes a SHA256 checksum of all local source files.
 func computeLocalChecksum(ctx context.Context, data *EdgeFunctionResourceModel) (string, diag.Diagnostics) {
+	if diags := checkSourceRoot(ctx, data); diags.HasError() {
+		return "", diags
+	}
+
 	hasher := sha256.New()
+	sourceRoot := data.SourceRoot.ValueString()
 
 	addFile := func(path string) error {
 		content, err := os.ReadFile(path)
@@ -890,6 +929,16 @@ func computeLocalChecksum(ctx context.Context, data *EdgeFunctionResourceModel) 
 		}
 		hasher.Write([]byte(path))
 		hasher.Write([]byte{0})
+		// With source_root, the name a file is uploaded under counts too, so changing the root redeploys. Without
+		// it nothing is added, which keeps the checksums of existing functions as they were.
+		if sourceRoot != "" {
+			name, err := uploadPath(sourceRoot, path, path)
+			if err != nil {
+				return err
+			}
+			hasher.Write([]byte(name))
+			hasher.Write([]byte{0})
+		}
 		hasher.Write(content)
 		hasher.Write([]byte{0})
 		return nil
@@ -943,4 +992,51 @@ func computeLocalChecksum(ctx context.Context, data *EdgeFunctionResourceModel) 
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// checkSourceRoot reports entrypoints, import maps or static file patterns that are outside source_root.
+func checkSourceRoot(ctx context.Context, data *EdgeFunctionResourceModel) diag.Diagnostics {
+	sourceRoot := data.SourceRoot.ValueString()
+	if sourceRoot == "" {
+		return nil
+	}
+	paths := []string{data.Entrypoint.ValueString()}
+	if !data.ImportMap.IsNull() && !data.ImportMap.IsUnknown() {
+		paths = append(paths, data.ImportMap.ValueString())
+	}
+	if !data.StaticFiles.IsNull() && !data.StaticFiles.IsUnknown() {
+		var patterns []string
+		if diags := data.StaticFiles.ElementsAs(ctx, &patterns, false); diags.HasError() {
+			return diags
+		}
+		paths = append(paths, patterns...)
+	}
+	var diags diag.Diagnostics
+	for _, file := range paths {
+		if _, err := uploadPath(sourceRoot, file, file); err != nil {
+			diags.AddAttributeError(tfpath.Root("source_root"), "File outside source_root", err.Error())
+		}
+	}
+	return diags
+}
+
+// uploadPath returns the name that a local file or static file pattern is uploaded under. With sourceRoot set, it
+// is the path relative to that directory.
+func uploadPath(sourceRoot, file, legacy string) (string, error) {
+	if sourceRoot == "" {
+		return legacy, nil
+	}
+	root, err := filepath.Abs(sourceRoot)
+	if err != nil {
+		return "", fmt.Errorf("unable to resolve source_root %s: %w", sourceRoot, err)
+	}
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return "", fmt.Errorf("unable to resolve %s: %w", file, err)
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s is outside source_root %s: every file must be inside it", file, sourceRoot)
+	}
+	return filepath.ToSlash(rel), nil
 }
