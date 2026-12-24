@@ -297,7 +297,7 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Errorf("decode POST body: %v", err)
 					}
-					if want := map[string]any{"branch_name": "develop", "git_branch": "develop"}; !maps.Equal(body, want) {
+					if want := map[string]any{"branch_name": "develop", "git_branch": "develop", "region": "us-east-1"}; !maps.Equal(body, want) {
 						t.Errorf("POST body = %v, want %v", body, want)
 					}
 					w.WriteHeader(http.StatusCreated)
@@ -344,6 +344,12 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("parent_project_ref"), &parent)...)
 			if parent.ValueString() != testProjectRef {
 				t.Errorf("parent_project_ref = %q, want %q", parent.ValueString(), testProjectRef)
+			}
+			// And region, for the same reason.
+			var region types.String
+			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("region"), &region)...)
+			if region.ValueString() != "us-east-1" {
+				t.Errorf("region = %q, want %q", region.ValueString(), "us-east-1")
 			}
 
 			if tc.wantErr != "" {
@@ -465,7 +471,7 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Errorf("decode POST body: %v", err)
 					}
-					if want := map[string]any{"branch_name": "develop", "git_branch": "develop"}; !maps.Equal(body, want) {
+					if want := map[string]any{"branch_name": "develop", "git_branch": "develop", "region": "us-east-1"}; !maps.Equal(body, want) {
 						t.Errorf("POST body = %v, want %v", body, want)
 					}
 					creates++
@@ -530,8 +536,8 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 	}
 }
 
-// testBranchPlanValue builds a plan for a branch on git branch "develop", with timeouts.create set when createTimeout
-// is not empty.
+// testBranchPlanValue builds a plan for a branch on git branch "develop" in us-east-1, with timeouts.create set when
+// createTimeout is not empty.
 func testBranchPlanValue(t *testing.T, s schema.Schema, createTimeout string) tftypes.Value {
 	t.Helper()
 	objType, ok := s.Type().TerraformType(t.Context()).(tftypes.Object)
@@ -544,6 +550,7 @@ func testBranchPlanValue(t *testing.T, s schema.Schema, createTimeout string) tf
 	}
 	values["git_branch"] = tftypes.NewValue(tftypes.String, "develop")
 	values["parent_project_ref"] = tftypes.NewValue(tftypes.String, testProjectRef)
+	values["region"] = tftypes.NewValue(tftypes.String, "us-east-1")
 	if createTimeout != "" {
 		timeoutsType, ok := objType.AttributeTypes["timeouts"].(tftypes.Object)
 		if !ok {
