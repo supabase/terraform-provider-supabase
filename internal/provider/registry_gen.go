@@ -21,6 +21,7 @@ func (generatedRegistry) Resources() []func() resource.Resource {
 		NewBranchResource,
 		NewEdgeFunctionResource,
 		NewEdgeFunctionSecretsResource,
+		NewMigrationResource,
 		NewProjectResource,
 		NewSettingsResource,
 		NewThirdPartyAuthResource,
