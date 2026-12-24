@@ -3,6 +3,7 @@ package framework
 import (
 	"context"
 	"math"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -31,8 +33,8 @@ func (f *fakeImporter) Import(_ context.Context, id string) (map[string]any, dia
 func TestWithIdentity_ImportState(t *testing.T) {
 	t.Parallel()
 
-	idAttribute := WithIdentityAttribute("id", "string", true)
-	refAttribute := WithIdentityAttribute("project_ref", "string", true)
+	idAttribute := WithIdentityAttribute("id", "", IdentityTypeNameString, true)
+	refAttribute := WithIdentityAttribute("project_ref", "", IdentityTypeNameString, true)
 
 	tests := map[string]struct {
 		id       string
@@ -179,7 +181,7 @@ func TestWithIdentity_NilCustomImporter(t *testing.T) {
 	t.Parallel()
 
 	var w WithIdentity
-	w.AddOptions(WithIdentityAttribute("id", "string", true))
+	w.AddOptions(WithIdentityAttribute("id", "", IdentityTypeNameString, true))
 	w.WithCustomImporter(nil)
 
 	resp := importTestState(t, &w, "abc")
@@ -199,14 +201,47 @@ func TestWithIdentity_AddOptions(t *testing.T) {
 	}
 
 	// A later call adds to the attributes and keeps their order.
-	w.AddOptions(WithIdentityAttribute("id", "string", true))
-	w.AddOptions(WithIdentityAttribute("count", "int64", false))
+	w.AddOptions(WithIdentityAttribute("id", "", IdentityTypeNameString, true))
+	w.AddOptions(WithIdentityAttribute("count", "Number of keys.", IdentityTypeNameInt64, false))
 	want := []identity{
-		{name: "id", typeName: "string", requiredForImport: true},
-		{name: "count", typeName: "int64", requiredForImport: false},
+		{name: "id", typeName: IdentityTypeNameString, requiredForImport: true},
+		{name: "count", description: "Number of keys.", typeName: IdentityTypeNameInt64, requiredForImport: false},
 	}
 	if !slices.Equal(w.identity, want) {
 		t.Errorf("identity = %v, want %v", w.identity, want)
+	}
+}
+
+func TestWithIdentity_IdentitySchema(t *testing.T) {
+	t.Parallel()
+
+	var w WithIdentity
+	w.AddOptions(
+		WithIdentityAttribute("string", "A string.", IdentityTypeNameString, true),
+		WithIdentityAttribute("int32", "An int32.", IdentityTypeNameInt32, true),
+		WithIdentityAttribute("int64", "An int64.", IdentityTypeNameInt64, false),
+		WithIdentityAttribute("float32", "A float32.", IdentityTypeNameFloat32, true),
+		WithIdentityAttribute("float64", "A float64.", IdentityTypeNameFloat64, false),
+	)
+
+	resp := &resource.IdentitySchemaResponse{}
+	w.IdentitySchema(t.Context(), resource.IdentitySchemaRequest{}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("IdentitySchema: %v", resp.Diagnostics)
+	}
+	if diags := resp.IdentitySchema.ValidateImplementation(t.Context()); diags.HasError() {
+		t.Errorf("identity schema is invalid: %v", diags)
+	}
+
+	want := map[string]identityschema.Attribute{
+		"string":  identityschema.StringAttribute{Description: "A string.", RequiredForImport: true},
+		"int32":   identityschema.Int32Attribute{Description: "An int32.", RequiredForImport: true},
+		"int64":   identityschema.Int64Attribute{Description: "An int64.", OptionalForImport: true},
+		"float32": identityschema.Float32Attribute{Description: "A float32.", RequiredForImport: true},
+		"float64": identityschema.Float64Attribute{Description: "A float64.", OptionalForImport: true},
+	}
+	if !reflect.DeepEqual(resp.IdentitySchema.Attributes, want) {
+		t.Errorf("identity attributes = %#v, want %#v", resp.IdentitySchema.Attributes, want)
 	}
 }
 

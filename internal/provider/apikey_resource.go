@@ -31,14 +31,15 @@ import (
 var (
 	_ resource.Resource                = &apiKeyResource{}
 	_ resource.ResourceWithImportState = &apiKeyResource{}
+	_ resource.ResourceWithIdentity    = &apiKeyResource{}
 )
 
 func NewApiKeyResource() resource.Resource {
 	r := apiKeyResource{}
 	r.SetName("apikey")
 	r.AddOptions(
-		framework.WithIdentityAttribute("id", "string", true),
-		framework.WithIdentityAttribute("project_ref", "string", true),
+		framework.WithIdentityAttribute("id", "UUID of the key, as shown by supabase projects api-keys.", framework.IdentityTypeNameString, true),
+		framework.WithIdentityAttribute("project_ref", "Reference ID of the project the key belongs to", framework.IdentityTypeNameString, true),
 	)
 	r.WithCustomImporter(&apiKeyImporter{client: r.Client})
 
