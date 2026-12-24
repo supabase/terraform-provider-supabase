@@ -22,6 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/client"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
@@ -36,12 +37,19 @@ var (
 func NewApiKeyResource() resource.Resource {
 	r := apiKeyResource{}
 	r.SetName("apikey")
+	r.AddOptions(
+		framework.WithIdentityAttribute("id", "string", true),
+		framework.WithIdentityAttribute("project_ref", "string", true),
+	)
+	r.WithCustomImporter(&apiKeyImporter{client: r.Client})
+
 	return &r
 }
 
 // apiKeyResource defines the resource implementation.
 type apiKeyResource struct {
 	framework.ResourceWithConfigure
+	framework.WithIdentity
 }
 
 var secretJwtTemplateAttrTypes = map[string]attr.Type{
@@ -235,6 +243,27 @@ func (r *apiKeyResource) ImportState(ctx context.Context, req resource.ImportSta
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_ref"), types.StringValue(projectRef))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), types.StringValue(apiKeyID))...)
+}
+
+type apiKeyImporter struct {
+	client client.ClientFunc
+}
+
+func (a *apiKeyImporter) Import(ctx context.Context, id string) (map[string]any, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	projectRef, apiKeyID, d := resolveAPIKeyImportID(ctx, a.client(), id)
+	diags.Append(d)
+	if diags.HasError() {
+		return nil, diags
+	}
+
+	result := map[string]any{
+		"project_ref": projectRef,
+		"id":          apiKeyID,
+	}
+
+	return result, diags
 }
 
 func resolveAPIKeyImportID(ctx context.Context, client *api.ClientWithResponses, importID string) (projectRef, apiKeyID string, _ diag.Diagnostic) {
