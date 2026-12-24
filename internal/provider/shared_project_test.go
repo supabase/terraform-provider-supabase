@@ -108,13 +108,21 @@ func diagnosticsError(diags diag.Diagnostics) error {
 	return errors.Join(errList...)
 }
 
-// deleteSharedProject deletes the shared project, if a test created one. It deletes through the project resource,
-// like the sweeper, so it waits for a project that isn't ready to be deleted yet.
+// deleteSharedProject deletes the shared project, if a test created one.
 func deleteSharedProject() error {
 	if sharedProject.ref == "" {
 		return nil
 	}
+	if err := deleteTestProject(sharedProject.ref); err != nil {
+		return fmt.Errorf("deleting the shared project %s: %w", sharedProject.ref, err)
+	}
+	log.Printf("[INFO] Deleted shared test project %s", sharedProject.ref)
+	return nil
+}
 
+// deleteTestProject deletes a project a test created. It deletes through the project resource, like the sweeper, so
+// it waits for a project that isn't ready to be deleted yet.
+func deleteTestProject(ref string) error {
 	client, err := acctest.Client()
 	if err != nil {
 		return err
@@ -123,14 +131,10 @@ func deleteSharedProject() error {
 	// The bound is longer than the delete's own wait, so that wait times out first.
 	ctx, cancel := context.WithTimeout(context.Background(), sharedProjectWaitTimeout)
 	defer cancel()
-	if err := deleteWithResource(ctx, client, NewProjectResource, map[string]any{
-		"id":            sharedProject.ref,
+	return deleteWithResource(ctx, client, NewProjectResource, map[string]any{
+		"id":            ref,
 		"force_destroy": true,
-	}); err != nil {
-		return fmt.Errorf("deleting the shared project %s: %w", sharedProject.ref, err)
-	}
-	log.Printf("[INFO] Deleted shared test project %s", sharedProject.ref)
-	return nil
+	})
 }
 
 // runWithSharedProjectCleanup runs the tests, then deletes the shared project. A failed delete fails the run, so a
