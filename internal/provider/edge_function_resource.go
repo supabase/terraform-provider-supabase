@@ -216,7 +216,7 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				},
 			},
 			"source_root": schema.StringAttribute{
-				MarkdownDescription: "Directory that the entrypoint, import map and static files are uploaded relative to, keeping their layout, for example `supabase/functions`. Set it when the entrypoint imports modules outside its own directory, such as `../_shared/cors.ts`: without it the entrypoint is uploaded at the root of the function and static files under their paths as matched, so such imports don't resolve. Every file must be inside this directory, or the plan fails. Changing it redeploys the function in place.",
+				MarkdownDescription: "Directory that the entrypoint, import map and static files are uploaded relative to, keeping their layout, for example `supabase/functions`. Set it when the entrypoint imports modules outside its own directory, such as `../_shared/cors.ts`: without it the entrypoint is uploaded at the root of the function and static files under their paths as matched, so such imports don't resolve. Every file must be inside this directory, and a symlink must point inside it too, or the plan fails. Changing it redeploys the function in place.",
 				Optional:            true,
 			},
 			"verify_jwt": schema.BoolAttribute{
@@ -1037,6 +1037,16 @@ func uploadPath(sourceRoot, file, legacy string) (string, error) {
 	rel, err := filepath.Rel(root, abs)
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("%s is outside source_root %s: every file must be inside it", file, sourceRoot)
+	}
+	// A file that exists must also resolve inside the root, so a symlink can't upload a file from elsewhere.
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", fmt.Errorf("unable to resolve source_root %s: %w", sourceRoot, err)
+		}
+		if rel, err := filepath.Rel(resolvedRoot, resolved); err != nil || !filepath.IsLocal(rel) {
+			return "", fmt.Errorf("%s resolves to %s, outside source_root %s: every file must be inside it", file, resolved, sourceRoot)
+		}
 	}
 	return filepath.ToSlash(rel), nil
 }

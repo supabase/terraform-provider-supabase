@@ -1302,6 +1302,48 @@ func TestComputeLocalChecksum_SourceRoot(t *testing.T) {
 	}
 }
 
+func TestUploadPath_Symlinks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	root := filepath.Join(dir, "functions")
+	if err := os.MkdirAll(filepath.Join(root, "hello"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(root, "hello", "data.json")
+	outside := filepath.Join(dir, "secret.json")
+	for _, file := range []string{inside, outside} {
+		if err := os.WriteFile(file, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	toOutside := filepath.Join(root, "hello", "to-outside.json")
+	toInside := filepath.Join(root, "hello", "to-inside.json")
+	if err := os.Symlink(outside, toOutside); err != nil {
+		t.Skipf("symlinks not supported here: %v", err)
+	}
+	if err := os.Symlink(inside, toInside); err != nil {
+		t.Fatal(err)
+	}
+	linkedRoot := filepath.Join(dir, "linked-functions")
+	if err := os.Symlink(root, linkedRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := uploadPath(root, toOutside, "legacy"); err == nil {
+		t.Errorf("a symlink to a file outside source_root was accepted")
+	}
+	if got, err := uploadPath(root, toInside, "legacy"); err != nil || got != "hello/to-inside.json" {
+		t.Errorf("a symlink to a file inside source_root = %q, %v", got, err)
+	}
+	if got, err := uploadPath(linkedRoot, filepath.Join(linkedRoot, "hello", "data.json"), "legacy"); err != nil || got != "hello/data.json" {
+		t.Errorf("a file under a symlinked source_root = %q, %v", got, err)
+	}
+	if got, err := uploadPath("", toOutside, "legacy"); err != nil || got != "legacy" {
+		t.Errorf("without source_root symlinks are followed as before: %q, %v", got, err)
+	}
+}
+
 func TestUploadPath(t *testing.T) {
 	t.Parallel()
 
