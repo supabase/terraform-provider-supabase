@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Keep configured `auth` values that the API rewrites, such as `uri_allow_list`, URLs and additional client IDs. Outside changes to Apple client IDs now appear in the plan'
+time: 2026-12-23T17:03:08-05:00
+custom:
+    PR: "558"

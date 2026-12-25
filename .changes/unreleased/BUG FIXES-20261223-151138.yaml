@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Keep the configured `sms_vonage_api_key` in `auth`, so that setting it no longer fails the apply'
+time: 2026-12-23T15:11:38-05:00
+custom:
+    PR: "555"

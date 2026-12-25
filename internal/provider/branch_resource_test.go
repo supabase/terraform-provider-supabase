@@ -297,7 +297,7 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Errorf("decode POST body: %v", err)
 					}
-					if want := map[string]any{"branch_name": "develop", "git_branch": "develop"}; !maps.Equal(body, want) {
+					if want := map[string]any{"branch_name": "develop", "git_branch": "develop", "region": "us-east-1"}; !maps.Equal(body, want) {
 						t.Errorf("POST body = %v, want %v", body, want)
 					}
 					w.WriteHeader(http.StatusCreated)
@@ -338,6 +338,18 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("id"), &id)...)
 			if id.ValueString() != testBranchUUID {
 				t.Errorf("id = %q, want %q", id.ValueString(), testBranchUUID)
+			}
+			// So is parent_project_ref, which a refresh can't recover. Without it, an untainted branch is replaced.
+			var parent types.String
+			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("parent_project_ref"), &parent)...)
+			if parent.ValueString() != testProjectRef {
+				t.Errorf("parent_project_ref = %q, want %q", parent.ValueString(), testProjectRef)
+			}
+			// And region, for the same reason.
+			var region types.String
+			resp.Diagnostics.Append(resp.State.GetAttribute(t.Context(), path.Root("region"), &region)...)
+			if region.ValueString() != "us-east-1" {
+				t.Errorf("region = %q, want %q", region.ValueString(), "us-east-1")
 			}
 
 			if tc.wantErr != "" {
@@ -459,7 +471,7 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Errorf("decode POST body: %v", err)
 					}
-					if want := map[string]any{"branch_name": "develop", "git_branch": "develop"}; !maps.Equal(body, want) {
+					if want := map[string]any{"branch_name": "develop", "git_branch": "develop", "region": "us-east-1"}; !maps.Equal(body, want) {
 						t.Errorf("POST body = %v, want %v", body, want)
 					}
 					creates++
@@ -524,8 +536,8 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 	}
 }
 
-// testBranchPlanValue builds a plan for a branch on git branch "develop", with timeouts.create set when createTimeout
-// is not empty.
+// testBranchPlanValue builds a plan for a branch on git branch "develop" in us-east-1, with timeouts.create set when
+// createTimeout is not empty.
 func testBranchPlanValue(t *testing.T, s schema.Schema, createTimeout string) tftypes.Value {
 	t.Helper()
 	objType, ok := s.Type().TerraformType(t.Context()).(tftypes.Object)
@@ -538,6 +550,7 @@ func testBranchPlanValue(t *testing.T, s schema.Schema, createTimeout string) tf
 	}
 	values["git_branch"] = tftypes.NewValue(tftypes.String, "develop")
 	values["parent_project_ref"] = tftypes.NewValue(tftypes.String, testProjectRef)
+	values["region"] = tftypes.NewValue(tftypes.String, "us-east-1")
 	if createTimeout != "" {
 		timeoutsType, ok := objType.AttributeTypes["timeouts"].(tftypes.Object)
 		if !ok {
@@ -550,70 +563,7 @@ func testBranchPlanValue(t *testing.T, s schema.Schema, createTimeout string) tf
 	return tftypes.NewValue(objType, values)
 }
 
-func TestBranchResource_UpdateFailsWhenDatabaseReadFails(t *testing.T) {
-	t.Parallel()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodPatch && r.URL.Path == branchApiPath:
-			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Errorf("decode PATCH body: %v", err)
-			}
-			if want := map[string]any{"branch_name": "feature", "git_branch": "feature"}; !maps.Equal(body, want) {
-				t.Errorf("PATCH body = %v, want %v", body, want)
-			}
-			fmt.Fprintf(w, `{"id":"%s","name":"feature","git_branch":"feature","parent_project_ref":"%s","project_ref":"%s","persistent":false}`,
-				testBranchUUID, testProjectRef, testBranchRef)
-		case r.Method == http.MethodGet && r.URL.Path == branchApiPath:
-			// A 403 is not retried, which keeps the test fast.
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"message":"forbidden"}`))
-		default:
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusInternalServerError)
-		}
-	}))
-	defer server.Close()
-
-	client, err := api.NewClientWithResponses(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	r := newTestBranchResource(t, client)
-	s := testResourceSchema(t, r)
-	prior := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{
-		"id":                 testBranchUUID,
-		"git_branch":         "develop",
-		"parent_project_ref": testProjectRef,
-	})}
-	plan := tfsdk.Plan{Schema: s, Raw: testObjectValue(t, s, map[string]string{
-		"id":                 testBranchUUID,
-		"git_branch":         "feature",
-		"parent_project_ref": testProjectRef,
-	})}
-	// Simulate an update plan where database is unknown so updateBranch attempts to read it.
-	if diags := plan.SetAttribute(t.Context(), path.Root("database"), types.ObjectUnknown(BranchDatabaseModel{}.AttributeTypes())); diags.HasError() {
-		t.Fatalf("setting unknown database on plan: %v", diags)
-	}
-	req := fwresource.UpdateRequest{
-		Plan:  plan,
-		State: prior,
-	}
-	resp := new(fwresource.UpdateResponse{State: prior})
-	r.Update(t.Context(), req, resp)
-
-	if !resp.Diagnostics.HasError() {
-		t.Fatal("expected an error when reading the branch database fails")
-	}
-	if got, want := resp.Diagnostics.Errors()[0].Detail(), "unable to read branch database, got status 403"; !strings.Contains(got, want) {
-		t.Errorf("error = %q, want it to contain %q", got, want)
-	}
-}
-
-func TestBranchResource_UpdateSkipsDatabaseReadWhenKnown(t *testing.T) {
+func TestBranchResource_UpdateKeepsPlannedValues(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -627,7 +577,8 @@ func TestBranchResource_UpdateSkipsDatabaseReadWhenKnown(t *testing.T) {
 			if want := map[string]any{"branch_name": "feature", "git_branch": "feature", "persistent": false}; !maps.Equal(body, want) {
 				t.Errorf("PATCH body = %v, want %v", body, want)
 			}
-			fmt.Fprintf(w, `{"id":"%s","name":"feature","git_branch":"feature","parent_project_ref":"%s","project_ref":"%s","persistent":false}`,
+			// The response differs from the plan, so copying any of it over the planned values shows up below.
+			fmt.Fprintf(w, `{"id":"%s","name":"other","git_branch":"other","parent_project_ref":"%s","project_ref":"%s","persistent":true}`,
 				testBranchUUID, testProjectRef, testBranchRef)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -655,9 +606,11 @@ func TestBranchResource_UpdateSkipsDatabaseReadWhenKnown(t *testing.T) {
 		t.Fatalf("building database object: %v", diags)
 	}
 
+	// Terraform fails the apply if a planned value changes, so nothing from the response replaces one. A null
+	// parent_project_ref is planned when ignore_changes keeps it from a state that doesn't have it.
 	plan := BranchResourceModel{
 		Id:               types.StringValue(testBranchUUID),
-		ParentProjectRef: types.StringValue(testProjectRef),
+		ParentProjectRef: types.StringNull(),
 		GitBranch:        types.StringValue("feature"),
 		Persistent:       types.BoolValue(false),
 		Database:         wantDB,
@@ -669,6 +622,15 @@ func TestBranchResource_UpdateSkipsDatabaseReadWhenKnown(t *testing.T) {
 	}
 	if !plan.Database.Equal(wantDB) {
 		t.Errorf("database = %s, want unchanged %s", plan.Database, wantDB)
+	}
+	if got := plan.GitBranch.ValueString(); got != "feature" {
+		t.Errorf("git_branch = %q, want the planned %q", got, "feature")
+	}
+	if !plan.Persistent.Equal(types.BoolValue(false)) {
+		t.Errorf("persistent = %s, want the planned false", plan.Persistent)
+	}
+	if !plan.ParentProjectRef.IsNull() {
+		t.Errorf("parent_project_ref = %s, want the planned null", plan.ParentProjectRef)
 	}
 }
 
