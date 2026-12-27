@@ -33,6 +33,9 @@ import (
 // request is safe to send again.
 const branchInsertFailedMessage = "failed to insert preview branch"
 
+// importedBranchKey marks an imported branch in private state.
+const importedBranchKey = "imported"
+
 // branchSecretDeprecationMessage returns the message shown when the database secret attribute name is used. The
 // secrets are stored in state in plaintext, and the supabase_branch ephemeral resource reads them without storing them.
 func branchSecretDeprecationMessage(name string) string {
@@ -133,13 +136,14 @@ func (r *branchResource) Schema(ctx context.Context, req resource.SchemaRequest,
 					"See [Regions](https://supabase.com/docs/guides/platform/regions) for the regions Supabase offers. " +
 					"A code that isn't on that list, such as `us-east1`, fails at plan time. " +
 					"If you leave it out, Supabase chooses the region. " +
-					"Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one.",
+					"Changing it replaces the branch: Terraform deletes the existing branch, including its database, and creates a new one. " +
+					"Supabase doesn't report a branch's region, so after an import the region you configure is recorded without replacing the branch.",
 				Optional: true,
 				Validators: []validator.String{
 					validators.Region(),
 				},
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
+					stringplanmodifier.RequiresReplaceIf(regionRequiresReplace, regionReplaceDescription, regionReplaceDescription),
 				},
 			},
 			"persistent": schema.BoolAttribute{
@@ -331,6 +335,17 @@ func (r *branchResource) ImportState(ctx context.Context, req resource.ImportSta
 
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("parent_project_ref"), projectRef)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, importedBranchKey, []byte("true"))...)
+}
+
+const regionReplaceDescription = "Changing the region replaces the branch, except when an imported branch has no region recorded yet."
+
+// No API call returns a branch's region, so an imported branch has none to compare with. Replacing it on that guess
+// would delete its database.
+func regionRequiresReplace(ctx context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	imported, diags := req.Private.GetKey(ctx, importedBranchKey)
+	resp.Diagnostics.Append(diags...)
+	resp.RequiresReplace = !req.StateValue.IsNull() || imported == nil
 }
 
 func updateBranch(ctx context.Context, plan *BranchResourceModel, client *api.ClientWithResponses) diag.Diagnostics {

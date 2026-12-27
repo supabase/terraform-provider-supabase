@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_branch: Update an imported branch in place when `region` is configured, instead of replacing it and deleting its database'
+time: 2026-12-27T21:55:57Z
+custom:
+    PR: "0"
