@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1351,12 +1352,26 @@ func readStorageConfig(ctx context.Context, state *SettingsResourceModel, client
 }
 
 func updateStorageConfig(ctx context.Context, plan *SettingsResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	var body api.UpdateStorageConfigBody
-	if diags := plan.Storage.Unmarshal(&body); diags.HasError() {
+	// Send the settings as configured. Decoding them into api.UpdateStorageConfigBody would drop the ones it doesn't
+	// know, such as features.purgeCache, and set limits that are left out, such as icebergCatalog.maxTables, to 0.
+	var config map[string]json.RawMessage
+	if diags := plan.Storage.Unmarshal(&config); diags.HasError() {
 		return diags
 	}
+	if config == nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Invalid Attribute Value", "Storage settings must be a JSON object, got null.")}
+	}
+	// The API rejects keys it can't update.
+	for _, k := range readOnlyStorageKeys {
+		delete(config, k)
+	}
+	body, err := json.Marshal(config)
+	if err != nil {
+		msg := fmt.Sprintf("Unable to update storage settings, got error: %s", err)
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+	}
 
-	httpResp, err := client.V1UpdateStorageConfigWithResponse(ctx, plan.ProjectRef.ValueString(), body)
+	httpResp, err := client.V1UpdateStorageConfigWithBodyWithResponse(ctx, plan.ProjectRef.ValueString(), "application/json", bytes.NewReader(body))
 	if err != nil {
 		msg := fmt.Sprintf("Unable to update storage settings, got error: %s", err)
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}

@@ -41,6 +41,8 @@ import (
 	"gopkg.in/h2non/gock.v1"
 
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/jsonvalue"
+	"github.com/supabase/terraform-provider-supabase/internal/testhttp"
 )
 
 var allServicesHealthy = []api.V1ServiceHealthResponse{
@@ -2276,6 +2278,90 @@ func TestSettingsResource_ValidateConfig(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The storage settings reach the API as configured, apart from the read-only keys, which it rejects.
+func TestUpdateStorageConfigBody(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		storage string
+		want    string
+	}{
+		"setting the API client doesn't know": {
+			storage: `{"features":{"purgeCache":{"enabled":true}}}`,
+			want:    `{"features":{"purgeCache":{"enabled":true}}}`,
+		},
+		"limits left out aren't sent as 0": {
+			storage: `{"features":{"icebergCatalog":{"enabled":true},"vectorBuckets":{"enabled":true,"maxBuckets":5}}}`,
+			want:    `{"features":{"icebergCatalog":{"enabled":true},"vectorBuckets":{"enabled":true,"maxBuckets":5}}}`,
+		},
+		"large number": {
+			storage: `{"fileSizeLimit":536870912000}`,
+			want:    `{"fileSizeLimit":536870912000}`,
+		},
+		"read-only keys": {
+			storage: `{"fileSizeLimit":52428800,"migrationVersion":"x","capabilities":{"list_v2":true},"databasePoolMode":null}`,
+			want:    `{"fileSizeLimit":52428800}`,
+		},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			patched := false
+			client := testhttp.NewClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != storageConfigApiPath {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				if r.Method != http.MethodPatch {
+					testhttp.Reply{Status: http.StatusNotFound, Body: `{"message":"not found"}`}.Write(w)
+					return
+				}
+				patched = true
+				if got := r.Header.Get("Content-Type"); got != "application/json" {
+					t.Errorf("Content-Type = %q, want application/json", got)
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read PATCH body: %v", err)
+				}
+				if same, err := jsonvalue.Equal(string(body), tc.want); err != nil || !same {
+					t.Errorf("PATCH body = %s, want %s (error: %v)", body, tc.want, err)
+				}
+				w.WriteHeader(http.StatusOK)
+			})
+			plan := SettingsResourceModel{
+				ProjectRef: types.StringValue(testProjectRef),
+				Storage:    jsontypes.NewNormalizedValue(tc.storage),
+			}
+
+			if diags := updateStorageConfig(t.Context(), &plan, client); len(diags) != 0 {
+				t.Fatalf("unexpected diagnostics: %v", diags)
+			}
+			if !patched {
+				t.Error("no PATCH request was sent")
+			}
+			if plan.Storage.ValueString() != tc.storage {
+				t.Errorf("storage = %s, want the planned %s", plan.Storage.ValueString(), tc.storage)
+			}
+		})
+	}
+}
+
+func TestUpdateStorageConfigRejectsNull(t *testing.T) {
+	t.Parallel()
+
+	plan := SettingsResourceModel{
+		ProjectRef: types.StringValue(testProjectRef),
+		Storage:    jsontypes.NewNormalizedValue(`null`),
+	}
+	// An empty route map fails the test if any HTTP request is sent.
+	diags := updateStorageConfig(t.Context(), &plan, newSettingsReadClient(t, nil))
+	if len(diags) != 1 || diags[0].Summary() != "Invalid Attribute Value" {
+		t.Errorf("diagnostics = %v, want one Invalid Attribute Value error", diags)
 	}
 }
 
