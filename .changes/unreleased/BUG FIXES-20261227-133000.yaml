@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Send `storage` as configured, so that `features.purgeCache` is no longer dropped and limits left out of `icebergCatalog` or `vectorBuckets` are no longer set to 0'
+time: 2026-12-27T13:30:00+05:30
+custom:
+    PR: "567"
