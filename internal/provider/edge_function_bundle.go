@@ -1,0 +1,486 @@
+package provider
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// The set of files a function is deployed from. Names are relative to the source directory.
+type edgeFunctionBundle struct {
+	Entrypoint string
+	ImportMap  string
+	Include    []string
+	Files      map[string][]byte
+}
+
+// The import map files Deno reads from a function's directory.
+var bundleImportMapNames = []string{"deno.json", "deno.jsonc"}
+
+type bundleBuilder struct {
+	sourceDir string
+	bundle    *edgeFunctionBundle
+	imports   *bundleImportMap
+	queue     []string
+}
+
+// Collects the entrypoint, the import map and lock file next to it, the files matching the
+// include patterns, and every local module these import.
+func buildEdgeFunctionBundle(sourceDir, entrypoint string, include []string) (*edgeFunctionBundle, error) {
+	entry, err := bundleName(entrypoint)
+	if err != nil {
+		return nil, fmt.Errorf("invalid entrypoint %q: %w", entrypoint, err)
+	}
+	b := &bundleBuilder{
+		sourceDir: sourceDir,
+		bundle:    &edgeFunctionBundle{Entrypoint: entry, Files: map[string][]byte{}},
+	}
+	if found, err := b.add(entry); err != nil {
+		return nil, err
+	} else if !found {
+		return nil, fmt.Errorf("entrypoint %s not found in %s", entry, sourceDir)
+	}
+	if err := b.addImportMap(path.Dir(entry)); err != nil {
+		return nil, err
+	}
+	for _, pattern := range include {
+		if err := b.addMatches(pattern); err != nil {
+			return nil, err
+		}
+	}
+	for len(b.queue) > 0 {
+		name := b.queue[0]
+		b.queue = b.queue[1:]
+		if err := b.addImports(name); err != nil {
+			return nil, err
+		}
+	}
+	return b.bundle, nil
+}
+
+// Returns the sorted names of the bundle's files.
+func (b *edgeFunctionBundle) Names() []string {
+	names := make([]string, 0, len(b.Files))
+	for name := range b.Files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Covers everything a deployment sends: the files' names and contents, the entrypoint, the import map and
+// the include patterns.
+func (b *edgeFunctionBundle) Checksum() string {
+	hasher := sha256.New()
+	writeLengthPrefixed := func(kind, value string) {
+		fmt.Fprintf(hasher, "%s %d:%s\n", kind, len(value), value)
+	}
+	writeLengthPrefixed("entrypoint", b.Entrypoint)
+	writeLengthPrefixed("import_map", b.ImportMap)
+	for _, pattern := range b.Include {
+		writeLengthPrefixed("include", pattern)
+	}
+	for _, name := range b.Names() {
+		writeLengthPrefixed("file", name)
+		writeLengthPrefixed("content", string(b.Files[name]))
+	}
+	return hex.EncodeToString(hasher.Sum(nil))
+}
+
+// Cleans a path relative to the source directory and checks that it stays inside it.
+func bundleName(name string) (string, error) {
+	cleaned := path.Clean(filepath.ToSlash(name))
+	switch {
+	case name == "" || cleaned == ".":
+		return "", errors.New("the path is empty")
+	case path.IsAbs(cleaned) || filepath.IsAbs(name) || filepath.VolumeName(name) != "":
+		return "", errors.New("the path must be relative to source_dir")
+	case cleaned == ".." || strings.HasPrefix(cleaned, "../"):
+		return "", errors.New("the path is outside source_dir")
+	}
+	return cleaned, nil
+}
+
+func (b *bundleBuilder) localPath(name string) string {
+	return filepath.Join(b.sourceDir, filepath.FromSlash(name))
+}
+
+// Reads a file into the bundle, following symlinks wherever they point, and queues code files to be scanned for
+// imports. It reports false when the file doesn't exist.
+func (b *bundleBuilder) add(name string) (bool, error) {
+	if _, ok := b.bundle.Files[name]; ok {
+		return true, nil
+	}
+	file := b.localPath(name)
+	info, err := os.Stat(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("unable to read %s: %w", file, err)
+	}
+	if info.IsDir() {
+		return false, fmt.Errorf("%s is a directory, not a file", file)
+	}
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return false, fmt.Errorf("unable to read %s: %w", file, err)
+	}
+	b.bundle.Files[name] = content
+	if isBundleCode(name) {
+		b.queue = append(b.queue, name)
+	}
+	return true, nil
+}
+
+// Adds the function's deno.json (or deno.jsonc) and the deno.lock next to it, if there are any. When the
+// deno.json names a separate import map with importMap, that file is added and used too.
+func (b *bundleBuilder) addImportMap(dir string) error {
+	for _, candidate := range bundleImportMapNames {
+		name := path.Join(dir, candidate)
+		found, err := b.add(name)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		b.bundle.ImportMap = name
+		config, err := parseBundleImportMap(b.bundle.Files[name])
+		if err != nil {
+			return fmt.Errorf("unable to parse %s: %w", b.localPath(name), err)
+		}
+		b.imports = &bundleImportMap{dir: dir, imports: config.Imports}
+		if config.ImportMap != "" {
+			if err := b.addSeparateImportMap(name, config.ImportMap); err != nil {
+				return err
+			}
+		}
+		if _, err := b.add(path.Join(dir, "deno.lock")); err != nil {
+			return err
+		}
+		return nil
+	}
+	return nil
+}
+
+func (b *bundleBuilder) addSeparateImportMap(configName, importMap string) error {
+	if !isRelativeSpecifier(importMap) {
+		return fmt.Errorf("%s: importMap %q must be a relative path, such as ./import_map.json", b.localPath(configName), importMap)
+	}
+	name, err := bundleName(path.Join(path.Dir(configName), importMap))
+	if err != nil {
+		return fmt.Errorf("%s: importMap %q: %w", b.localPath(configName), importMap, err)
+	}
+	if found, err := b.add(name); err != nil {
+		return err
+	} else if !found {
+		return fmt.Errorf("%s: importMap %s not found", b.localPath(configName), b.localPath(name))
+	}
+	config, err := parseBundleImportMap(b.bundle.Files[name])
+	if err != nil {
+		return fmt.Errorf("unable to parse %s: %w", b.localPath(name), err)
+	}
+	b.imports = &bundleImportMap{dir: path.Dir(name), imports: config.Imports}
+	return nil
+}
+
+// Adds the local modules that a code file imports.
+func (b *bundleBuilder) addImports(name string) error {
+	specifiers, err := scanImportSpecifiers(name, string(b.bundle.Files[name]))
+	if err != nil {
+		return fmt.Errorf("unable to parse %s: %w", b.localPath(name), err)
+	}
+	for _, specifier := range specifiers {
+		target, err := b.resolve(name, specifier)
+		if err != nil {
+			return fmt.Errorf("%s imports %q: %w", b.localPath(name), specifier, err)
+		}
+		if target == "" {
+			continue
+		}
+		if found, err := b.add(target); err != nil {
+			return err
+		} else if !found {
+			return fmt.Errorf("%s imports %q, but %s doesn't exist", b.localPath(name), specifier, b.localPath(target))
+		}
+	}
+	return nil
+}
+
+// Returns the bundle name that a specifier imported from a file refers to, or "" when it isn't a local file,
+// such as an npm:, jsr: or https: import, which the platform resolves itself.
+func (b *bundleBuilder) resolve(from, specifier string) (string, error) {
+	base := path.Dir(from)
+	if !isRelativeSpecifier(specifier) {
+		mapped, ok := b.imports.lookup(specifier)
+		if !ok {
+			if isAbsoluteSpecifier(specifier) {
+				return "", errors.New("absolute paths aren't supported, import it with a relative path")
+			}
+			return "", nil
+		}
+		if !isRelativeSpecifier(mapped) {
+			if isAbsoluteSpecifier(mapped) {
+				return "", fmt.Errorf("the import map maps it to %q: absolute paths aren't supported, use a path relative to the import map", mapped)
+			}
+			return "", nil
+		}
+		base, specifier = b.imports.dir, mapped
+	}
+	name, err := bundleName(path.Join(base, specifier))
+	if err != nil {
+		return "", fmt.Errorf("%w: set source_dir to a directory that contains every file the function imports", err)
+	}
+	return name, nil
+}
+
+func isRelativeSpecifier(specifier string) bool {
+	return strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../")
+}
+
+func isAbsoluteSpecifier(specifier string) bool {
+	return strings.HasPrefix(specifier, "/") || strings.HasPrefix(specifier, "file:")
+}
+
+// Adds the files matching an include pattern or throws an error on no matches.
+func (b *bundleBuilder) addMatches(pattern string) error {
+	segments, err := parseBundlePattern(pattern)
+	if err != nil {
+		return fmt.Errorf("invalid include pattern %q: %w", pattern, err)
+	}
+	b.bundle.Include = append(b.bundle.Include, strings.Join(segments, "/"))
+
+	// Only the directory named by the pattern's leading literal segments needs walking.
+	literal := 0
+	for literal < len(segments)-1 && !hasGlobMeta(segments[literal]) {
+		literal++
+	}
+	start := strings.Join(segments[:literal], "/")
+
+	var matches []string
+	err = b.walk(start, func(name string) {
+		if matchBundlePattern(segments, strings.Split(name, "/")) {
+			matches = append(matches, name)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if len(matches) == 0 {
+		return fmt.Errorf("include pattern %q matches no files in %s", pattern, b.sourceDir)
+	}
+	for _, name := range matches {
+		if _, err := b.add(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Calls `visit` with the name of every file below a directory, following symlinks to directories but not around
+// a cycle.
+func (b *bundleBuilder) walk(dir string, visit func(name string)) error {
+	var walkDir func(dir string, parents []string) error
+	walkDir = func(dir string, parents []string) error {
+		local := b.localPath(dir)
+		if info, err := os.Stat(local); errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
+			return nil
+		}
+		resolved, err := filepath.EvalSymlinks(local)
+		if err != nil {
+			return fmt.Errorf("unable to read %s: %w", local, err)
+		}
+		if slices.Contains(parents, resolved) {
+			return nil
+		}
+		entries, err := os.ReadDir(local)
+		if err != nil {
+			return fmt.Errorf("unable to read %s: %w", local, err)
+		}
+		for _, entry := range entries {
+			name := path.Join(dir, entry.Name())
+			info, err := os.Stat(b.localPath(name))
+			if errors.Is(err, fs.ErrNotExist) {
+				// A broken symlink.
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("unable to read %s: %w", b.localPath(name), err)
+			}
+			if info.IsDir() {
+				if err := walkDir(name, append(parents, resolved)); err != nil {
+					return err
+				}
+			} else if info.Mode().IsRegular() {
+				visit(name)
+			}
+		}
+		return nil
+	}
+	if dir == "" {
+		dir = "."
+	}
+	return walkDir(dir, nil)
+}
+
+// Splits an include pattern into its segments. Each segment is either ** or a pattern in the
+// syntax of path.Match.
+func parseBundlePattern(pattern string) ([]string, error) {
+	if pattern == "" {
+		return nil, errors.New("the pattern is empty")
+	}
+	if path.IsAbs(pattern) || filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" {
+		return nil, errors.New("the pattern must be relative to source_dir")
+	}
+	segments := strings.Split(strings.TrimPrefix(pattern, "./"), "/")
+	for _, segment := range segments {
+		switch segment {
+		case "":
+			return nil, errors.New("the pattern has an empty segment")
+		case ".", "..":
+			return nil, errors.New("the pattern must not contain . or .. segments")
+		case "**":
+			continue
+		}
+		if _, err := path.Match(segment, ""); err != nil {
+			return nil, err
+		}
+	}
+	return segments, nil
+}
+
+func hasGlobMeta(segment string) bool {
+	return strings.ContainsAny(segment, `*?[\`)
+}
+
+// Reports whether a file name matches a pattern, both split into segments. ** matches any number
+// of directories.
+func matchBundlePattern(pattern, name []string) bool {
+	if len(pattern) == 0 {
+		return len(name) == 0
+	}
+	if pattern[0] == "**" {
+		for i := 0; i <= len(name); i++ {
+			if matchBundlePattern(pattern[1:], name[i:]) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(name) == 0 {
+		return false
+	}
+	if ok, _ := path.Match(pattern[0], name[0]); !ok {
+		return false
+	}
+	return matchBundlePattern(pattern[1:], name[1:])
+}
+
+type bundleImportMapConfig struct {
+	Imports   map[string]string `json:"imports"`
+	ImportMap string            `json:"importMap"`
+}
+
+// Reads the imports of a deno.json, deno.jsonc or import map file.
+func parseBundleImportMap(content []byte) (bundleImportMapConfig, error) {
+	var config bundleImportMapConfig
+	err := json.Unmarshal(jsoncToJSON(content), &config)
+	return config, err
+}
+
+// Maps bare specifiers to the paths or URLs they stand for, relative to the import map's directory.
+type bundleImportMap struct {
+	dir     string
+	imports map[string]string
+}
+
+// Returns what a bare specifier maps to.
+func (m *bundleImportMap) lookup(specifier string) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	if mapped, ok := m.imports[specifier]; ok {
+		return mapped, true
+	}
+	best := ""
+	for key := range m.imports {
+		if strings.HasSuffix(key, "/") && strings.HasPrefix(specifier, key) && len(key) > len(best) {
+			best = key
+		}
+	}
+	if best == "" {
+		return "", false
+	}
+	return m.imports[best] + strings.TrimPrefix(specifier, best), true
+}
+
+// Removes the comments and trailing commas that deno.jsonc allows.
+func jsoncToJSON(content []byte) []byte {
+	out := make([]byte, 0, len(content))
+	for i := 0; i < len(content); i++ {
+		c := content[i]
+		switch {
+		case c == '"':
+			end := i + 1
+			for end < len(content) && content[end] != '"' {
+				if content[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			end = min(end, len(content)-1)
+			out = append(out, content[i:end+1]...)
+			i = end
+		case c == '/' && i+1 < len(content) && content[i+1] == '/':
+			for i < len(content) && content[i] != '\n' {
+				i++
+			}
+			i--
+		case c == '/' && i+1 < len(content) && content[i+1] == '*':
+			end := strings.Index(string(content[i+2:]), "*/")
+			if end < 0 {
+				i = len(content)
+			} else {
+				i += end + 3
+			}
+		case c == ',':
+			if next := nextJSONToken(content[i+1:]); next != '}' && next != ']' {
+				out = append(out, c)
+			}
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Returns the first character that isn't whitespace or inside a comment.
+func nextJSONToken(content []byte) byte {
+	for i := 0; i < len(content); i++ {
+		switch c := content[i]; {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case c == '/' && i+1 < len(content) && content[i+1] == '/':
+			for i < len(content) && content[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(content) && content[i+1] == '*':
+			end := strings.Index(string(content[i+2:]), "*/")
+			if end < 0 {
+				return 0
+			}
+			i += end + 3
+		default:
+			return c
+		}
+	}
+	return 0
+}

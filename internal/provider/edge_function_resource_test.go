@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -1097,4 +1099,210 @@ func TestReadEdgeFunction_VerifyJwt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Reads a bundle the way the data source does and returns it as the resource's bundle argument.
+func testBundleObject(t *testing.T, dir, entrypoint string, include ...string) types.Object {
+	t.Helper()
+	bundle, err := buildEdgeFunctionBundle(dir, entrypoint, include)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []attr.Value{}
+	for _, name := range bundle.Names() {
+		files = append(files, types.StringValue(name))
+	}
+	patterns := []attr.Value{}
+	for _, pattern := range include {
+		patterns = append(patterns, types.StringValue(pattern))
+	}
+	importMap := types.StringNull()
+	if bundle.ImportMap != "" {
+		importMap = types.StringValue(bundle.ImportMap)
+	}
+	object, diags := types.ObjectValueFrom(t.Context(), edgeFunctionBundleAttrTypes, EdgeFunctionBundleModel{
+		SourceDir:  types.StringValue(dir),
+		Entrypoint: types.StringValue(entrypoint),
+		Include:    types.ListValueMust(types.StringType, patterns),
+		ImportMap:  importMap,
+		Files:      types.SetValueMust(types.StringType, files),
+		Checksum:   types.StringValue(bundle.Checksum()),
+	})
+	if diags.HasError() {
+		t.Fatal(diags)
+	}
+	return object
+}
+
+func TestDeployEdgeFunction_Bundle(t *testing.T) {
+	t.Parallel()
+
+	dir := writeTestBundleTree(t)
+	var gotFiles []string
+	var gotMetadata map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/projects/"+testProjectRef+"/functions/deploy" || r.URL.Query().Get("slug") != functionSlug {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+		multipartReader, err := r.MultipartReader()
+		if err != nil {
+			t.Errorf("read multipart body: %v", err)
+		}
+		for multipartReader != nil {
+			part, err := multipartReader.NextPart()
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					t.Errorf("read multipart part: %v", err)
+				}
+				break
+			}
+			switch part.FormName() {
+			case "metadata":
+				if err := json.NewDecoder(part).Decode(&gotMetadata); err != nil {
+					t.Errorf("decode metadata: %v", err)
+				}
+			case "file":
+				gotFiles = append(gotFiles, getPartPath(part.Header))
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprintf(w, `{"id":"%s","slug":"%s","name":"%s","status":"ACTIVE","version":1}`,
+			testThirdPartyAuthUUID, functionSlug, functionSlug)
+	}))
+	defer server.Close()
+
+	client, err := api.NewClientWithResponses(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := testBundleObject(t, dir, "hello/index.ts", "hello/templates/**")
+	data := EdgeFunctionResourceModel{
+		ProjectRef: types.StringValue(testProjectRef),
+		Slug:       types.StringValue(functionSlug),
+		Entrypoint: types.StringNull(),
+		Bundle:     bundle,
+		VerifyJwt:  types.BoolValue(false),
+	}
+	if diags := deployEdgeFunction(t.Context(), &data, client); diags.HasError() {
+		t.Fatalf("deployEdgeFunction: %v", diags)
+	}
+
+	wantFiles := []string{
+		"_shared/cors.ts", "_shared/greet.ts", "_shared/l10n.ts", "_shared/l10n/en.json",
+		"hello/deno.json", "hello/deno.lock", "hello/index.ts",
+		"hello/templates/email/receipt.html", "hello/templates/welcome.html",
+	}
+	if !slices.Equal(gotFiles, wantFiles) {
+		t.Errorf("uploaded files = %v, want %v", gotFiles, wantFiles)
+	}
+	wantMetadata := map[string]any{
+		"name":            functionSlug,
+		"entrypoint_path": "hello/index.ts",
+		"import_map_path": "hello/deno.json",
+		"static_patterns": []any{"hello/templates/**"},
+		"verify_jwt":      false,
+	}
+	for key, want := range wantMetadata {
+		if got := gotMetadata[key]; fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("metadata %s = %v, want %v", key, got, want)
+		}
+	}
+	if checksum := bundle.Attributes()["checksum"]; !data.LocalChecksum.Equal(checksum) {
+		t.Errorf("local_checksum = %s, want the bundle's %s", data.LocalChecksum, checksum)
+	}
+}
+
+// Files that change between the plan and the deployment fail the apply rather than
+// deploying files the plan didn't show.
+func TestDeployEdgeFunction_BundleChanged(t *testing.T) {
+	t.Parallel()
+
+	for name, change := range map[string]func(t *testing.T, dir string){
+		"edited": func(t *testing.T, dir string) {
+			writeTestFiles(t, dir, map[string]string{"_shared/cors.ts": `export const cors = "https://example.com";`})
+		},
+		"deleted": func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "_shared", "cors.ts")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeTestBundleTree(t)
+			data := EdgeFunctionResourceModel{
+				ProjectRef: types.StringValue(testProjectRef),
+				Slug:       types.StringValue(functionSlug),
+				Bundle:     testBundleObject(t, dir, "hello/index.ts"),
+			}
+			change(t, dir)
+			// A nil client: the deployment must stop before calling the API.
+			diags := deployEdgeFunction(t.Context(), &data, nil)
+			if !diags.HasError() || diags[0].Summary() != "Bundle Changed" {
+				t.Errorf("deployEdgeFunction = %v, want a Bundle Changed error", diags)
+			}
+		})
+	}
+}
+
+func TestAccEdgeFunctionResource_bundle(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+	t.Parallel()
+
+	resourceName := "supabase_edge_function.test"
+	projectRef := testAccSharedProject(t, organizationID)
+	slug := testAccEdgeFunctionSlug()
+	functions := writeTestFiles(t, t.TempDir(), map[string]string{
+		"hello/index.ts": `import { greet } from "../_shared/greet.ts";
+Deno.serve(async () => new Response(greet() + await Deno.readTextFile(new URL("./templates/name.txt", import.meta.url))));`,
+		"hello/deno.json":          `{"imports": {}}`,
+		"hello/templates/name.txt": `world`,
+		"_shared/greet.ts":         `export const greet = () => "Hello, ";`,
+	})
+	vars := config.Variables{
+		"project_ref":   config.StringVariable(projectRef),
+		"slug":          config.StringVariable(slug),
+		"functions_dir": config.StringVariable(functions),
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/bundle/"),
+				ConfigVariables: vars,
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(1)),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("bundle").AtMapKey("files"), knownvalue.SetExact([]knownvalue.Check{
+						knownvalue.StringExact("_shared/greet.ts"),
+						knownvalue.StringExact("hello/deno.json"),
+						knownvalue.StringExact("hello/index.ts"),
+						knownvalue.StringExact("hello/templates/name.txt"),
+					})),
+				},
+			},
+			// Editing a shared module redeploys the function.
+			{
+				PreConfig: func() {
+					writeTestFiles(t, functions, map[string]string{"_shared/greet.ts": `export const greet = () => "Hi, ";`})
+				},
+				ConfigDirectory: config.StaticDirectory("test-fixtures/EdgeFunction/bundle/"),
+				ConfigVariables: vars,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(2)),
+				},
+			},
+		},
+	})
 }

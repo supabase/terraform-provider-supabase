@@ -30,6 +30,10 @@ resource "supabase_edge_function" "hello" {
 }
 ```
 
+A function that imports shared modules, such as `import { cors } from "../_shared/cors.ts"`, is deployed from a `supabase_edge_function_bundle` data source, which follows its imports and keeps their layout. Files the function reads at runtime must be listed in the data source's `include`:
+
+{{ tffile "examples/data-sources/supabase_edge_function_bundle/data-source.tf" }}
+
 {{ .SchemaMarkdown | trimspace }}
 {{- if or .HasImport .HasImportIDConfig .HasImportIdentityConfig }}
 
