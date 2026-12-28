@@ -115,10 +115,8 @@ func (i *WithIdentity) importByIdentity(ctx context.Context, request resource.Im
 	}
 }
 
-// SetIdentity copies the identity attributes from state to identity. Create and Update call it with the new state. Read
-// calls it with the prior state before it calls the API, because Terraform also needs the identity of an object that
-// turns out to be gone, and again with the new state.
-func (i *WithIdentity) SetIdentity(ctx context.Context, state tfsdk.State, identity *tfsdk.ResourceIdentity) diag.Diagnostics {
+// setIdentity copies the identity attributes from state to identity.
+func (i *WithIdentity) setIdentity(ctx context.Context, state tfsdk.State, identity *tfsdk.ResourceIdentity) diag.Diagnostics {
 	var diags diag.Diagnostics
 	if identity == nil {
 		return diags
@@ -146,23 +144,29 @@ func (i *WithIdentity) addIdentity(a identity) {
 
 // identifier is a resource that embeds both ResourceWithConfigure and WithIdentity.
 type identifier interface {
+	resource.ResourceWithConfigure
+	resource.ResourceWithIdentity
+	resource.ResourceWithImportState
+
 	SetName(string)
 	Client() *api.ClientWithResponses
 	WithCustomImporter(CustomImporter)
 	addIdentity(identity)
+	setIdentity(context.Context, tfsdk.State, *tfsdk.ResourceIdentity) diag.Diagnostics
 }
 
 // Option configures a resource created with NewResourceWithIdentity.
 type Option func(identifier)
 
 // NewResourceWithIdentity sets the name of r, which gives the type name supabase_<name>, applies the options to it and
-// returns it. r must be a pointer to a struct that embeds ResourceWithConfigure and WithIdentity.
-func NewResourceWithIdentity[T identifier](r T, name string, options ...Option) T {
+// returns it in a wrapper that saves its identity after Create, Read and Update. r must be a pointer to a struct that
+// embeds ResourceWithConfigure and WithIdentity.
+func NewResourceWithIdentity(r identifier, name string, options ...Option) resource.Resource {
 	r.SetName(name)
 	for _, o := range options {
 		o(r)
 	}
-	return r
+	return &identityResource{r}
 }
 
 // WithIdentityAttribute adds an attribute to the resource's identity. An attribute that isn't required for import is

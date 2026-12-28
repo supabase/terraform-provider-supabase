@@ -593,16 +593,25 @@ func TestApiKeyResourceRead_identity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			r, ok := NewApiKeyResource().(*apiKeyResource)
+			r := NewApiKeyResource()
+			withConfigure, ok := r.(fwresource.ResourceWithConfigure)
 			if !ok {
-				t.Fatal("NewApiKeyResource must return an *apiKeyResource")
+				t.Fatal("NewApiKeyResource must return a resource with Configure")
 			}
-			r.SetClient(newApiKeyTestClient(t, tt.requests))
+			configureResp := &fwresource.ConfigureResponse{}
+			withConfigure.Configure(t.Context(), fwresource.ConfigureRequest{ProviderData: newApiKeyTestClient(t, tt.requests)}, configureResp)
+			if configureResp.Diagnostics.HasError() {
+				t.Fatalf("Configure: %v", configureResp.Diagnostics)
+			}
+			withIdentity, ok := r.(fwresource.ResourceWithIdentity)
+			if !ok {
+				t.Fatal("NewApiKeyResource must return a resource with an identity")
+			}
 
 			s := testResourceSchema(t, r)
 			state := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{"project_ref": testProjectRef, "id": tt.id})}
 			identityResp := &fwresource.IdentitySchemaResponse{}
-			r.IdentitySchema(t.Context(), fwresource.IdentitySchemaRequest{}, identityResp)
+			withIdentity.IdentitySchema(t.Context(), fwresource.IdentitySchemaRequest{}, identityResp)
 			// State from before the resource had an identity has none.
 			resp := &fwresource.ReadResponse{State: state, Identity: &tfsdk.ResourceIdentity{
 				Schema: identityResp.IdentitySchema,
