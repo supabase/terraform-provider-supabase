@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: 'resource/supabase_edge_function: Add a `bundle` argument that deploys the files a `supabase_edge_function_bundle` data source collected, so functions that import shared modules such as `../_shared/cors.ts` deploy with their layout kept. It is an alternative to `entrypoint`, so existing configurations keep working'
+time: 2026-12-29T00:12:29.443622095+01:00
+custom:
+    PR: "572"
