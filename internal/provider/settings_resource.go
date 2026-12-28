@@ -259,6 +259,10 @@ func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	if diags := req.Plan.GetAttribute(ctx, path.Root("storage"), &storage); diags.HasError() {
 		return
 	}
+	if isJSONNull(storage) {
+		resp.Diagnostics.AddAttributeError(path.Root("storage"), "Invalid Attribute Value", nullStorageMessage)
+		return
+	}
 	if warning := readOnlyStorageWarning(storage); warning != nil {
 		resp.Diagnostics.AddAttributeWarning(path.Root("storage"), warning.Summary(), warning.Detail())
 	}
@@ -891,6 +895,13 @@ func restoreReadOnlyStorageKeys(prev, refreshed jsontypes.Normalized) (jsontypes
 	return jsontypes.NewNormalizedValue(string(value)), nil
 }
 
+const nullStorageMessage = "Storage settings must be a JSON object, got null."
+
+// isJSONNull reports whether the value is known and holds the JSON null.
+func isJSONNull(value jsontypes.Normalized) bool {
+	return strings.TrimSpace(value.ValueString()) == "null"
+}
+
 // readOnlyStorageWarning returns a warning if storage sets any read-only key.
 func readOnlyStorageWarning(storage jsontypes.Normalized) diag.Diagnostic {
 	config := map[string]any{}
@@ -1359,7 +1370,7 @@ func updateStorageConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		return diags
 	}
 	if config == nil {
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Invalid Attribute Value", "Storage settings must be a JSON object, got null.")}
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Invalid Attribute Value", nullStorageMessage)}
 	}
 	// The API rejects keys it can't update.
 	for _, k := range readOnlyStorageKeys {

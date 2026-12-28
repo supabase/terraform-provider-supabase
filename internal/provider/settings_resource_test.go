@@ -2351,6 +2351,72 @@ func TestUpdateStorageConfigBody(t *testing.T) {
 	}
 }
 
+func TestUpdateStorageConfigReadBack(t *testing.T) {
+	t.Parallel()
+
+	client := testhttp.NewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != storageConfigApiPath {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if r.Method == http.MethodPatch {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		// fileSizeLimit differs from the plan, to tell the read-back value from the planned one.
+		testhttp.Reply{Status: http.StatusOK, Body: `{
+			"fileSizeLimit": 1048576,
+			"features": {
+				"purgeCache": {"enabled": true},
+				"icebergCatalog": {"enabled": true, "maxCatalogs": 2, "maxNamespaces": 5, "maxTables": 10}
+			},
+			"migrationVersion": "x"
+		}`}.Write(w)
+	})
+	plan := SettingsResourceModel{
+		ProjectRef: types.StringValue(testProjectRef),
+		Storage: jsontypes.NewNormalizedValue(
+			`{"fileSizeLimit":1048577,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true}}}`),
+	}
+
+	if diags := updateStorageConfig(t.Context(), &plan, client); len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	// The limits that aren't configured stay out of the state.
+	want := `{"fileSizeLimit":1048576,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true}}}`
+	if same, err := jsonvalue.Equal(plan.Storage.ValueString(), want); err != nil || !same {
+		t.Errorf("storage = %s, want %s (error: %v)", plan.Storage.ValueString(), want, err)
+	}
+}
+
+func TestSettingsModifyPlanNullStorage(t *testing.T) {
+	t.Parallel()
+
+	r := &settingsResource{}
+	s := testResourceSchema(t, r)
+
+	testCases := map[string]struct {
+		storage string
+		wantErr bool
+	}{
+		"JSON null": {storage: `null`, wantErr: true},
+		"object":    {storage: `{"fileSizeLimit":52428800}`},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			raw := testObjectValue(t, s, map[string]string{"project_ref": testProjectRef, "storage": tc.storage})
+			req := fwresource.ModifyPlanRequest{Plan: tfsdk.Plan{Schema: s, Raw: raw}}
+			resp := &fwresource.ModifyPlanResponse{Plan: req.Plan}
+			r.ModifyPlan(t.Context(), req, resp)
+
+			if got := resp.Diagnostics.HasError(); got != tc.wantErr {
+				t.Errorf("diagnostics = %v, want error %t", resp.Diagnostics, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestUpdateStorageConfigRejectsNull(t *testing.T) {
 	t.Parallel()
 
