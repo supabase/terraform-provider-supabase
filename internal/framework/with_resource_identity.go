@@ -4,10 +4,16 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/supabase/cli/pkg/api"
+
+	"github.com/supabase/terraform-provider-supabase/internal/client"
 )
 
 type WithIdentity struct {
@@ -51,11 +57,7 @@ func (i *WithIdentity) IdentitySchema(_ context.Context, _ resource.IdentitySche
 
 func (i *WithIdentity) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	if request.ID == "" {
-		// TODO: use identity for import.
-		response.Diagnostics.AddError(
-			"Import Error",
-			"Importing by resource identity isn't supported yet. Provide an import ID instead.",
-		)
+		i.importByIdentity(ctx, request, response)
 		return
 	}
 
@@ -84,26 +86,110 @@ func (i *WithIdentity) ImportState(ctx context.Context, request resource.ImportS
 	resource.ImportStatePassthroughID(ctx, path.Root(i.identity[0].name), request, response)
 }
 
+// importByIdentity copies the identity of an import block to the state attributes with the same names. Read fills in the
+// rest.
+func (i *WithIdentity) importByIdentity(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
+	if len(i.identity) == 0 || request.Identity == nil || request.Identity.Raw.IsFullyNull() {
+		response.Diagnostics.AddError("Import Error", "Provide an import ID or a resource identity to import the resource.")
+		return
+	}
+
+	for _, a := range i.identity {
+		var value attr.Value
+		diags := request.Identity.GetAttribute(ctx, path.Root(a.name), &value)
+		response.Diagnostics.Append(diags...)
+		if diags.HasError() {
+			continue
+		}
+
+		if value.IsNull() || value.IsUnknown() || value.Equal(types.StringValue("")) {
+			if a.requiredForImport {
+				response.Diagnostics.AddError(
+					"Import Error",
+					fmt.Sprintf("The identity attribute %q is required to import the resource and can't be empty.", a.name),
+				)
+			}
+			continue
+		}
+		response.Diagnostics.Append(response.State.SetAttribute(ctx, path.Root(a.name), value)...)
+	}
+}
+
+// SetIdentity copies the identity attributes from state to identity. Create and Update call it with the new state. Read
+// calls it with the prior state before it calls the API, because Terraform also needs the identity of an object that
+// turns out to be gone, and again with the new state.
+func (i *WithIdentity) SetIdentity(ctx context.Context, state tfsdk.State, identity *tfsdk.ResourceIdentity) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if identity == nil {
+		return diags
+	}
+
+	for _, a := range i.identity {
+		var value attr.Value
+		attrDiags := state.GetAttribute(ctx, path.Root(a.name), &value)
+		diags.Append(attrDiags...)
+		if attrDiags.HasError() {
+			continue
+		}
+		diags.Append(identity.SetAttribute(ctx, path.Root(a.name), value)...)
+	}
+	return diags
+}
+
 func (i *WithIdentity) WithCustomImporter(im CustomImporter) {
 	i.importer = im
 }
 
-func (i *WithIdentity) AddOptions(options ...Option) {
-	for _, o := range options {
-		o(i)
-	}
+func (i *WithIdentity) addIdentity(a identity) {
+	i.identity = append(i.identity, a)
 }
 
-type Option func(r *WithIdentity)
+// identifier is a resource that embeds both ResourceWithConfigure and WithIdentity.
+type identifier interface {
+	SetName(string)
+	Client() *api.ClientWithResponses
+	WithCustomImporter(CustomImporter)
+	addIdentity(identity)
+}
 
+// Option configures a resource created with NewResourceWithIdentity.
+type Option func(identifier)
+
+// NewResourceWithIdentity sets the name of r, which gives the type name supabase_<name>, applies the options to it and
+// returns it. r must be a pointer to a struct that embeds ResourceWithConfigure and WithIdentity.
+func NewResourceWithIdentity[T identifier](r T, name string, options ...Option) T {
+	r.SetName(name)
+	for _, o := range options {
+		o(r)
+	}
+	return r
+}
+
+// WithIdentityAttribute adds an attribute to the resource's identity. An attribute that isn't required for import is
+// optional.
 func WithIdentityAttribute(attribute, description string, typeName typeName, requiredForImport bool) Option {
-	return func(r *WithIdentity) {
-		r.identity = append(r.identity, identity{
+	return func(r identifier) {
+		r.addIdentity(identity{
 			name:              attribute,
 			description:       description,
 			requiredForImport: requiredForImport,
 			typeName:          typeName,
 		})
+	}
+}
+
+// WithImporter imports the resource with im. Use WithClientImporter for an importer that calls the API.
+func WithImporter(im CustomImporter) Option {
+	return func(r identifier) {
+		r.WithCustomImporter(im)
+	}
+}
+
+// WithClientImporter imports the resource with the importer that newImporter returns. The client isn't configured yet
+// when newImporter runs, so the importer must keep the function and call it when it imports.
+func WithClientImporter(newImporter func(client.ClientFunc) CustomImporter) Option {
+	return func(r identifier) {
+		r.WithCustomImporter(newImporter(r.Client))
 	}
 }
 

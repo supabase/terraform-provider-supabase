@@ -35,15 +35,13 @@ var (
 )
 
 func NewApiKeyResource() resource.Resource {
-	r := apiKeyResource{}
-	r.SetName("apikey")
-	r.AddOptions(
+	return framework.NewResourceWithIdentity(&apiKeyResource{}, "apikey",
 		framework.WithIdentityAttribute("id", "UUID of the key, as shown by supabase projects api-keys.", framework.IdentityTypeNameString, true),
-		framework.WithIdentityAttribute("project_ref", "Reference ID of the project the key belongs to", framework.IdentityTypeNameString, true),
+		framework.WithIdentityAttribute("project_ref", "Reference ID of the project the key belongs to.", framework.IdentityTypeNameString, true),
+		framework.WithClientImporter(func(c client.ClientFunc) framework.CustomImporter {
+			return &apiKeyImporter{client: c}
+		}),
 	)
-	r.WithCustomImporter(&apiKeyImporter{client: r.Client})
-
-	return &r
 }
 
 // apiKeyResource defines the resource implementation.
@@ -83,7 +81,7 @@ type ApiKeyResourceModel struct {
 	Id                types.String `tfsdk:"id"`
 }
 
-func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Creates and manages an API key for a Supabase project. " +
 			"Use a `secret` key in server-side code, where it has elevated privileges and bypasses Row Level Security (RLS), " +
@@ -190,6 +188,7 @@ func (r *apiKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	resp.Diagnostics.Append(r.SetIdentity(ctx, resp.State, resp.Identity)...)
 }
 
 func (r *apiKeyResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -197,6 +196,12 @@ func (r *apiKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 
 	// Read Terraform configuration data into the model
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// State written before the resource had an identity doesn't have one, and Terraform needs it even if the key is gone.
+	resp.Diagnostics.Append(r.SetIdentity(ctx, req.State, resp.Identity)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -215,6 +220,7 @@ func (r *apiKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	resp.Diagnostics.Append(r.SetIdentity(ctx, resp.State, resp.Identity)...)
 }
 
 func (r *apiKeyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -233,6 +239,7 @@ func (r *apiKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	resp.Diagnostics.Append(r.SetIdentity(ctx, resp.State, resp.Identity)...)
 }
 
 type apiKeyImporter struct {
@@ -430,7 +437,13 @@ func (r *apiKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 
 // readApiKeyDatabase refreshes state from the API. It returns an errs.NotFoundErr when the key no longer exists.
 func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) error {
-	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1GetProjectApiKeyParams{Reveal: new(true)})
+	// An import by identity can set any ID.
+	keyID, err := uuid.Parse(state.Id.ValueString())
+	if err != nil {
+		return fmt.Errorf("unable to read api key, the id %q is not a UUID: %w", state.Id.ValueString(), err)
+	}
+
+	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), keyID, &api.V1GetProjectApiKeyParams{Reveal: new(true)})
 	if err != nil {
 		return fmt.Errorf("unable to read api key, got error: %w", err)
 	}

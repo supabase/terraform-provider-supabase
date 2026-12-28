@@ -89,7 +89,7 @@ import {
 #### Required
 
 - `id` (String) UUID of the key, as shown by supabase projects api-keys.
-- `project_ref` (String) Reference ID of the project the key belongs to
+- `project_ref` (String) Reference ID of the project the key belongs to.
 
 In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute to import a key by its UUID. The `id` field in the output of `supabase projects api-keys --output json --project-ref <project_ref>` is the UUID:
 

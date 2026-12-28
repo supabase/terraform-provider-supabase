@@ -16,7 +16,16 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/supabase/cli/pkg/api"
+
+	"github.com/supabase/terraform-provider-supabase/internal/client"
 )
+
+// identityTestResource embeds the structs that NewResourceWithIdentity needs, as a resource does.
+type identityTestResource struct {
+	ResourceWithConfigure
+	WithIdentity
+}
 
 // fakeImporter returns fixed results and records the import IDs it was called with.
 type fakeImporter struct {
@@ -145,13 +154,13 @@ func TestWithIdentity_ImportState(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			var w WithIdentity
-			w.AddOptions(tc.options...)
+			options := slices.Clone(tc.options)
 			if tc.importer != nil {
-				w.WithCustomImporter(tc.importer)
+				options = append(options, WithImporter(tc.importer))
 			}
+			r := NewResourceWithIdentity(&identityTestResource{}, "test", options...)
 
-			resp := importTestState(t, &w, tc.id)
+			resp := importTestState(t, &r.WithIdentity, tc.id)
 
 			var gotErrors []string
 			for _, d := range resp.Diagnostics.Errors() {
@@ -180,43 +189,194 @@ func TestWithIdentity_ImportState(t *testing.T) {
 func TestWithIdentity_NilCustomImporter(t *testing.T) {
 	t.Parallel()
 
-	var w WithIdentity
-	w.AddOptions(WithIdentityAttribute("id", "", IdentityTypeNameString, true))
-	w.WithCustomImporter(nil)
+	r := NewResourceWithIdentity(&identityTestResource{}, "test", WithIdentityAttribute("id", "", IdentityTypeNameString, true))
+	r.WithCustomImporter(nil)
 
-	resp := importTestState(t, &w, "abc")
+	resp := importTestState(t, &r.WithIdentity, "abc")
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("ImportState: %v", resp.Diagnostics)
 	}
 	checkTestState(t, resp.State, map[string]attr.Value{"id": types.StringValue("abc")})
 }
 
-func TestWithIdentity_AddOptions(t *testing.T) {
+func TestWithIdentity_ImportStateByIdentity(t *testing.T) {
 	t.Parallel()
 
-	var w WithIdentity
-	w.AddOptions()
-	if len(w.identity) != 0 {
-		t.Errorf("identity without options = %v, want none", w.identity)
+	tests := map[string]struct {
+		// identity holds the attributes of the import block. Nil means there's no identity.
+		identity   map[string]any
+		want       map[string]attr.Value
+		wantErrors int
+	}{
+		"copies every attribute to state": {
+			identity: map[string]any{"id": "abc", "project_ref": "ref", "count64": int64(4)},
+			want: map[string]attr.Value{
+				"id": types.StringValue("abc"), "project_ref": types.StringValue("ref"), "count64": types.Int64Value(4),
+			},
+		},
+		"leaves out an optional attribute that isn't set": {
+			identity: map[string]any{"id": "abc", "project_ref": "ref"},
+			want:     map[string]attr.Value{"id": types.StringValue("abc"), "project_ref": types.StringValue("ref")},
+		},
+		"fails when a required attribute isn't set": {
+			identity:   map[string]any{"id": "abc"},
+			want:       map[string]attr.Value{"id": types.StringValue("abc")},
+			wantErrors: 1,
+		},
+		"reports every empty required attribute": {
+			identity:   map[string]any{"id": "", "project_ref": ""},
+			wantErrors: 2,
+		},
+		"fails when the identity is null": {
+			identity:   map[string]any{},
+			wantErrors: 1,
+		},
+		"fails without an identity": {
+			wantErrors: 1,
+		},
 	}
 
-	// A later call adds to the attributes and keeps their order.
-	w.AddOptions(WithIdentityAttribute("id", "", IdentityTypeNameString, true))
-	w.AddOptions(WithIdentityAttribute("count", "Number of keys.", IdentityTypeNameInt64, false))
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			importer := &fakeImporter{}
+			r := newIdentityTestResource(WithImporter(importer))
+			req := resource.ImportStateRequest{}
+			if tc.identity != nil {
+				req.Identity = nullTestIdentity(t, r)
+				for name, value := range tc.identity {
+					if diags := req.Identity.SetAttribute(t.Context(), path.Root(name), value); diags.HasError() {
+						t.Fatalf("building identity: %v", diags)
+					}
+				}
+			}
+			resp := &resource.ImportStateResponse{State: nullTestState(t)}
+			r.ImportState(t.Context(), req, resp)
+
+			if got := resp.Diagnostics.ErrorsCount(); got != tc.wantErrors {
+				t.Errorf("ImportState returned %d errors, want %d: %v", got, tc.wantErrors, resp.Diagnostics)
+			}
+			if len(importer.ids) != 0 {
+				t.Errorf("importer called with %q, want no call", importer.ids)
+			}
+			checkTestState(t, resp.State, tc.want)
+		})
+	}
+}
+
+func TestWithIdentity_SetIdentity(t *testing.T) {
+	t.Parallel()
+
+	r := newIdentityTestResource()
+	state := nullTestState(t)
+	for name, value := range map[string]any{"id": "abc", "project_ref": "ref", "count64": int64(4), "enabled": true} {
+		if diags := state.SetAttribute(t.Context(), path.Root(name), value); diags.HasError() {
+			t.Fatalf("building state: %v", diags)
+		}
+	}
+
+	identity := nullTestIdentity(t, r)
+	if diags := r.SetIdentity(t.Context(), state, identity); diags.HasError() {
+		t.Fatalf("SetIdentity: %v", diags)
+	}
+	for name, want := range map[string]attr.Value{
+		"id": types.StringValue("abc"), "project_ref": types.StringValue("ref"), "count64": types.Int64Value(4),
+	} {
+		var got attr.Value
+		if diags := identity.GetAttribute(t.Context(), path.Root(name), &got); diags.HasError() {
+			t.Fatalf("reading %s: %v", name, diags)
+		}
+		if !got.Equal(want) {
+			t.Errorf("identity %s = %s, want %s", name, got, want)
+		}
+	}
+
+	if diags := r.SetIdentity(t.Context(), state, nil); diags.HasError() {
+		t.Errorf("SetIdentity without an identity: %v", diags)
+	}
+}
+
+func TestWithIdentity_SetIdentityNotInState(t *testing.T) {
+	t.Parallel()
+
+	r := NewResourceWithIdentity(&identityTestResource{}, "test", WithIdentityAttribute("missing", "", IdentityTypeNameString, true))
+	if diags := r.SetIdentity(t.Context(), nullTestState(t), nullTestIdentity(t, r)); !diags.HasError() {
+		t.Error("SetIdentity with an attribute that isn't in the state returned no error")
+	}
+}
+
+func TestNewResourceWithIdentity(t *testing.T) {
+	t.Parallel()
+
+	in := &identityTestResource{}
+	r := NewResourceWithIdentity(in, "test",
+		WithIdentityAttribute("id", "", IdentityTypeNameString, true),
+		WithIdentityAttribute("count", "Number of keys.", IdentityTypeNameInt64, false),
+	)
+	if r != in {
+		t.Error("NewResourceWithIdentity returned another resource, want the one passed in")
+	}
+
+	resp := &resource.MetadataResponse{}
+	r.Metadata(t.Context(), resource.MetadataRequest{ProviderTypeName: "supabase"}, resp)
+	if resp.TypeName != "supabase_test" {
+		t.Errorf("type name = %q, want %q", resp.TypeName, "supabase_test")
+	}
+
 	want := []identity{
 		{name: "id", typeName: IdentityTypeNameString, requiredForImport: true},
 		{name: "count", description: "Number of keys.", typeName: IdentityTypeNameInt64, requiredForImport: false},
 	}
-	if !slices.Equal(w.identity, want) {
-		t.Errorf("identity = %v, want %v", w.identity, want)
+	if !slices.Equal(r.identity, want) {
+		t.Errorf("identity = %v, want %v", r.identity, want)
+	}
+}
+
+func TestNewResourceWithIdentity_NoOptions(t *testing.T) {
+	t.Parallel()
+
+	r := NewResourceWithIdentity(&identityTestResource{}, "test")
+	if len(r.identity) != 0 {
+		t.Errorf("identity without options = %v, want none", r.identity)
+	}
+	if r.importer != nil {
+		t.Errorf("importer without options = %v, want none", r.importer)
+	}
+}
+
+// The provider configures the client after the constructor has run, so the importer has to see it then.
+func TestWithClientImporter_ClientSetLater(t *testing.T) {
+	t.Parallel()
+
+	importer := &fakeImporter{}
+	var getClient client.ClientFunc
+	r := NewResourceWithIdentity(&identityTestResource{}, "test", WithClientImporter(func(c client.ClientFunc) CustomImporter {
+		getClient = c
+		return importer
+	}))
+	if r.importer != importer {
+		t.Errorf("importer = %v, want the one newImporter returned", r.importer)
+	}
+	if got := getClient(); got != nil {
+		t.Errorf("client before Configure = %v, want nil", got)
+	}
+
+	want := &api.ClientWithResponses{}
+	resp := &resource.ConfigureResponse{}
+	r.Configure(t.Context(), resource.ConfigureRequest{ProviderData: want}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Configure: %v", resp.Diagnostics)
+	}
+	if got := getClient(); got != want {
+		t.Errorf("client after Configure = %p, want %p", got, want)
 	}
 }
 
 func TestWithIdentity_IdentitySchema(t *testing.T) {
 	t.Parallel()
 
-	var w WithIdentity
-	w.AddOptions(
+	r := NewResourceWithIdentity(&identityTestResource{}, "test",
 		WithIdentityAttribute("string", "A string.", IdentityTypeNameString, true),
 		WithIdentityAttribute("int32", "An int32.", IdentityTypeNameInt32, true),
 		WithIdentityAttribute("int64", "An int64.", IdentityTypeNameInt64, false),
@@ -225,7 +385,7 @@ func TestWithIdentity_IdentitySchema(t *testing.T) {
 	)
 
 	resp := &resource.IdentitySchemaResponse{}
-	w.IdentitySchema(t.Context(), resource.IdentitySchemaRequest{}, resp)
+	r.IdentitySchema(t.Context(), resource.IdentitySchemaRequest{}, resp)
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("IdentitySchema: %v", resp.Diagnostics)
 	}
@@ -256,14 +416,35 @@ func identityTestSchema() schema.Schema {
 	}}
 }
 
+func newIdentityTestResource(options ...Option) *identityTestResource {
+	return NewResourceWithIdentity(&identityTestResource{}, "test", append([]Option{
+		WithIdentityAttribute("id", "", IdentityTypeNameString, true),
+		WithIdentityAttribute("project_ref", "", IdentityTypeNameString, true),
+		WithIdentityAttribute("count64", "", IdentityTypeNameInt64, false),
+	}, options...)...)
+}
+
+func nullTestState(t *testing.T) tfsdk.State {
+	t.Helper()
+	s := identityTestSchema()
+	return tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(t.Context()), nil)}
+}
+
+// nullTestIdentity returns an identity without values, as the framework passes to a resource that has none yet.
+func nullTestIdentity(t *testing.T, r *identityTestResource) *tfsdk.ResourceIdentity {
+	t.Helper()
+	resp := &resource.IdentitySchemaResponse{}
+	r.IdentitySchema(t.Context(), resource.IdentitySchemaRequest{}, resp)
+	return &tfsdk.ResourceIdentity{
+		Schema: resp.IdentitySchema,
+		Raw:    tftypes.NewValue(resp.IdentitySchema.Type().TerraformType(t.Context()), nil),
+	}
+}
+
 // importTestState calls ImportState with an empty state, as Terraform does.
 func importTestState(t *testing.T, w *WithIdentity, id string) *resource.ImportStateResponse {
 	t.Helper()
-	s := identityTestSchema()
-	resp := &resource.ImportStateResponse{State: tfsdk.State{
-		Schema: s,
-		Raw:    tftypes.NewValue(s.Type().TerraformType(t.Context()), nil),
-	}}
+	resp := &resource.ImportStateResponse{State: nullTestState(t)}
 	w.ImportState(t.Context(), resource.ImportStateRequest{ID: id}, resp)
 	return resp
 }
