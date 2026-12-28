@@ -108,28 +108,34 @@ func testAccSettingsProjectVariables(projectRef string, settings map[string]map[
 func testAccSettingsVariables(settings map[string]map[string]any) config.Variables {
 	vars := config.Variables{}
 	for name, values := range settings {
-		obj := map[string]config.Variable{}
-		for k, v := range values {
-			switch v := v.(type) {
-			case string:
-				obj[k] = config.StringVariable(v)
-			case int:
-				obj[k] = config.IntegerVariable(v)
-			case bool:
-				obj[k] = config.BoolVariable(v)
-			case []string:
-				elems := make([]config.Variable, len(v))
-				for i, s := range v {
-					elems[i] = config.StringVariable(s)
-				}
-				obj[k] = config.ListVariable(elems...)
-			default:
-				panic(fmt.Sprintf("unsupported settings variable type %T", v))
-			}
-		}
-		vars[name] = config.ObjectVariable(obj)
+		vars[name] = testAccSettingsObjectVariable(values)
 	}
 	return vars
+}
+
+func testAccSettingsObjectVariable(values map[string]any) config.Variable {
+	obj := map[string]config.Variable{}
+	for k, v := range values {
+		switch v := v.(type) {
+		case string:
+			obj[k] = config.StringVariable(v)
+		case int:
+			obj[k] = config.IntegerVariable(v)
+		case bool:
+			obj[k] = config.BoolVariable(v)
+		case []string:
+			elems := make([]config.Variable, len(v))
+			for i, s := range v {
+				elems[i] = config.StringVariable(s)
+			}
+			obj[k] = config.ListVariable(elems...)
+		case map[string]any:
+			obj[k] = testAccSettingsObjectVariable(v)
+		default:
+			panic(fmt.Sprintf("unsupported settings variable type %T", v))
+		}
+	}
+	return config.ObjectVariable(obj)
 }
 
 func testAccSettingsImportStateID(projectResource string) resource.ImportStateIdFunc {
@@ -359,7 +365,11 @@ func testAccSettingsResourceUpdate(t *testing.T, projectRef string) {
 	updatedAPI := map[string]any{"db_schema": "public", "max_rows": 500}
 	updatedAuth := map[string]any{"site_url": "http://localhost:4000", "mailer_otp_exp": 1800}
 	updatedDatabase := map[string]any{"statement_timeout": "20s"}
-	updatedStorage := map[string]any{"fileSizeLimit": 41943040}
+	// purgeCache is on by default, so turning it off shows that the setting reaches the API.
+	updatedStorage := map[string]any{
+		"fileSizeLimit": 41943040,
+		"features":      map[string]any{"purgeCache": map[string]any{"enabled": false}},
+	}
 
 	update := func(settings map[string]map[string]any, checks ...statecheck.StateCheck) resource.TestStep {
 		return resource.TestStep{
@@ -895,6 +905,9 @@ func TestParseConfigNestedOmitempty(t *testing.T) {
 			ImageTransformation struct {
 				Enabled bool `json:"enabled"`
 			} `json:"imageTransformation"`
+			PurgeCache struct {
+				Enabled bool `json:"enabled"`
+			} `json:"purgeCache"`
 			S3Protocol struct {
 				Enabled bool `json:"enabled"`
 			} `json:"s3Protocol"`
