@@ -63,7 +63,8 @@ API_SPEC_V1 ?= $(SUPABASE_API_URL)/api/v1-yaml
 
 .PHONY: update-api-spec
 update-api-spec: ## Refresh the Management API OpenAPI snapshot and regenerate the API client (internal/gen/api)
-	curl -fsSL "$(API_SPEC_V1)" -o internal/openapi/v1-openapi.yaml
+	curl -fsSL "$(API_SPEC_V1)" -o internal/openapi/v1-openapi.yaml.tmp || { rm -f internal/openapi/v1-openapi.yaml.tmp; exit 1; }
+	mv internal/openapi/v1-openapi.yaml.tmp internal/openapi/v1-openapi.yaml
 	go generate ./internal/openapi/...
 
 .PHONY: changelog
