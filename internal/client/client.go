@@ -26,3 +26,5 @@ func ExtractClient(providerData any, diagnostics *diag.Diagnostics) (*api.Client
 
 	return client, true
 }
+
+type ClientFunc func() *api.ClientWithResponses

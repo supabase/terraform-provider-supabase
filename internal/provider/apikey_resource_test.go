@@ -16,9 +16,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -27,6 +30,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
+	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 	"github.com/oapi-codegen/nullable"
 	"github.com/supabase/cli/pkg/api"
 
@@ -550,6 +554,93 @@ func TestReadApiKeyDatabase(t *testing.T) {
 	}
 }
 
+func TestApiKeyResourceRead_identity(t *testing.T) {
+	t.Parallel()
+
+	reply := api.ApiKeyResponse{
+		Id:   nullable.NewNullableWithValue(testApiKeyUUID),
+		Name: "web_key",
+		Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypePublishable),
+	}
+	tests := map[string]struct {
+		id          string
+		requests    []apiKeyRequest
+		wantRemoved bool
+		wantError   bool
+	}{
+		"saved for a key that exists": {
+			id:       testApiKeyUUID,
+			requests: []apiKeyRequest{{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: reply}},
+		},
+		// The identity has to match the ID in state, or the next refresh reports that it changed.
+		"saved as the API returns the ID": {
+			id:       strings.ToUpper(testApiKeyUUID),
+			requests: []apiKeyRequest{{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusOK, reply: reply}},
+		},
+		// Terraform rejects a read without an identity, even if it removes the resource.
+		"saved for a key that's gone": {
+			id:          testApiKeyUUID,
+			requests:    []apiKeyRequest{{method: http.MethodGet, path: apiKeyApiPath, status: http.StatusNotFound}},
+			wantRemoved: true,
+		},
+		"fails for an ID that isn't a UUID": {
+			id:        "mykey",
+			wantError: true,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r := NewApiKeyResource()
+			withConfigure, ok := r.(fwresource.ResourceWithConfigure)
+			if !ok {
+				t.Fatal("NewApiKeyResource must return a resource with Configure")
+			}
+			configureResp := &fwresource.ConfigureResponse{}
+			withConfigure.Configure(t.Context(), fwresource.ConfigureRequest{ProviderData: newApiKeyTestClient(t, tt.requests)}, configureResp)
+			if configureResp.Diagnostics.HasError() {
+				t.Fatalf("Configure: %v", configureResp.Diagnostics)
+			}
+			withIdentity, ok := r.(fwresource.ResourceWithIdentity)
+			if !ok {
+				t.Fatal("NewApiKeyResource must return a resource with an identity")
+			}
+
+			s := testResourceSchema(t, r)
+			state := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{"project_ref": testProjectRef, "id": tt.id})}
+			identityResp := &fwresource.IdentitySchemaResponse{}
+			withIdentity.IdentitySchema(t.Context(), fwresource.IdentitySchemaRequest{}, identityResp)
+			// State from before the resource had an identity has none.
+			resp := &fwresource.ReadResponse{State: state, Identity: &tfsdk.ResourceIdentity{
+				Schema: identityResp.IdentitySchema,
+				Raw:    tftypes.NewValue(identityResp.IdentitySchema.Type().TerraformType(t.Context()), nil),
+			}}
+			r.Read(t.Context(), fwresource.ReadRequest{State: state}, resp)
+
+			if resp.Diagnostics.HasError() != tt.wantError {
+				t.Fatalf("Read diagnostics = %v, want error: %t", resp.Diagnostics, tt.wantError)
+			}
+			if tt.wantError {
+				return
+			}
+			if got := resp.State.Raw.IsNull(); got != tt.wantRemoved {
+				t.Errorf("resource removed = %t, want %t", got, tt.wantRemoved)
+			}
+			for name, want := range map[string]string{"project_ref": testProjectRef, "id": testApiKeyUUID} {
+				var got types.String
+				if diags := resp.Identity.GetAttribute(t.Context(), path.Root(name), &got); diags.HasError() {
+					t.Fatalf("reading identity: %v", diags)
+				}
+				if got.ValueString() != want {
+					t.Errorf("identity %s = %s, want %q", name, got, want)
+				}
+			}
+		})
+	}
+}
+
 // newApiKeyTestClient returns a client for a test server that expects exactly the given requests, in order.
 // It fails the test on any other request, a body that differs, or a request that never arrives.
 func newApiKeyTestClient(t *testing.T, requests []apiKeyRequest) *api.ClientWithResponses {
@@ -683,6 +774,104 @@ func TestAccApiKeyResource_basic(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 				ImportStateIdFunc: testAccApiKeyImportStateID(projectRef, resourceName),
+			},
+		},
+	})
+}
+
+func TestAccApiKeyResource_identity(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	t.Parallel()
+	resourceName := "supabase_apikey.test"
+	projectRef := testAccSharedProject(t, organizationID)
+	keyName := testAccApiKeyName("test_identity")
+	variables := testAccApiKeySharedVariables(projectRef, keyName, nil)
+
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			// Import blocks support identity since Terraform 1.12.
+			tfversion.SkipBelow(tfversion.Version1_12_0),
+		},
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+		Steps: []resource.TestStep{
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: variables,
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectIdentity(resourceName, map[string]knownvalue.Check{
+						"id":          knownvalue.NotNull(),
+						"project_ref": knownvalue.StringExact(projectRef),
+					}),
+					statecheck.ExpectIdentityValueMatchesState(resourceName, tfjsonpath.New("id")),
+				},
+			},
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/ApiKey/shared_project/"),
+				ConfigVariables: variables,
+				ResourceName:    resourceName,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithResourceIdentity,
+			},
+		},
+	})
+}
+
+// A key created by a release without resource identity gets one when the provider is upgraded, without any changes.
+func TestAccApiKeyResource_upgradeToIdentity(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	t.Parallel()
+	resourceName := "supabase_apikey.test"
+	projectRef := testAccSharedProject(t, organizationID)
+	// Steps with ExternalProviders can't use ConfigDirectory, so the configuration is inline.
+	configuration := fmt.Sprintf(`
+resource "supabase_apikey" "test" {
+  project_ref = %q
+  name        = %q
+}
+`, projectRef, testAccApiKeyName("test_upgrade"))
+	sameID := statecheck.CompareValue(compare.ValuesSame())
+
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			// Terraform stores resource identity since 1.12.
+			tfversion.SkipBelow(tfversion.Version1_12_0),
+		},
+		Steps: []resource.TestStep{
+			{
+				// The latest release before supabase_apikey had an identity. Update the pin only if a newer release
+				// still lacks it.
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"supabase": {Source: "supabase/supabase", VersionConstraint: "1.13.0"},
+				},
+				Config: configuration,
+				ConfigStateChecks: []statecheck.StateCheck{
+					sameID.AddStateValue(resourceName, tfjsonpath.New("id")),
+				},
+			},
+			{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+				Config:                   configuration,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					sameID.AddStateValue(resourceName, tfjsonpath.New("id")),
+					statecheck.ExpectIdentity(resourceName, map[string]knownvalue.Check{
+						"id":          knownvalue.NotNull(),
+						"project_ref": knownvalue.StringExact(projectRef),
+					}),
+					statecheck.ExpectIdentityValueMatchesState(resourceName, tfjsonpath.New("id")),
+				},
 			},
 		},
 	})
