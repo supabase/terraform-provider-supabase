@@ -1,0 +1,5 @@
+kind: NOTES
+body: 'The provider now uses a Management API client generated in this repository from the API''s OpenAPI document, instead of the client from the Supabase CLI. Importing `supabase_settings` can now include `db_pool_max_idletime` and `db_pool_max_lifetime` in `api`, and `security_update_password_require_current_password` in `auth`, when the project has them set'
+time: 2026-12-29T12:00:00-05:00
+custom:
+    PR: "573"
