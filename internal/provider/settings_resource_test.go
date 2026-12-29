@@ -2,6 +2,8 @@ package provider
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,10 +92,21 @@ func checkJSONSubset(raw string, expected map[string]any) error {
 }
 
 func testAccSettingsLiveVariables(organizationID, projectName string, settings map[string]map[string]any) config.Variables {
-	vars := config.Variables{
-		"organization_id": config.StringVariable(organizationID),
-		"project_name":    config.StringVariable(projectName),
-	}
+	vars := testAccSettingsVariables(settings)
+	vars["organization_id"] = config.StringVariable(organizationID)
+	vars["project_name"] = config.StringVariable(projectName)
+	return vars
+}
+
+// testAccSettingsProjectVariables are the variables of the existing_project fixture.
+func testAccSettingsProjectVariables(projectRef string, settings map[string]map[string]any) config.Variables {
+	vars := testAccSettingsVariables(settings)
+	vars["project_ref"] = config.StringVariable(projectRef)
+	return vars
+}
+
+func testAccSettingsVariables(settings map[string]map[string]any) config.Variables {
+	vars := config.Variables{}
 	for name, values := range settings {
 		obj := map[string]config.Variable{}
 		for k, v := range values {
@@ -128,13 +142,14 @@ func testAccSettingsImportStateID(projectResource string) resource.ImportStateId
 	}
 }
 
-// TestAccSettingsResource_live runs the live settings tests. Each one creates its own project,
-// because settings are project-wide.
+// TestAccSettingsResource_live runs the live settings tests. basic creates its own project, because it deletes it.
+// The others share one project that only they use, because settings are project-wide. A setting one of them leaves
+// behind is seen by the next, so a test that needs default settings must create its own project.
 //
-// The tests run one at a time, as subtests, because they behaved inconsistently when they ran
-// in parallel with each other. The parent test calls t.Parallel(), so the sequence takes one
-// parallel slot and runs alongside the other resources' tests rather than before them, as
-// top-level serial tests would. Add new live settings tests here.
+// The tests run one at a time, as subtests, because they share that project and behaved inconsistently when they ran
+// in parallel with each other. The parent test calls t.Parallel(), so the sequence takes one parallel slot and runs
+// alongside the other resources' tests rather than before them, as top-level serial tests would. Add new live
+// settings tests here.
 //
 // To run one case, name the subtest: -run 'TestAccSettingsResource_live/ssl'. The old top-level names,
 // such as TestAccSettingsResource_ssl, no longer match any test.
@@ -143,21 +158,55 @@ func TestAccSettingsResource_live(t *testing.T) {
 	if organizationID == "" {
 		t.Skip("Organization ID not set")
 	}
+	// The shared project is created outside resource.Test, so skip without TF_ACC the way resource.Test does.
+	if os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skipf("Acceptance tests skipped unless env '%s' set", resource.EnvTfAcc)
+	}
 	t.Parallel()
 
+	t.Run("basic", func(t *testing.T) { testAccSettingsResourceBasic(t, organizationID) })
+
+	project := testAccSettingsProject(t, organizationID)
 	for _, tc := range []struct {
 		name string
 		test func(*testing.T, string)
 	}{
-		{"basic", testAccSettingsResourceBasic},
 		{"update", testAccSettingsResourceUpdate},
-		{"smtpPass", testAccSettingsResourceSmtpPass},
+		{"keptValues", testAccSettingsResourceKeptValues},
 		{"apple", testAccSettingsResourceApple},
 		{"database", testAccSettingsResourceDatabase},
-		{"ssl", testAccSettingsResourceSsl},
 		{"network", testAccSettingsResourceNetwork},
+		// Last, because it reboots the database the others share.
+		{"ssl", testAccSettingsResourceSsl},
 	} {
-		t.Run(tc.name, func(t *testing.T) { tc.test(t, organizationID) })
+		t.Run(tc.name, func(t *testing.T) { tc.test(t, project(t)) })
+	}
+}
+
+// testAccSettingsProject returns a function that gives the settings subtests their shared project. The first call
+// creates it, so running only basic creates none, and it is deleted when parent finishes.
+func testAccSettingsProject(parent *testing.T, organizationID string) func(*testing.T) string {
+	var once sync.Once
+	var ref string
+	var err error
+	return func(t *testing.T) string {
+		t.Helper()
+		once.Do(func() {
+			ref, err = createSharedProject(parent.Context(), organizationID)
+			// A project that never became healthy still has to be deleted.
+			if ref == "" {
+				return
+			}
+			parent.Cleanup(func() {
+				if err := deleteTestProject(ref); err != nil {
+					parent.Errorf("deleting the settings project %s: %v. Run make sweep to delete it.", ref, err)
+				}
+			})
+		})
+		if err != nil {
+			t.Fatalf("creating the settings project: %v", err)
+		}
+		return ref
 	}
 }
 
@@ -299,9 +348,8 @@ func testAccDeleteProject(t *testing.T, projectRef string) {
 	t.Fatalf("project %s was not fully deleted %s after the delete request, last check got %s", projectRef, timeout, last)
 }
 
-func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
+func testAccSettingsResourceUpdate(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
-	projectName := acctest.RandomName()
 
 	api := map[string]any{"db_schema": "public,storage", "max_rows": 1000}
 	auth := map[string]any{"site_url": "http://localhost:3000", "mailer_otp_exp": 3600}
@@ -315,8 +363,8 @@ func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
 
 	update := func(settings map[string]map[string]any, checks ...statecheck.StateCheck) resource.TestStep {
 		return resource.TestStep{
-			ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-			ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, settings),
+			ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+			ConfigVariables: testAccSettingsProjectVariables(projectRef, settings),
 			ConfigPlanChecks: resource.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
@@ -331,8 +379,8 @@ func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// Create
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{
 					"api": api, "auth": auth, "database": database, "storage": storage,
 				}),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -370,36 +418,102 @@ func testAccSettingsResourceUpdate(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceSmtpPass(t *testing.T, organizationID string) {
+// hashedAuthSecrets are the auth secrets the API returns as hashes, apart from smtp_pass and the hook secrets.
+var hashedAuthSecrets = []string{
+	"external_apple_secret",
+	"external_azure_secret",
+	"external_bitbucket_secret",
+	"external_discord_secret",
+	"external_facebook_secret",
+	"external_figma_secret",
+	"external_github_secret",
+	"external_gitlab_secret",
+	"external_google_secret",
+	"external_kakao_secret",
+	"external_keycloak_secret",
+	"external_linkedin_oidc_secret",
+	"external_notion_secret",
+	"external_slack_secret",
+	"external_slack_oidc_secret",
+	"external_spotify_secret",
+	"external_twitch_secret",
+	"external_twitter_secret",
+	"external_workos_secret",
+	"external_x_secret",
+	"external_zoom_secret",
+	"security_captcha_secret",
+	"nimbus_oauth_client_secret",
+	"sms_messagebird_access_key",
+	"sms_textlocal_api_key",
+	"sms_twilio_auth_token",
+	"sms_twilio_verify_auth_token",
+	"sms_vonage_api_key",
+	"sms_vonage_api_secret",
+}
+
+// hookAuthSecrets are the auth hook secrets, which the API accepts only in the Standard Webhooks format.
+var hookAuthSecrets = []string{
+	"hook_after_user_created_secrets",
+	"hook_before_user_created_secrets",
+	"hook_custom_access_token_secrets",
+	"hook_mfa_verification_attempt_secrets",
+	"hook_password_verification_attempt_secrets",
+	"hook_send_email_secrets",
+	"hook_send_sms_secrets",
+}
+
+// testAccSettingsResourceKeptValues covers auth values the API returns differently from how they were sent, where state
+// must keep the configured value.
+func testAccSettingsResourceKeptValues(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
-	vars := testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{
-		"auth": {
-			"smtp_admin_email": "admin@example.com",
-			"smtp_host":        "smtp.example.com",
-			"smtp_port":        "587",
-			"smtp_user":        "smtp-user",
-			"smtp_pass":        "secret_password_123",
-			"smtp_sender_name": "Test",
-		},
-	})
+	auth := map[string]any{
+		"smtp_admin_email": "admin@example.com",
+		"smtp_host":        "smtp.example.com",
+		"smtp_port":        "587",
+		"smtp_user":        "smtp-user",
+		"smtp_pass":        "secret_password_123",
+		"smtp_sender_name": "Test",
+		// The API removes all whitespace from the list.
+		"uri_allow_list": "https://a.example.com, https://b.example.com,\n\thttps://c.example.com\n",
+		// The API trims URLs and client IDs.
+		"site_url":                  "https://example.com\n",
+		"saml_external_url":         " https://saml.example.com ",
+		"external_github_client_id": "github-client\n",
+		"external_keycloak_url":     " https://keycloak.example.com ",
+		"hook_send_email_uri":       "https://hooks.example.com/email\n",
+		// The API adds the additional client IDs to the client ID.
+		"external_google_client_id":             "one.apps",
+		"external_google_additional_client_ids": "two.apps, three.apps",
+		// The API normalizes these lists and names.
+		"sessions_tags":            "a,b,",
+		"webauthn_rp_display_name": " Example ",
+		"webauthn_rp_id":           " Example.com ",
+		"webauthn_rp_origins":      "https://Example.com:443/, https://b.example.com",
+	}
+	// Each secret gets its own value, so one copied into the wrong field shows up too.
+	for _, field := range hashedAuthSecrets {
+		auth[field] = field + "_value"
+	}
+	for i, field := range hookAuthSecrets {
+		key := fmt.Sprintf("test-only-hook-secret-%07d", i)
+		auth[field] = "v1,whsec_" + base64.StdEncoding.EncodeToString([]byte(key))
+	}
+	vars := testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"auth": auth})
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
-			// The API returns smtp_pass as a hash; state must keep the configured plaintext.
+			// The API returns secrets as hashes and rewrites some values; state must keep what was configured.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("auth"), jsonSubsetCheck{map[string]any{
-						"smtp_host": "smtp.example.com",
-						"smtp_pass": "secret_password_123",
-					}}),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("auth"), jsonSubsetCheck{auth}),
 				},
 			},
-			// A refresh must not show drift from the hashed value.
+			// A refresh must not show drift from either.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: vars,
 				PlanOnly:        true,
 			},
@@ -407,23 +521,31 @@ func testAccSettingsResourceSmtpPass(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceApple(t *testing.T, organizationID string) {
+func testAccSettingsResourceApple(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
 	auth := map[string]any{
 		"site_url":                             "http://localhost:3000",
 		"external_apple_enabled":               true,
 		"external_apple_client_id":             "com.example.service",
-		"external_apple_additional_client_ids": "com.example.ios,com.example.macos",
+		"external_apple_additional_client_ids": "com.example.ios, com.example.macos",
 		"external_apple_email_optional":        false,
 	}
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
 		Steps: []resource.TestStep{
+			// An empty value is saved, and the API keeps returning it after later updates.
+			{
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"auth": {
+					"external_apple_client_id":             "com.example.service",
+					"external_apple_additional_client_ids": "",
+				}}),
+			},
 			// The API merges additional client ids into client_id; state must keep them separate.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{"auth": auth}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"auth": auth}),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("auth"), jsonSubsetCheck{auth}),
 				},
@@ -432,7 +554,7 @@ func testAccSettingsResourceApple(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceDatabase(t *testing.T, organizationID string) {
+func testAccSettingsResourceDatabase(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
 	database := map[string]any{
 		"log_connections":    true,
@@ -445,8 +567,8 @@ func testAccSettingsResourceDatabase(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// Every configured parameter is sent to the API and read back
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, acctest.RandomName(), map[string]map[string]any{"database": database}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"database": database}),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("database"), jsonSubsetCheck{database}),
 				},
@@ -455,11 +577,10 @@ func testAccSettingsResourceDatabase(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
+func testAccSettingsResourceSsl(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
-	projectName := acctest.RandomName()
 	withSSL := func(enabled bool) config.Variables {
-		vars := testAccSettingsLiveVariables(organizationID, projectName, nil)
+		vars := testAccSettingsProjectVariables(projectRef, nil)
 		vars["ssl_enforcement"] = config.BoolVariable(enabled)
 		return vars
 	}
@@ -469,7 +590,7 @@ func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// Enable (reboots the database, so the provider waits for services to recover)
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: withSSL(true),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
@@ -482,13 +603,13 @@ func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
 			},
 			// A plan-only refresh must stay empty
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: withSSL(true),
 				PlanOnly:        true,
 			},
 			// Disable
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
 				ConfigVariables: withSSL(false),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{
@@ -503,9 +624,8 @@ func testAccSettingsResourceSsl(t *testing.T, organizationID string) {
 	})
 }
 
-func testAccSettingsResourceNetwork(t *testing.T, organizationID string) {
+func testAccSettingsResourceNetwork(t *testing.T, projectRef string) {
 	resourceName := "supabase_settings.test"
-	projectName := acctest.RandomName()
 	empty := map[string]any{"restrictions": []string{}}
 	mixed := map[string]any{"restrictions": []string{"2001:db8::/48", "203.0.113.1/32"}}
 
@@ -514,28 +634,28 @@ func testAccSettingsResourceNetwork(t *testing.T, organizationID string) {
 		Steps: []resource.TestStep{
 			// Empty restrictions must stay [] rather than drifting to null.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": empty}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"network": empty}),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("network"), knownvalue.StringExact(`{"restrictions":[]}`)),
 				},
 			},
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": empty}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"network": empty}),
 				PlanOnly:        true,
 			},
 			// IPv6 before IPv4 must preserve the configured order across refreshes.
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": mixed}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"network": mixed}),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("network"), knownvalue.StringExact(`{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`)),
 				},
 			},
 			{
-				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/basic/"),
-				ConfigVariables: testAccSettingsLiveVariables(organizationID, projectName, map[string]map[string]any{"network": mixed}),
+				ConfigDirectory: config.StaticDirectory("test-fixtures/Settings/existing_project/"),
+				ConfigVariables: testAccSettingsProjectVariables(projectRef, map[string]map[string]any{"network": mixed}),
 				PlanOnly:        true,
 			},
 		},
@@ -2286,4 +2406,177 @@ func newTestSettingsResource(t *testing.T, client *api.ClientWithResponses) *set
 	}
 	r.SetClient(client)
 	return r
+}
+
+func TestSettingsResource_RewrittenAuthValues(t *testing.T) {
+	t.Parallel()
+
+	type values = map[string]any
+	type testCase struct {
+		configured values
+		returned   values
+		// want is nil when state must keep the configured values.
+		want values
+	}
+	testCases := map[string]testCase{
+		"uri_allow_list whitespace": {
+			configured: values{"uri_allow_list": "https://a.example.com,\n https://b.example.com"},
+			returned:   values{"uri_allow_list": "https://a.example.com,https://b.example.com"},
+		},
+		"byte order mark": {
+			configured: values{"site_url": "\ufeffhttps://example.com", "uri_allow_list": "\ufeffhttps://a.example.com"},
+			returned:   values{"site_url": "https://example.com", "uri_allow_list": "https://a.example.com"},
+		},
+		"sessions_tags": {
+			configured: values{"sessions_tags": "a,b,"},
+			returned:   values{"sessions_tags": "a, b"},
+		},
+		"webauthn names": {
+			configured: values{"webauthn_rp_display_name": " Example ", "webauthn_rp_id": " Example.com "},
+			returned:   values{"webauthn_rp_display_name": "Example", "webauthn_rp_id": "example.com"},
+		},
+		"webauthn web origins": {
+			configured: values{"webauthn_rp_origins": "https://Example.com:443/, http://LocalHost:80, https://b.example.com:8443,"},
+			returned:   values{"webauthn_rp_origins": "https://example.com,http://localhost,https://b.example.com:8443"},
+		},
+		"webauthn app origin": {
+			configured: values{"webauthn_rp_origins": " android:apk-key-hash:AbC "},
+			returned:   values{"webauthn_rp_origins": "android:apk-key-hash:AbC"},
+		},
+		"field the API does not trim": {
+			configured: values{"nimbus_oauth_client_id": "nimbus "},
+			returned:   values{"nimbus_oauth_client_id": "nimbus"},
+			want:       values{"nimbus_oauth_client_id": "nimbus"},
+		},
+		"changed outside Terraform": {
+			configured: values{"site_url": "https://example.com\n", "sessions_tags": "a,b", "webauthn_rp_origins": "https://a.example.com/"},
+			returned:   values{"site_url": "https://other.example.com", "sessions_tags": "a", "webauthn_rp_origins": "https://b.example.com"},
+			want:       values{"site_url": "https://other.example.com", "sessions_tags": "a", "webauthn_rp_origins": "https://b.example.com"},
+		},
+	}
+	for _, key := range []string{
+		"site_url", "saml_external_url",
+		"external_azure_url", "external_gitlab_url", "external_keycloak_url", "external_workos_url",
+		"external_github_client_id", "external_linkedin_oidc_client_id", "external_slack_oidc_client_id",
+		"hook_after_user_created_uri", "hook_before_user_created_uri", "hook_custom_access_token_uri",
+		"hook_mfa_verification_attempt_uri", "hook_password_verification_attempt_uri", "hook_send_email_uri", "hook_send_sms_uri",
+	} {
+		testCases["trimmed "+key] = testCase{
+			configured: values{key: " https://example.com/x\n"},
+			returned:   values{key: "https://example.com/x"},
+		}
+	}
+	for _, provider := range []string{"apple", "google"} {
+		id, additional := "external_"+provider+"_client_id", "external_"+provider+"_additional_client_ids"
+		testCases[provider+" additional IDs joined"] = testCase{
+			configured: values{id: " one", additional: "two, three"},
+			returned:   values{id: "one,two,three", additional: nil},
+		}
+		testCases[provider+" additional IDs joined after an empty value was saved"] = testCase{
+			configured: values{id: "one", additional: "two"},
+			returned:   values{id: "one,two", additional: ""},
+		}
+		testCases[provider+" additional IDs joined with an older value still saved"] = testCase{
+			configured: values{id: "one", additional: "two"},
+			returned:   values{id: "one,two", additional: "old"},
+		}
+		testCases[provider+" additional IDs with only separators"] = testCase{
+			configured: values{id: "one", additional: ","},
+			returned:   values{id: "one", additional: ""},
+		}
+		testCases[provider+" blank additional IDs with a null client ID"] = testCase{
+			configured: values{id: nil, additional: " "},
+			returned:   values{id: "", additional: nil},
+		}
+		testCases[provider+" additional IDs with a null client ID"] = testCase{
+			configured: values{id: nil, additional: "two"},
+			returned:   values{id: "two", additional: nil},
+		}
+		testCases[provider+" additional IDs only"] = testCase{
+			configured: values{additional: "two"},
+			returned:   values{id: "two", additional: nil},
+		}
+		testCases[provider+" additional ID removed outside Terraform"] = testCase{
+			configured: values{id: "one", additional: "two,three"},
+			returned:   values{id: "one,two", additional: nil},
+			want:       values{id: "one,two", additional: ""},
+		}
+		testCases[provider+" all additional IDs removed outside Terraform"] = testCase{
+			configured: values{id: "one", additional: "two"},
+			returned:   values{id: "one", additional: nil},
+			want:       values{id: "one", additional: ""},
+		}
+	}
+
+	operations := map[string]struct {
+		method string
+		run    func(context.Context, *SettingsResourceModel, *api.ClientWithResponses) diag.Diagnostics
+	}{
+		"read":   {http.MethodGet, readAuthConfig},
+		"update": {http.MethodPatch, updateAuthConfig},
+	}
+
+	for name, tc := range testCases {
+		for operation, op := range operations {
+			t.Run(name+" on "+operation, func(t *testing.T) {
+				t.Parallel()
+				// The response needs smtp_admin_email: without it the conversion fails and yields an empty body.
+				response := values{"smtp_admin_email": nil}
+				maps.Copy(response, tc.returned)
+				body, err := json.Marshal(response)
+				if err != nil {
+					t.Fatal(err)
+				}
+				configured, err := json.Marshal(tc.configured)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var requests atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requests.Add(1)
+					if r.Method != op.method || r.URL.Path != authConfigApiPath {
+						t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					}
+					// Update must send the values as configured: the rewrites are the API's to make.
+					if r.Method == http.MethodPatch {
+						var sent values
+						if err := json.NewDecoder(r.Body).Decode(&sent); err != nil || !maps.Equal(sent, tc.configured) {
+							t.Errorf("request body = %v (error %v), want %v", sent, err, tc.configured)
+						}
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write(body)
+				}))
+				t.Cleanup(server.Close)
+				client, err := api.NewClientWithResponses(server.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				model := SettingsResourceModel{
+					Id:         types.StringValue(testProjectRef),
+					ProjectRef: types.StringValue(testProjectRef),
+					Auth:       jsontypes.NewNormalizedValue(string(configured)),
+				}
+				if diags := op.run(t.Context(), &model, client); diags.HasError() {
+					t.Fatalf("unexpected error: %v", diags)
+				}
+
+				if n := requests.Load(); n != 1 {
+					t.Fatalf("requests = %d, want 1", n)
+				}
+
+				var got values
+				if err := json.Unmarshal([]byte(model.Auth.ValueString()), &got); err != nil {
+					t.Fatal(err)
+				}
+				want := tc.want
+				if want == nil {
+					want = tc.configured
+				}
+				if !maps.Equal(got, want) {
+					t.Errorf("auth = %v, want %v", got, want)
+				}
+			})
+		}
+	}
 }

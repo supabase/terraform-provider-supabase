@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_branch: Update a branch in place after `terraform untaint` when its create failed or timed out, instead of replacing it and deleting its database'
+time: 2026-12-23T11:36:25-05:00
+custom:
+    PR: "553"
