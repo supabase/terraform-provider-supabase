@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -389,9 +391,9 @@ func matchBundlePattern(pattern, name []string) bool {
 }
 
 type bundleImportMapConfig struct {
-	Imports   map[string]string            `json:"imports"`
-	Scopes    map[string]map[string]string `json:"scopes"`
-	ImportMap string                       `json:"importMap"`
+	Imports   jsonObjectEntries[string]                    `json:"imports"`
+	Scopes    jsonObjectEntries[jsonObjectEntries[string]] `json:"scopes"`
+	ImportMap string                                       `json:"importMap"`
 }
 
 // Reads the imports and scopes of a deno.json, deno.jsonc or import map file.
@@ -401,8 +403,44 @@ func parseBundleImportMap(content []byte) (bundleImportMapConfig, error) {
 	return config, err
 }
 
-// An import map using the WHATWG import maps standard (used by Deno). Keys are bare specifiers, URLs such as
-// npm:x, or paths relative to the import map. Scopes apply their own imports to the files under their path.
+// A JSON object's entries in the order they're written.
+type jsonObjectEntries[V any] []jsonObjectEntry[V]
+
+type jsonObjectEntry[V any] struct {
+	key   string
+	value V
+}
+
+func (entries *jsonObjectEntries[V]) UnmarshalJSON(data []byte) error {
+	if string(bytes.TrimSpace(data)) == "null" {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil {
+		return err
+	} else if token != json.Delim('{') {
+		return errors.New("expected an object")
+	}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return errors.New("expected a key")
+		}
+		var value V
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		*entries = append(*entries, jsonObjectEntry[V]{key: key, value: value})
+	}
+	_, err := decoder.Token()
+	return err
+}
+
+// An import map using the WHATWG import maps standard (used by Deno).
 type bundleImportMap struct {
 	dir     string
 	imports map[string]string
@@ -415,14 +453,17 @@ type bundleImportMapScope struct {
 	imports map[string]string
 }
 
+// Normalizes the keys and scopes. When two resolve to the same location, the later one should be chosen.
 func newBundleImportMap(dir string, config bundleImportMapConfig) *bundleImportMap {
 	importMap := &bundleImportMap{dir: dir, imports: normalizeImportMapKeys(dir, config.Imports)}
-	for scope, imports := range config.Scopes {
-		prefix, ok := normalizeImportMapKey(dir, scope)
-		if !ok {
-			continue
+	scopes := map[string]map[string]string{}
+	for _, scope := range config.Scopes {
+		if prefix, ok := normalizeScopePrefix(dir, scope.key); ok {
+			scopes[prefix] = normalizeImportMapKeys(dir, scope.value)
 		}
-		importMap.scopes = append(importMap.scopes, bundleImportMapScope{prefix: prefix, imports: normalizeImportMapKeys(dir, imports)})
+	}
+	for prefix, imports := range scopes {
+		importMap.scopes = append(importMap.scopes, bundleImportMapScope{prefix: prefix, imports: imports})
 	}
 	slices.SortFunc(importMap.scopes, func(a, b bundleImportMapScope) int {
 		return strings.Compare(b.prefix, a.prefix)
@@ -430,26 +471,47 @@ func newBundleImportMap(dir string, config bundleImportMapConfig) *bundleImportM
 	return importMap
 }
 
-func normalizeImportMapKeys(dir string, imports map[string]string) map[string]string {
+func normalizeImportMapKeys(dir string, imports jsonObjectEntries[string]) map[string]string {
 	normalized := make(map[string]string, len(imports))
-	for key, value := range imports {
-		if key, ok := normalizeImportMapKey(dir, key); ok {
-			normalized[key] = value
+	for _, entry := range imports {
+		if key, ok := normalizeImportMapKey(dir, entry.key); ok {
+			normalized[key] = entry.value
 		}
 	}
 	return normalized
 }
 
-// Resolves the location of a relative path. Paths outside source_dir are dropped.
+// Resolves a key that is a relative path. Other keys, including "." and "..", stay as written.
 func normalizeImportMapKey(dir, key string) (string, bool) {
-	if !isRelativeSpecifier(key) && key != "." && key != ".." {
+	if !isRelativeSpecifier(key) {
 		return key, true
 	}
-	joined := path.Join(dir, key)
+	return resolveImportMapPath(dir, key)
+}
+
+// Resolves a scope, which is always a path relative to the import map.
+func normalizeScopePrefix(dir, scope string) (string, bool) {
+	if scope == "" || isAbsoluteSpecifier(scope) || hasURLScheme(scope) {
+		return "", false
+	}
+	return resolveImportMapPath(dir, scope)
+}
+
+// Returns the location of a path relative to the import map, or false when it's outside source_dir.
+func resolveImportMapPath(dir, relative string) (string, bool) {
+	joined := path.Join(dir, relative)
 	if joined == ".." || strings.HasPrefix(joined, "../") {
 		return "", false
 	}
-	return bundleFileLocation(joined, strings.HasSuffix(key, "/")), true
+	last := path.Base(relative)
+	isDir := strings.HasSuffix(relative, "/") || last == "." || last == ".."
+	return bundleFileLocation(joined, isDir), true
+}
+
+var urlSchemePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+
+func hasURLScheme(specifier string) bool {
+	return urlSchemePattern.MatchString(specifier)
 }
 
 // Returns a file's location matching the import map standard.

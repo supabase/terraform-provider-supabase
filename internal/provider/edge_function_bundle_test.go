@@ -148,33 +148,44 @@ func TestJsoncToJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseBundleImportMap: %v", err)
 	}
-	want := map[string]string{"@shared/": "../_shared/", "url": "https://example.com/a//b", "esc": `a"/*b*/`}
-	for key, value := range want {
-		if config.Imports[key] != value {
-			t.Errorf("imports[%q] = %q, want %q", key, config.Imports[key], value)
-		}
+	want := jsonObjectEntries[string]{{"@shared/", "../_shared/"}, {"url", "https://example.com/a//b"}, {"esc", `a"/*b*/`}}
+	if !slices.Equal(config.Imports, want) {
+		t.Errorf("imports = %q, want %q", config.Imports, want)
 	}
+}
+
+// Parses an import map in hello/.
+func testImportMap(t *testing.T, content string) *bundleImportMap {
+	t.Helper()
+	config, err := parseBundleImportMap([]byte(content))
+	if err != nil {
+		t.Fatalf("parseBundleImportMap: %v", err)
+	}
+	return newBundleImportMap("hello", config)
 }
 
 func TestBundleImportMapLookup(t *testing.T) {
 	t.Parallel()
 
 	// The import map is hello/deno.json. Files import from hello/index.ts by default.
-	importMap := newBundleImportMap("hello", bundleImportMapConfig{
-		Imports: map[string]string{
-			"stripe":       "npm:stripe@22",
-			"@shared/":     "../_shared/",
+	importMap := testImportMap(t, `{
+		"imports": {
+			"stripe": "npm:stripe@22",
+			"@shared/": "../_shared/",
 			"@shared/api/": "../_api/",
-			"./old.ts":     "./new.ts",
-			"./legacy/":    "./modern/",
-			"../../x.ts":   "./never.ts",
+			"./old.ts": "./new.ts",
+			"./legacy/": "./modern/",
+			"../../x.ts": "./never.ts",
+			".": "./dot.ts"
 		},
-		Scopes: map[string]map[string]string{
-			"./":        {"alias": "./scoped.ts"},
-			"./admin/":  {"alias": "./admin-scoped.ts"},
+		"scopes": {
+			"./": {"alias": "./scoped.ts"},
+			"admin/": {"alias": "./admin-scoped.ts"},
 			"../other/": {"alias": "./other-scoped.ts"},
-		},
-	})
+			"lib": {"alias": "./not-a-directory.ts"},
+			"https://example.com/": {"alias": "./never.ts"}
+		}
+	}`)
 	for name, tc := range map[string]struct {
 		from, specifier, want string
 	}{
@@ -185,9 +196,11 @@ func TestBundleImportMapLookup(t *testing.T) {
 		"relative key from another directory":   {from: "hello/lib/a.ts", specifier: "../old.ts", want: "./new.ts"},
 		"relative prefix key":                   {specifier: "./legacy/a.ts", want: "./modern/a.ts"},
 		"scope":                                 {specifier: "alias", want: "./scoped.ts"},
-		"the most specific scope":               {from: "hello/admin/page.ts", specifier: "alias", want: "./admin-scoped.ts"},
+		"the most specific scope, without ./":   {from: "hello/admin/page.ts", specifier: "alias", want: "./admin-scoped.ts"},
 		"a scope's own path covers its files":   {from: "other/index.ts", specifier: "alias", want: "./other-scoped.ts"},
 		"top-level imports apply inside scopes": {from: "hello/admin/page.ts", specifier: "stripe", want: "npm:stripe@22"},
+		"a scope without a slash is one path":   {from: "hello/lib/a.ts", specifier: "alias", want: "./scoped.ts"},
+		"a bare . key":                          {specifier: ".", want: "./dot.ts"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -212,6 +225,23 @@ func TestBundleImportMapLookup(t *testing.T) {
 	}
 	if _, ok := (*bundleImportMap)(nil).lookup("hello/index.ts", "hono"); ok {
 		t.Errorf("a missing import map found a specifier")
+	}
+}
+
+func TestBundleImportMapLookup_Collisions(t *testing.T) {
+	t.Parallel()
+
+	// Keys and scopes that resolve to the same location. The last should be chosen.
+	for range 20 {
+		importMap := testImportMap(t, `{
+			"imports": {"./old.ts": "./first.ts", "./lib/../old.ts": "./second.ts"},
+			"scopes": {"./": {"alias": "./first.ts"}, ".": {"alias": "./second.ts"}}
+		}`)
+		for specifier, want := range map[string]string{"./old.ts": "./second.ts", "alias": "./second.ts"} {
+			if got, _ := importMap.lookup("hello/index.ts", specifier); got != want {
+				t.Fatalf("lookup(%q) = %q, want %q", specifier, got, want)
+			}
+		}
 	}
 }
 
