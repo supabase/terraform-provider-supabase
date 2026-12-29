@@ -178,7 +178,8 @@ func TestBundleImportMapLookup(t *testing.T) {
 			"../../x.ts": "./never.ts",
 			".": "./dot.ts",
 			"./my%20dir/a.ts": "./escaped.ts",
-			"./admin/x/..": "https://example.com/module/"
+			"./admin/x/..": "https://example.com/module/",
+			"./old.ts?v=1": "./versioned.ts"
 		},
 		"scopes": {
 			"./": {"alias": "./scoped.ts"},
@@ -206,6 +207,7 @@ func TestBundleImportMapLookup(t *testing.T) {
 		"a key with an escape":                  {specifier: "./my%20dir/a.ts", want: "./escaped.ts"},
 		"a key with an escape, unescaped":       {specifier: "./my dir/a.ts", want: "./escaped.ts"},
 		"a key ending in ..":                    {specifier: "./admin/x/..", want: "https://example.com/module/"},
+		"a key with a query":                    {specifier: "./old.ts?v=1", want: "./versioned.ts"},
 		"an escaped dot segment":                {specifier: "./lib/%2e%2e/old.ts", want: "./new.ts"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -224,6 +226,7 @@ func TestBundleImportMapLookup(t *testing.T) {
 		"a relative key from another place":  {from: "hello/lib/a.ts", specifier: "./old.ts"},
 		"a scope outside the importing file": {from: "_shared/a.ts", specifier: "alias"},
 		"a bare specifier named like a path": {from: "hello/index.ts", specifier: "hello/old.ts"},
+		"an escaped ? isn't a query":         {from: "hello/index.ts", specifier: "./old.ts%3Fv=1"},
 	} {
 		if got, ok := importMap.lookup(tc.from, tc.specifier); ok {
 			t.Errorf("%s: lookup(%q, %q) = %q, want no mapping", name, tc.from, tc.specifier, got)
@@ -420,6 +423,26 @@ func TestBuildEdgeFunctionBundle_ImportMapFiles(t *testing.T) {
 			t.Fatalf("buildEdgeFunctionBundle: %v", err)
 		}
 		want := []string{"hello/%zz.ts", "hello/c.ts", "hello/deno.json", "hello/index.ts", "hello/my dir/b.ts", "hello/replacement.ts"}
+		if !slices.Equal(bundle.Names(), want) {
+			t.Errorf("files = %q, want %q", bundle.Names(), want)
+		}
+	})
+
+	// "%" in a directory name is a literal character, and queries and fragments aren't part of the file name.
+	t.Run("percent signs in directory names, queries and fragments", func(t *testing.T) {
+		t.Parallel()
+		dir := writeTestFiles(t, t.TempDir(), map[string]string{
+			"hello/my%20dir/index.ts":  `import "./a.ts?v=1#x"; import "b";`,
+			"hello/my%20dir/a.ts":      `export {};`,
+			"hello/my dir/a.ts":        `export {};`,
+			"hello/my%20dir/deno.json": `{"imports": {"b": "./b.ts?v=1"}}`,
+			"hello/my%20dir/b.ts":      `export {};`,
+		})
+		bundle, err := buildEdgeFunctionBundle(dir, "hello/my%20dir/index.ts", nil)
+		if err != nil {
+			t.Fatalf("buildEdgeFunctionBundle: %v", err)
+		}
+		want := []string{"hello/my%20dir/a.ts", "hello/my%20dir/b.ts", "hello/my%20dir/deno.json", "hello/my%20dir/index.ts"}
 		if !slices.Equal(bundle.Names(), want) {
 			t.Errorf("files = %q, want %q", bundle.Names(), want)
 		}

@@ -242,7 +242,8 @@ func (b *bundleBuilder) resolve(from, specifier string) (string, error) {
 
 // Returns the bundle name of a relative URL from a directory in the bundle.
 func localBundleName(dir, relative string) (string, error) {
-	joined, _ := joinURLPath(dir, relative)
+	urlPath, _ := splitURLSuffix(relative)
+	joined, _ := joinURLPath(dir, urlPath)
 	name, err := bundleName(decodeURLPath(joined))
 	if err != nil {
 		return "", fmt.Errorf("%w: set source_dir to a directory that contains every file the function imports", err)
@@ -501,17 +502,26 @@ func normalizeScopePrefix(dir, scope string) (string, bool) {
 
 // Returns the location of a relative URL from a directory in the bundle, or false when it's outside source_dir.
 func importMapLocation(dir, relative string) (string, bool) {
-	joined, isDir := joinURLPath(dir, relative)
+	urlPath, suffix := splitURLSuffix(relative)
+	joined, isDir := joinURLPath(dir, urlPath)
 	if joined == ".." || strings.HasPrefix(joined, "../") {
 		return "", false
 	}
-	return bundleFileLocation(joined, isDir), true
+	return bundleFileLocation(joined, isDir) + encodeURLPath(suffix, false), true
 }
 
-// Joins a relative URL to a directory's path, both percent-encoded as in a URL, and reports whether the result is a
-// directory.
+// Splits a relative URL into its path and its query and fragment.
+func splitURLSuffix(relative string) (string, string) {
+	if i := strings.IndexAny(relative, "?#"); i >= 0 {
+		return relative[:i], relative[i:]
+	}
+	return relative, ""
+}
+
+// Joins a relative URL path to a directory in the bundle, percent-encoded as in a URL, and reports whether the result
+// is a directory.
 func joinURLPath(dir, relative string) (string, bool) {
-	segments := strings.Split(encodeURLPath(relative), "/")
+	segments := strings.Split(encodeURLPath(relative, false), "/")
 	for i, segment := range segments {
 		switch strings.ToLower(segment) {
 		case "%2e":
@@ -521,14 +531,14 @@ func joinURLPath(dir, relative string) (string, bool) {
 		}
 	}
 	last := segments[len(segments)-1]
-	return path.Join(encodeURLPath(dir), strings.Join(segments, "/")), last == "" || last == "." || last == ".."
+	return path.Join(encodeURLPath(dir, true), strings.Join(segments, "/")), last == "" || last == "." || last == ".."
 }
 
-// Percent-encodes the characters that a URL path doesn't allow. Existing escapes stay as written.
-func encodeURLPath(p string) string {
+// Percent-encodes the characters that a URL doesn't allow, and "%", "?" and "#" in file paths.
+func encodeURLPath(p string, isFilePath bool) string {
 	var encoded strings.Builder
 	for _, c := range []byte(p) {
-		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"#<>?`{}", c) >= 0 {
+		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"<>`{}", c) >= 0 || (isFilePath && strings.IndexByte("%?#", c) >= 0) {
 			fmt.Fprintf(&encoded, "%%%02X", c)
 		} else {
 			encoded.WriteByte(c)
@@ -587,7 +597,7 @@ func (m *bundleImportMap) lookup(from, specifier string) (string, bool) {
 		}
 		normalized = location
 	}
-	importer := bundleFileLocation(encodeURLPath(from), false)
+	importer := bundleFileLocation(encodeURLPath(from, true), false)
 	for _, scope := range m.scopes {
 		if importer == scope.prefix || (strings.HasSuffix(scope.prefix, "/") && strings.HasPrefix(importer, scope.prefix)) {
 			if mapped, ok := matchImportMapEntry(scope.imports, normalized); ok {
