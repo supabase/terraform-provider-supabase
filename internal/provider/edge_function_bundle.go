@@ -158,7 +158,7 @@ func (b *bundleBuilder) addImportMap(dir string) error {
 		if err != nil {
 			return fmt.Errorf("unable to parse %s: %w", b.localPath(name), err)
 		}
-		b.imports = &bundleImportMap{dir: dir, imports: config.Imports}
+		b.imports = newBundleImportMap(dir, config)
 		if config.ImportMap != "" {
 			if err := b.addSeparateImportMap(name, config.ImportMap); err != nil {
 				return err
@@ -189,7 +189,7 @@ func (b *bundleBuilder) addSeparateImportMap(configName, importMap string) error
 	if err != nil {
 		return fmt.Errorf("unable to parse %s: %w", b.localPath(name), err)
 	}
-	b.imports = &bundleImportMap{dir: path.Dir(name), imports: config.Imports}
+	b.imports = newBundleImportMap(path.Dir(name), config)
 	return nil
 }
 
@@ -216,27 +216,30 @@ func (b *bundleBuilder) addImports(name string) error {
 	return nil
 }
 
-// Returns the bundle name that a specifier imported from a file refers to, or "" when it isn't a local file,
-// such as an npm:, jsr: or https: import, which the platform resolves itself.
+// Returns the bundle name that a specifier imported from a file refers to, or "" when it isn't a local file
+// (such as an npm:, jsr: or https: import), which the platform resolves itself. The import map is checked first.
 func (b *bundleBuilder) resolve(from, specifier string) (string, error) {
-	base := path.Dir(from)
-	if !isRelativeSpecifier(specifier) {
-		mapped, ok := b.imports.lookup(specifier)
-		if !ok {
-			if isAbsoluteSpecifier(specifier) {
-				return "", errors.New("absolute paths aren't supported, import it with a relative path")
-			}
-			return "", nil
-		}
+	if mapped, ok := b.imports.lookup(from, specifier); ok {
 		if !isRelativeSpecifier(mapped) {
 			if isAbsoluteSpecifier(mapped) {
 				return "", fmt.Errorf("the import map maps it to %q: absolute paths aren't supported, use a path relative to the import map", mapped)
 			}
 			return "", nil
 		}
-		base, specifier = b.imports.dir, mapped
+		return localBundleName(b.imports.dir, mapped)
 	}
-	name, err := bundleName(path.Join(base, specifier))
+	if isRelativeSpecifier(specifier) {
+		return localBundleName(path.Dir(from), specifier)
+	}
+	if isAbsoluteSpecifier(specifier) {
+		return "", errors.New("absolute paths aren't supported, import it with a relative path")
+	}
+	return "", nil
+}
+
+// Returns the bundle name of a relative path from a directory in the bundle.
+func localBundleName(dir, relative string) (string, error) {
+	name, err := bundleName(path.Join(dir, relative))
 	if err != nil {
 		return "", fmt.Errorf("%w: set source_dir to a directory that contains every file the function imports", err)
 	}
@@ -386,33 +389,108 @@ func matchBundlePattern(pattern, name []string) bool {
 }
 
 type bundleImportMapConfig struct {
-	Imports   map[string]string `json:"imports"`
-	ImportMap string            `json:"importMap"`
+	Imports   map[string]string            `json:"imports"`
+	Scopes    map[string]map[string]string `json:"scopes"`
+	ImportMap string                       `json:"importMap"`
 }
 
-// Reads the imports of a deno.json, deno.jsonc or import map file.
+// Reads the imports and scopes of a deno.json, deno.jsonc or import map file.
 func parseBundleImportMap(content []byte) (bundleImportMapConfig, error) {
 	var config bundleImportMapConfig
 	err := json.Unmarshal(jsoncToJSON(content), &config)
 	return config, err
 }
 
-// Maps bare specifiers to the paths or URLs they stand for, relative to the import map's directory.
+// An import map using the WHATWG import maps standard (used by Deno). Keys are bare specifiers, URLs such as
+// npm:x, or paths relative to the import map. Scopes apply their own imports to the files under their path.
 type bundleImportMap struct {
 	dir     string
 	imports map[string]string
+	// Ordered from the most to the least specific path.
+	scopes []bundleImportMapScope
 }
 
-// Returns what a bare specifier maps to.
-func (m *bundleImportMap) lookup(specifier string) (string, bool) {
+type bundleImportMapScope struct {
+	prefix  string
+	imports map[string]string
+}
+
+func newBundleImportMap(dir string, config bundleImportMapConfig) *bundleImportMap {
+	importMap := &bundleImportMap{dir: dir, imports: normalizeImportMapKeys(dir, config.Imports)}
+	for scope, imports := range config.Scopes {
+		prefix, ok := normalizeImportMapKey(dir, scope)
+		if !ok {
+			continue
+		}
+		importMap.scopes = append(importMap.scopes, bundleImportMapScope{prefix: prefix, imports: normalizeImportMapKeys(dir, imports)})
+	}
+	slices.SortFunc(importMap.scopes, func(a, b bundleImportMapScope) int {
+		return strings.Compare(b.prefix, a.prefix)
+	})
+	return importMap
+}
+
+func normalizeImportMapKeys(dir string, imports map[string]string) map[string]string {
+	normalized := make(map[string]string, len(imports))
+	for key, value := range imports {
+		if key, ok := normalizeImportMapKey(dir, key); ok {
+			normalized[key] = value
+		}
+	}
+	return normalized
+}
+
+// Resolves the location of a relative path. Paths outside source_dir are dropped.
+func normalizeImportMapKey(dir, key string) (string, bool) {
+	if !isRelativeSpecifier(key) && key != "." && key != ".." {
+		return key, true
+	}
+	joined := path.Join(dir, key)
+	if joined == ".." || strings.HasPrefix(joined, "../") {
+		return "", false
+	}
+	return bundleFileLocation(joined, strings.HasSuffix(key, "/")), true
+}
+
+// Returns a file's location matching the import map standard.
+func bundleFileLocation(name string, isDir bool) string {
+	if name == "." {
+		name = ""
+	}
+	location := "file:///" + name
+	if isDir && !strings.HasSuffix(location, "/") {
+		location += "/"
+	}
+	return location
+}
+
+// Returns what a specifier imported from a file maps to.
+func (m *bundleImportMap) lookup(from, specifier string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	if mapped, ok := m.imports[specifier]; ok {
+	normalized := specifier
+	if isRelativeSpecifier(specifier) {
+		normalized = bundleFileLocation(path.Join(path.Dir(from), specifier), false)
+	}
+	importer := bundleFileLocation(from, false)
+	for _, scope := range m.scopes {
+		if importer == scope.prefix || (strings.HasSuffix(scope.prefix, "/") && strings.HasPrefix(importer, scope.prefix)) {
+			if mapped, ok := matchImportMapEntry(scope.imports, normalized); ok {
+				return mapped, true
+			}
+		}
+	}
+	return matchImportMapEntry(m.imports, normalized)
+}
+
+// Returns the value of the key that matches the specifier.
+func matchImportMapEntry(imports map[string]string, specifier string) (string, bool) {
+	if mapped, ok := imports[specifier]; ok {
 		return mapped, true
 	}
 	best := ""
-	for key := range m.imports {
+	for key := range imports {
 		if strings.HasSuffix(key, "/") && strings.HasPrefix(specifier, key) && len(key) > len(best) {
 			best = key
 		}
@@ -420,7 +498,7 @@ func (m *bundleImportMap) lookup(specifier string) (string, bool) {
 	if best == "" {
 		return "", false
 	}
-	return m.imports[best] + strings.TrimPrefix(specifier, best), true
+	return imports[best] + strings.TrimPrefix(specifier, best), true
 }
 
 // Removes the comments and trailing commas that deno.jsonc allows.

@@ -159,24 +159,58 @@ func TestJsoncToJSON(t *testing.T) {
 func TestBundleImportMapLookup(t *testing.T) {
 	t.Parallel()
 
-	importMap := &bundleImportMap{imports: map[string]string{
-		"stripe":       "npm:stripe@22",
-		"@shared/":     "../_shared/",
-		"@shared/api/": "../_api/",
-	}}
-	for specifier, want := range map[string]string{
-		"stripe":           "npm:stripe@22",
-		"@shared/cors.ts":  "../_shared/cors.ts",
-		"@shared/api/x.ts": "../_api/x.ts",
+	// The import map is hello/deno.json. Files import from hello/index.ts by default.
+	importMap := newBundleImportMap("hello", bundleImportMapConfig{
+		Imports: map[string]string{
+			"stripe":       "npm:stripe@22",
+			"@shared/":     "../_shared/",
+			"@shared/api/": "../_api/",
+			"./old.ts":     "./new.ts",
+			"./legacy/":    "./modern/",
+			"../../x.ts":   "./never.ts",
+		},
+		Scopes: map[string]map[string]string{
+			"./":        {"alias": "./scoped.ts"},
+			"./admin/":  {"alias": "./admin-scoped.ts"},
+			"../other/": {"alias": "./other-scoped.ts"},
+		},
+	})
+	for name, tc := range map[string]struct {
+		from, specifier, want string
+	}{
+		"bare":                                  {specifier: "stripe", want: "npm:stripe@22"},
+		"prefix":                                {specifier: "@shared/cors.ts", want: "../_shared/cors.ts"},
+		"longest prefix":                        {specifier: "@shared/api/x.ts", want: "../_api/x.ts"},
+		"relative key":                          {specifier: "./old.ts", want: "./new.ts"},
+		"relative key from another directory":   {from: "hello/lib/a.ts", specifier: "../old.ts", want: "./new.ts"},
+		"relative prefix key":                   {specifier: "./legacy/a.ts", want: "./modern/a.ts"},
+		"scope":                                 {specifier: "alias", want: "./scoped.ts"},
+		"the most specific scope":               {from: "hello/admin/page.ts", specifier: "alias", want: "./admin-scoped.ts"},
+		"a scope's own path covers its files":   {from: "other/index.ts", specifier: "alias", want: "./other-scoped.ts"},
+		"top-level imports apply inside scopes": {from: "hello/admin/page.ts", specifier: "stripe", want: "npm:stripe@22"},
 	} {
-		if got, ok := importMap.lookup(specifier); !ok || got != want {
-			t.Errorf("lookup(%q) = %q, %v, want %q", specifier, got, ok, want)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			from := tc.from
+			if from == "" {
+				from = "hello/index.ts"
+			}
+			if got, ok := importMap.lookup(from, tc.specifier); !ok || got != tc.want {
+				t.Errorf("lookup(%q, %q) = %q, %v, want %q", from, tc.specifier, got, ok, tc.want)
+			}
+		})
+	}
+	for name, tc := range map[string]struct{ from, specifier string }{
+		"unmapped":                           {from: "hello/index.ts", specifier: "hono"},
+		"a relative key from another place":  {from: "hello/lib/a.ts", specifier: "./old.ts"},
+		"a scope outside the importing file": {from: "_shared/a.ts", specifier: "alias"},
+		"a bare specifier named like a path": {from: "hello/index.ts", specifier: "hello/old.ts"},
+	} {
+		if got, ok := importMap.lookup(tc.from, tc.specifier); ok {
+			t.Errorf("%s: lookup(%q, %q) = %q, want no mapping", name, tc.from, tc.specifier, got)
 		}
 	}
-	if _, ok := importMap.lookup("hono"); ok {
-		t.Errorf("an unmapped specifier was found")
-	}
-	if _, ok := (*bundleImportMap)(nil).lookup("hono"); ok {
+	if _, ok := (*bundleImportMap)(nil).lookup("hello/index.ts", "hono"); ok {
 		t.Errorf("a missing import map found a specifier")
 	}
 }
@@ -296,6 +330,40 @@ func TestBuildEdgeFunctionBundle_ImportMapFiles(t *testing.T) {
 		}
 		if bundle.ImportMap != "hello/deno.jsonc" || !slices.Contains(bundle.Names(), "_shared/a.ts") {
 			t.Errorf("import map %q, files %q", bundle.ImportMap, bundle.Names())
+		}
+	})
+
+	// A relative key remaps a relative import.
+	t.Run("relative key", func(t *testing.T) {
+		t.Parallel()
+		dir := writeTestFiles(t, t.TempDir(), map[string]string{
+			"hello/index.ts":       `import "./original.ts";`,
+			"hello/deno.json":      `{"imports": {"./original.ts": "./replacement.ts"}}`,
+			"hello/original.ts":    `export {};`,
+			"hello/replacement.ts": `export {};`,
+		})
+		bundle, err := buildEdgeFunctionBundle(dir, "hello/index.ts", nil)
+		if err != nil {
+			t.Fatalf("buildEdgeFunctionBundle: %v", err)
+		}
+		if want := []string{"hello/deno.json", "hello/index.ts", "hello/replacement.ts"}; !slices.Equal(bundle.Names(), want) {
+			t.Errorf("files = %q, want %q", bundle.Names(), want)
+		}
+	})
+
+	t.Run("scopes", func(t *testing.T) {
+		t.Parallel()
+		dir := writeTestFiles(t, t.TempDir(), map[string]string{
+			"hello/index.ts":       `import "alias";`,
+			"hello/deno.json":      `{"scopes": {"./": {"alias": "./replacement.ts"}}}`,
+			"hello/replacement.ts": `export {};`,
+		})
+		bundle, err := buildEdgeFunctionBundle(dir, "hello/index.ts", nil)
+		if err != nil {
+			t.Fatalf("buildEdgeFunctionBundle: %v", err)
+		}
+		if want := []string{"hello/deno.json", "hello/index.ts", "hello/replacement.ts"}; !slices.Equal(bundle.Names(), want) {
+			t.Errorf("files = %q, want %q", bundle.Names(), want)
 		}
 	})
 
