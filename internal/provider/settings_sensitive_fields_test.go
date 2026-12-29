@@ -4,7 +4,8 @@ import (
 	"testing"
 
 	"github.com/oapi-codegen/nullable"
-	"github.com/supabase/cli/pkg/api"
+
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // TestCopySensitiveFields_PreservesWriteOnlySecrets checks that secrets the API

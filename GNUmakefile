@@ -44,7 +44,7 @@ lint: ## Run golangci-lint
 check: lint test generate ## Run everything to do before opening a pull request
 
 .PHONY: generate-docs
-generate-docs: ## Regenerate the docs in docs/
+generate-docs: ## Run go generate: the docs in docs/, the registry and the API client in internal/gen/api
 	@go generate ./...
 
 .PHONY: register
@@ -52,7 +52,20 @@ register: ## Regenerate the registry of resources, data sources, ephemeral resou
 	go generate -run registry .
 
 .PHONY: generate
-generate: generate-docs ## Regenerate the docs
+generate: generate-docs ## Regenerate the docs, the registry and the API client
+
+# Where update-api-spec downloads the Management API OpenAPI document from. Override
+# SUPABASE_API_URL for staging or a locally running API, or API_SPEC_V1 for a file on disk:
+#   make update-api-spec SUPABASE_API_URL=https://api.supabase.green
+#   make update-api-spec API_SPEC_V1=file:///path/to/v1.yaml
+SUPABASE_API_URL ?= https://api.supabase.com
+API_SPEC_V1 ?= $(SUPABASE_API_URL)/api/v1-yaml
+
+.PHONY: update-api-spec
+update-api-spec: ## Refresh the Management API OpenAPI snapshot and regenerate the API client (internal/gen/api)
+	curl -fsSL "$(API_SPEC_V1)" -o internal/openapi/v1-openapi.yaml.tmp || { rm -f internal/openapi/v1-openapi.yaml.tmp; exit 1; }
+	mv internal/openapi/v1-openapi.yaml.tmp internal/openapi/v1-openapi.yaml
+	go generate ./internal/openapi/...
 
 .PHONY: changelog
 changelog: ## Add a changelog entry for the current change (interactive)

@@ -14,8 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/supabase/cli/pkg/api"
-
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 	"github.com/supabase/terraform-provider-supabase/internal/testhttp"
 )
 

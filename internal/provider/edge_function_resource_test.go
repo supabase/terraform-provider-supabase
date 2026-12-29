@@ -30,10 +30,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
-	"github.com/supabase/cli/pkg/api"
 	"gopkg.in/h2non/gock.v1"
 
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 func mockMultipartBodyResponse(t *testing.T, projectRef, slug, entrypointPath string, files map[string]string) {
@@ -501,11 +501,11 @@ resource "supabase_edge_function" "fallback" {
 	gock.New(defaultApiEndpoint).
 		Post(deployFunctionApiPath).
 		Reply(http.StatusCreated).
-		JSON(api.DeployFunctionResponse{
+		JSON(api.DeployFunctionResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.DeployFunctionResponseStatusACTIVE,
+			Status:    api.DeployFunctionResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: &createdAt,
@@ -515,11 +515,11 @@ resource "supabase_edge_function" "fallback" {
 	gock.New(defaultApiEndpoint).
 		Get(fallbackFuncFunctionApiPath).
 		Reply(http.StatusOK).
-		JSON(api.FunctionSlugResponse{
+		JSON(api.FunctionSlugResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.FunctionSlugResponseStatusACTIVE,
+			Status:    api.FunctionSlugResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
@@ -529,11 +529,11 @@ resource "supabase_edge_function" "fallback" {
 	gock.New(defaultApiEndpoint).
 		Get(fallbackFuncFunctionApiPath).
 		Reply(http.StatusOK).
-		JSON(api.FunctionSlugResponse{
+		JSON(api.FunctionSlugResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.FunctionSlugResponseStatusACTIVE,
+			Status:    api.FunctionSlugResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
@@ -543,11 +543,11 @@ resource "supabase_edge_function" "fallback" {
 	gock.New(defaultApiEndpoint).
 		Get(fallbackFuncFunctionApiPath).
 		Reply(http.StatusOK).
-		JSON(api.FunctionSlugResponse{
+		JSON(api.FunctionSlugResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.FunctionSlugResponseStatusACTIVE,
+			Status:    api.FunctionSlugResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
@@ -562,11 +562,11 @@ resource "supabase_edge_function" "fallback" {
 	gock.New(defaultApiEndpoint).
 		Get(fallbackFuncFunctionApiPath).
 		Reply(http.StatusOK).
-		JSON(api.FunctionSlugResponse{
+		JSON(api.FunctionSlugResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.FunctionSlugResponseStatusACTIVE,
+			Status:    api.FunctionSlugResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
@@ -683,11 +683,11 @@ resource "supabase_edge_function" "dotdot" {
 	gock.New(defaultApiEndpoint).
 		Post(deployFunctionApiPath).
 		Reply(http.StatusCreated).
-		JSON(api.DeployFunctionResponse{
+		JSON(api.DeployFunctionResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.DeployFunctionResponseStatusACTIVE,
+			Status:    api.DeployFunctionResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: &createdAt,
@@ -697,11 +697,11 @@ resource "supabase_edge_function" "dotdot" {
 	gock.New(defaultApiEndpoint).
 		Get(dotDotEpFunctionApiPath).
 		Reply(http.StatusOK).
-		JSON(api.FunctionSlugResponse{
+		JSON(api.FunctionSlugResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.FunctionSlugResponseStatusACTIVE,
+			Status:    api.FunctionSlugResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
@@ -711,11 +711,11 @@ resource "supabase_edge_function" "dotdot" {
 	gock.New(defaultApiEndpoint).
 		Get(dotDotEpFunctionApiPath).
 		Reply(http.StatusOK).
-		JSON(api.FunctionSlugResponse{
+		JSON(api.FunctionSlugResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.FunctionSlugResponseStatusACTIVE,
+			Status:    api.FunctionSlugResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
@@ -725,11 +725,11 @@ resource "supabase_edge_function" "dotdot" {
 	gock.New(defaultApiEndpoint).
 		Get(dotDotEpFunctionApiPath).
 		Reply(http.StatusOK).
-		JSON(api.FunctionSlugResponse{
+		JSON(api.FunctionSlugResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.FunctionSlugResponseStatusACTIVE,
+			Status:    api.FunctionSlugResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,
@@ -743,11 +743,11 @@ resource "supabase_edge_function" "dotdot" {
 	gock.New(defaultApiEndpoint).
 		Get(dotDotEpFunctionApiPath).
 		Reply(http.StatusOK).
-		JSON(api.FunctionSlugResponse{
+		JSON(api.FunctionSlugResponseOutput{
 			Id:        testFunctionID,
 			Slug:      functionSlug,
 			Name:      functionSlug,
-			Status:    api.FunctionSlugResponseStatusACTIVE,
+			Status:    api.FunctionSlugResponseOutputStatusACTIVE,
 			VerifyJwt: &verifyJwt,
 			Version:   1,
 			CreatedAt: 1234567890,

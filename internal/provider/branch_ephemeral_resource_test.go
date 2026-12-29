@@ -19,10 +19,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 func TestAccBranchEphemeralResource_basic(t *testing.T) {
@@ -59,7 +59,7 @@ func TestAccBranchEphemeralResource_basic(t *testing.T) {
 					statecheck.ExpectKnownValue(testAccBranchEchoName, tfjsonpath.New("data").AtMapKey("password"), knownvalue.StringRegexp(regexp.MustCompile(`.+`))),
 					statecheck.ExpectKnownValue(testAccBranchEchoName, tfjsonpath.New("data").AtMapKey("jwt_secret"), knownvalue.StringRegexp(regexp.MustCompile(`.+`))),
 					statecheck.ExpectKnownValue(testAccBranchEchoName, tfjsonpath.New("data").AtMapKey("status"),
-						knownvalue.StringExact(string(api.BranchDetailResponseStatusACTIVEHEALTHY))),
+						knownvalue.StringExact(string(api.BranchDetailResponseOutputStatusACTIVEHEALTHY))),
 				},
 			},
 		},

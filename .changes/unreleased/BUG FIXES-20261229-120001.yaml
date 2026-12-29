@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Send `db_pool_max_idletime` and `db_pool_max_lifetime` in `api`, and `security_update_password_require_current_password` in `auth`, and detect changes made to them outside Terraform, except a reset to the API default (`null`)'
+time: 2026-12-29T12:00:01-05:00
+custom:
+    PR: "573"

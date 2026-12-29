@@ -6,6 +6,8 @@ Instructions for AI coding agents working in this repository. It collects what m
 
 - `internal/provider/`: all provider code, one file per resource, data source, ephemeral resource or function (`<name>_resource.go`, `<name>_data_source.go`, `<name>_ephemeral_resource.go`, `<name>_function.go`) with tests alongside (`<name>_resource_test.go`).
 - `internal/provider/provider.go`: provider config, the API client, and the provider entry point. `Resources()`, `DataSources()`, `EphemeralResources()` and `Functions()` return the generated `registry_gen.go` lists.
+- `internal/gen/api/`: GENERATED Management API client (`api.ClientWithResponses`, request and response types). Never edit by hand.
+- `internal/openapi/`: what `internal/gen/api` is generated from: the committed Management API OpenAPI snapshot (`v1-openapi.yaml`), the overlay that patches it, and the oapi-codegen configuration. `README.md` there explains how to refresh and regenerate.
 - `internal/provider/utils.go`: shared helpers (`NullableToString`, `parseProjectScopedImportID`).
 - `internal/errs/`: typed errors shared across resources (`NewNotFoundErr`, `NotFound`).
 - `internal/framework/`: embeddable structs. `ResourceWithConfigure` and `DataSourceWithConfigure` provide `Configure`, `Metadata`, `Client()`, `SetName()` and `SetClient()`. `WithTimeouts` holds a resource's default timeouts and provides `SetDefaultCreateTimeout()` (and the Read, Update and Delete variants), `TimeoutsBlock()` and `CreateTimeout()` (and the other getters).
@@ -38,7 +40,8 @@ Reference implementation: `internal/provider/third_party_auth_resource.go` and i
 | Register new constructors                 | `make register`                                                                   |
 | Lint                                      | `make lint`                                                                       |
 | Regenerate `docs/`                        | `make generate`                                                                   |
-| Find API client methods                   | `go doc github.com/supabase/cli/pkg/api ClientWithResponses \| grep -i <keyword>` |
+| Find API client methods                   | `go doc ./internal/gen/api ClientWithResponses \| grep -i <keyword>`              |
+| Refresh the API spec and regenerate client | `make update-api-spec` (only when the task is a refresh, see Workflow)            |
 
 - `make test` sets `TF_ACC=`, so it skips every test that runs through `resource.Test` or `resource.ParallelTest` (`TestAcc*`) and still prints `ok`. That includes the offline gock and example-plan `TestAcc*` tests. `make check` runs `make test`, so it does not run them either. If you run `go test` directly, set `TF_ACC=1` to include them.
 - `make testacc` sets `TF_ACC=1` and runs everything in `internal/provider`, with `-v`, `-parallel $(PARALLEL)` (default 8) and a 120 minute timeout. Without `ORGANIZATION_ID`, the live tests skip themselves and only the offline `TestAcc*` tests run. With it set, every live test runs.
@@ -57,7 +60,7 @@ When you change a resource, data source or shared helper, run the acceptance tes
 ## Workflow
 
 1. Read the relevant resource file, its test, and the reference implementation.
-2. Confirm every endpoint you need exists in `github.com/supabase/cli/pkg/api` (command above). If one is missing, STOP and report it. Do not hand-write HTTP calls and do not bump the client version.
+2. Confirm every endpoint and field you need exists in the generated client in `internal/gen/api` (command above). If one is missing, STOP and report it. Refreshing the OpenAPI snapshot is its own change (`make update-api-spec`, see `internal/openapi/README.md`), not part of a feature or fix. Do not hand-write HTTP calls, and do not edit `internal/gen/` or the snapshot by hand.
 3. Write or update a test that fails without your change. For bug fixes, reproduce the bug in a test first.
 4. Make the change.
 5. Run `make check` and fix every failure. Commit generated `docs/` changes.
@@ -66,7 +69,7 @@ When you change a resource, data source or shared helper, run the acceptance tes
 ## Scope
 
 - Change only what the task asks for. Unrelated refactors, renames, formatting sweeps and drive-by fixes get rejected in review. Mention them in your summary instead.
-- Do not touch `go.mod`/`go.sum` versions, `.github/`, `.goreleaser.yml`, `GNUmakefile` or release files unless the task is about them.
+- Do not touch `go.mod`/`go.sum` versions, `tools/go.mod`, `.github/`, `.goreleaser.yml`, `GNUmakefile`, `internal/openapi/`, `internal/gen/` or release files unless the task is about them.
 - Never edit `docs/resources/` or `docs/data-sources/` directly. Change the `MarkdownDescription` in Go, the example in `examples/`, or a template in `templates/`, then run `make generate`. Add a template only when a description, example and `import.sh` cannot express what's needed.
 
 ## Resource patterns

@@ -15,18 +15,18 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
-var terminalProjectStatuses = []api.V1ProjectWithDatabaseResponseStatus{
-	api.V1ProjectWithDatabaseResponseStatusGOINGDOWN,
-	api.V1ProjectWithDatabaseResponseStatusINITFAILED,
-	api.V1ProjectWithDatabaseResponseStatusREMOVED,
-	api.V1ProjectWithDatabaseResponseStatusINACTIVE,
-	api.V1ProjectWithDatabaseResponseStatusPAUSEFAILED,
-	api.V1ProjectWithDatabaseResponseStatusRESTOREFAILED,
+var terminalProjectStatuses = []api.V1ProjectWithDatabaseResponseOutputStatus{
+	api.V1ProjectWithDatabaseResponseOutputStatusGOINGDOWN,
+	api.V1ProjectWithDatabaseResponseOutputStatusINITFAILED,
+	api.V1ProjectWithDatabaseResponseOutputStatusREMOVED,
+	api.V1ProjectWithDatabaseResponseOutputStatusINACTIVE,
+	api.V1ProjectWithDatabaseResponseOutputStatusPAUSEFAILED,
+	api.V1ProjectWithDatabaseResponseOutputStatusRESTOREFAILED,
 }
 
 // ProjectActive waits for a project, or a branch identified by its project ref, to become ACTIVE_HEALTHY. It fails
@@ -70,14 +70,14 @@ func ProjectActive(ctx context.Context, projectRef string, client *api.ClientWit
 // BranchActive waits for a branch, identified by its id or project ref, to become ACTIVE_HEALTHY, and
 // returns the branch details from the last poll. Like ProjectActive, it fails fast on terminal states and
 // keeps polling on transient ones.
-func BranchActive(ctx context.Context, branchIDOrRef string, client *api.ClientWithResponses, timeout time.Duration) (*api.BranchDetailResponse, diag.Diagnostics) {
+func BranchActive(ctx context.Context, branchIDOrRef string, client *api.ClientWithResponses, timeout time.Duration) (*api.BranchDetailResponseOutput, diag.Diagnostics) {
 	result, diags := waitForActive(ctx, "Branch", branchIDOrRef, timeout, func() (any, string, error) {
 		return refreshBranchStatus(ctx, branchIDOrRef, client)
 	})
 	if diags.HasError() {
 		return nil, diags
 	}
-	branch, ok := result.(*api.BranchDetailResponse)
+	branch, ok := result.(*api.BranchDetailResponseOutput)
 	if !ok {
 		return nil, diag.Diagnostics{diag.NewErrorDiagnostic("Branch Not Ready", fmt.Sprintf("unexpected branch status result %T", result))}
 	}
@@ -90,17 +90,17 @@ func BranchActive(ctx context.Context, branchIDOrRef string, client *api.ClientW
 func waitForActive(ctx context.Context, kind, id string, timeout time.Duration, refresh retry.StateRefreshFunc) (any, diag.Diagnostics) {
 	stateConf := new(retry.StateChangeConf{
 		Pending: []string{
-			string(api.V1ProjectWithDatabaseResponseStatusACTIVEUNHEALTHY),
-			string(api.V1ProjectWithDatabaseResponseStatusRESTORING),
-			string(api.V1ProjectWithDatabaseResponseStatusCOMINGUP),
-			string(api.V1ProjectWithDatabaseResponseStatusUPGRADING),
-			string(api.V1ProjectWithDatabaseResponseStatusPAUSING),
-			string(api.V1ProjectWithDatabaseResponseStatusRESIZING),
-			string(api.V1ProjectWithDatabaseResponseStatusRESTARTING),
-			string(api.V1ProjectWithDatabaseResponseStatusUNKNOWN),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusACTIVEUNHEALTHY),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusRESTORING),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusCOMINGUP),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusUPGRADING),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusPAUSING),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusRESIZING),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusRESTARTING),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusUNKNOWN),
 		},
 		Target: []string{
-			string(api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY),
+			string(api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY),
 		},
 		Refresh: refresh,
 		Timeout: timeout,
@@ -138,7 +138,7 @@ func refreshBranchStatus(ctx context.Context, branchIDOrRef string, client *api.
 		"status":           status,
 	})
 
-	if slices.Contains(terminalProjectStatuses, api.V1ProjectWithDatabaseResponseStatus(status)) {
+	if slices.Contains(terminalProjectStatuses, api.V1ProjectWithDatabaseResponseOutputStatus(status)) {
 		return nil, "", fmt.Errorf("branch %s in terminal state: %s", branchIDOrRef, status)
 	}
 
@@ -200,10 +200,10 @@ func ServicesActive(ctx context.Context, projectRef string, client *api.ClientWi
 			var errs []error
 			for _, v := range *resp.JSON200 {
 				switch v.Status {
-				case api.UNHEALTHY:
+				case api.V1ServiceHealthResponseOutputStatusUNHEALTHY:
 					errs = append(errs, serviceHealthError(v.Name, v.Error))
 					pending = true
-				case api.COMINGUP:
+				case api.V1ServiceHealthResponseOutputStatusCOMINGUP:
 					pending = true
 				}
 			}
@@ -261,7 +261,7 @@ func ProjectAndServicesActive(ctx context.Context, projectRef string, client *ap
 
 // serviceHealthError describes an unhealthy service, using the message from the health endpoint's error JSON when
 // there is one.
-func serviceHealthError(service api.V1ServiceHealthResponseName, desc *string) error {
+func serviceHealthError(service api.V1ServiceHealthResponseOutputName, desc *string) error {
 	if desc == nil {
 		return fmt.Errorf("unhealthy service %s: unknown reason", service)
 	}

@@ -22,10 +22,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/oapi-codegen/nullable"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 	"github.com/supabase/terraform-provider-supabase/internal/jsonvalue"
 	"github.com/supabase/terraform-provider-supabase/internal/planmodifiers"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
@@ -406,7 +406,7 @@ func buildThirdPartyAuthCreateBody(data *ThirdPartyAuthResourceModel) (api.V1Cre
 }
 
 // setThirdPartyAuthState copies an API response into data.
-func setThirdPartyAuthState(ctx context.Context, data *ThirdPartyAuthResourceModel, tpa api.ThirdPartyAuth) error {
+func setThirdPartyAuthState(ctx context.Context, data *ThirdPartyAuthResourceModel, tpa api.ThirdPartyAuthOutput) error {
 	data.ID = types.StringValue(tpa.Id.String())
 	data.Type = types.StringValue(tpa.Type)
 	data.OIDCIssuerURL = NullableToString(tpa.OidcIssuerUrl)

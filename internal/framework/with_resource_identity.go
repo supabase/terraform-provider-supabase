@@ -11,9 +11,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/client"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // ResourceWithIdentity is embedded by resources that have an identity. Create them with NewResourceWithIdentity.

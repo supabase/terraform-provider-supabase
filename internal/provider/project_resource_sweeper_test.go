@@ -10,9 +10,9 @@ import (
 	"time"
 
 	sdkresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 const (
@@ -66,7 +66,7 @@ func sweepProjects(_ string) error {
 			continue
 		}
 		if !sweep {
-			if minAge > 0 && strings.HasPrefix(project.Name, prefix) && project.Status != api.V1ProjectWithDatabaseResponseStatusREMOVED {
+			if minAge > 0 && strings.HasPrefix(project.Name, prefix) && project.Status != api.V1ProjectWithDatabaseResponseOutputStatusREMOVED {
 				log.Printf("[INFO] Sweeping %s: keeping project %q (id: %s), created %s, newer than %s", projectSweeperName, project.Name, project.Ref, project.CreatedAt, minAge)
 			}
 			continue
@@ -92,9 +92,9 @@ func sweepProjects(_ string) error {
 // its name starts with prefix, it is not already removed, and it is at least minAge old. A zero
 // minAge disables the age check. When the age matters but created_at cannot be parsed, it returns
 // an error rather than guessing, so the project is never deleted.
-func shouldSweepProject(project api.V1ProjectWithDatabaseResponse, prefix string, minAge time.Duration, now time.Time) (bool, error) {
+func shouldSweepProject(project api.V1ProjectWithDatabaseResponseOutput, prefix string, minAge time.Duration, now time.Time) (bool, error) {
 	if !strings.HasPrefix(project.Name, prefix) ||
-		project.Status == api.V1ProjectWithDatabaseResponseStatusREMOVED {
+		project.Status == api.V1ProjectWithDatabaseResponseOutputStatusREMOVED {
 		return false, nil
 	}
 	if minAge <= 0 {
@@ -116,7 +116,7 @@ func TestShouldSweepProject(t *testing.T) {
 
 	tests := map[string]struct {
 		name      string
-		status    api.V1ProjectWithDatabaseResponseStatus
+		status    api.V1ProjectWithDatabaseResponseOutputStatus
 		createdAt string
 		prefix    string
 		minAge    time.Duration
@@ -154,7 +154,7 @@ func TestShouldSweepProject(t *testing.T) {
 			name: "acc-test-2-1-abc", createdAt: created(10 * time.Hour), prefix: "acc-test-1-1-",
 		},
 		"already removed": {
-			name: "acc-test-abc", status: api.V1ProjectWithDatabaseResponseStatusREMOVED, createdAt: created(10 * time.Hour), prefix: "acc-test-", minAge: 4 * time.Hour,
+			name: "acc-test-abc", status: api.V1ProjectWithDatabaseResponseOutputStatusREMOVED, createdAt: created(10 * time.Hour), prefix: "acc-test-", minAge: 4 * time.Hour,
 		},
 		"other name with an unparsable timestamp is not an error": {
 			name: "production", createdAt: "garbage", prefix: "acc-test-", minAge: 4 * time.Hour,
@@ -165,7 +165,7 @@ func TestShouldSweepProject(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			project := api.V1ProjectWithDatabaseResponse{Name: tt.name, Status: tt.status, CreatedAt: tt.createdAt}
+			project := api.V1ProjectWithDatabaseResponseOutput{Name: tt.name, Status: tt.status, CreatedAt: tt.createdAt}
 			got, err := shouldSweepProject(project, tt.prefix, tt.minAge, now)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("shouldSweepProject() error = %v, wantErr %t", err, tt.wantErr)

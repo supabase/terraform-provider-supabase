@@ -34,10 +34,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/oapi-codegen/nullable"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // The API derives the type from the configured URL. The live tests use Google's
@@ -748,7 +748,7 @@ func TestSetThirdPartyAuthState(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var data ThirdPartyAuthResourceModel
-			err := setThirdPartyAuthState(t.Context(), &data, api.ThirdPartyAuth{
+			err := setThirdPartyAuthState(t.Context(), &data, api.ThirdPartyAuthOutput{
 				Id:            uuid.MustParse(testThirdPartyAuthUUID),
 				Type:          thirdPartyAuthAPIType,
 				OidcIssuerUrl: nullable.NewNullableWithValue(testOIDCIssuerExample),

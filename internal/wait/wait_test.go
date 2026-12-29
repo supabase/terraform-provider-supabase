@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/supabase/cli/pkg/api"
 
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 	"github.com/supabase/terraform-provider-supabase/internal/testhttp"
 )
 
@@ -25,11 +25,11 @@ const (
 	postgrestApiPath = projectApiPath + "/postgrest"
 )
 
-func projectReply(status api.V1ProjectWithDatabaseResponseStatus) testhttp.Reply {
+func projectReply(status api.V1ProjectWithDatabaseResponseOutputStatus) testhttp.Reply {
 	return testhttp.Reply{Status: http.StatusOK, Body: fmt.Sprintf(`{"id":%q,"status":%q}`, testProjectRef, status)}
 }
 
-func branchReply(status api.BranchDetailResponseStatus) testhttp.Reply {
+func branchReply(status api.BranchDetailResponseOutputStatus) testhttp.Reply {
 	return testhttp.Reply{Status: http.StatusOK, Body: fmt.Sprintf(`{"ref":%q,"status":%q}`, testBranchRef, status)}
 }
 
@@ -66,32 +66,32 @@ func TestProjectActive(t *testing.T) {
 		"waits until the project is healthy": {
 			ref: testProjectRef,
 			project: []testhttp.Reply{
-				projectReply(api.V1ProjectWithDatabaseResponseStatusCOMINGUP),
-				projectReply(api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY),
+				projectReply(api.V1ProjectWithDatabaseResponseOutputStatusCOMINGUP),
+				projectReply(api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY),
 			},
 		},
 		"fails when the project is in a terminal state": {
 			ref:     testProjectRef,
-			project: []testhttp.Reply{projectReply(api.V1ProjectWithDatabaseResponseStatusINITFAILED)},
+			project: []testhttp.Reply{projectReply(api.V1ProjectWithDatabaseResponseOutputStatusINITFAILED)},
 			wantErr: "terminal state: INIT_FAILED",
 		},
 		"fails when the project is not healthy within the timeout": {
 			ref:     testProjectRef,
-			project: []testhttp.Reply{projectReply(api.V1ProjectWithDatabaseResponseStatusCOMINGUP)},
+			project: []testhttp.Reply{projectReply(api.V1ProjectWithDatabaseResponseOutputStatusCOMINGUP)},
 			wantErr: "timeout while waiting for state to become 'ACTIVE_HEALTHY'",
 		},
 		"waits for a branch ref on the branches endpoint": {
 			ref:     testBranchRef,
 			project: []testhttp.Reply{notFound},
 			branch: []testhttp.Reply{
-				branchReply(api.BranchDetailResponseStatusCOMINGUP),
-				branchReply(api.BranchDetailResponseStatusACTIVEHEALTHY),
+				branchReply(api.BranchDetailResponseOutputStatusCOMINGUP),
+				branchReply(api.BranchDetailResponseOutputStatusACTIVEHEALTHY),
 			},
 		},
 		"fails when the branch is in a terminal state": {
 			ref:     testBranchRef,
 			project: []testhttp.Reply{notFound},
-			branch:  []testhttp.Reply{branchReply(api.BranchDetailResponseStatusINITFAILED)},
+			branch:  []testhttp.Reply{branchReply(api.BranchDetailResponseOutputStatusINITFAILED)},
 			wantErr: "terminal state: INIT_FAILED",
 		},
 		"reports the project lookup failure for a ref neither endpoint knows": {
@@ -142,12 +142,12 @@ func TestBranchActive(t *testing.T) {
 	}{
 		"waits until the branch is healthy and returns it": {
 			branch: []testhttp.Reply{
-				branchReply(api.BranchDetailResponseStatusCOMINGUP),
-				branchReply(api.BranchDetailResponseStatusACTIVEHEALTHY),
+				branchReply(api.BranchDetailResponseOutputStatusCOMINGUP),
+				branchReply(api.BranchDetailResponseOutputStatusACTIVEHEALTHY),
 			},
 		},
 		"fails when the branch is in a terminal state": {
-			branch:  []testhttp.Reply{branchReply(api.BranchDetailResponseStatusINITFAILED)},
+			branch:  []testhttp.Reply{branchReply(api.BranchDetailResponseOutputStatusINITFAILED)},
 			wantErr: "terminal state: INIT_FAILED",
 		},
 		"fails when the branch does not exist": {
@@ -386,7 +386,7 @@ func TestProjectAndServicesActive_StopsWhenProjectFails(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			projectReply(api.V1ProjectWithDatabaseResponseStatusINITFAILED).Write(w)
+			projectReply(api.V1ProjectWithDatabaseResponseOutputStatusINITFAILED).Write(w)
 		})
 
 		services := []api.V1GetServicesHealthParamsServices{api.V1GetServicesHealthParamsServicesAuth}
@@ -410,9 +410,9 @@ func TestProjectAndServicesActive_SharesOneDeadline(t *testing.T) {
 		client := testhttp.NewClient(t, func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == projectApiPath:
-				status := api.V1ProjectWithDatabaseResponseStatusCOMINGUP
+				status := api.V1ProjectWithDatabaseResponseOutputStatusCOMINGUP
 				if time.Since(start) >= projectReadyAfter {
-					status = api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY
+					status = api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY
 				}
 				projectReply(status).Write(w)
 			case r.Method == http.MethodGet && r.URL.Path == healthApiPath:
@@ -448,7 +448,7 @@ func TestServiceHealthError(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if got := serviceHealthError(api.V1ServiceHealthResponseNameDb, tc.desc).Error(); got != tc.want {
+			if got := serviceHealthError(api.V1ServiceHealthResponseOutputNameDb, tc.desc).Error(); got != tc.want {
 				t.Errorf("error = %q, want %q", got, tc.want)
 			}
 		})

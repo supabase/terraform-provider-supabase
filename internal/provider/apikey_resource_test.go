@@ -32,10 +32,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 	"github.com/oapi-codegen/nullable"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 func TestNullableDescription(t *testing.T) {
@@ -59,19 +59,19 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 	knownID := uuid.New()
 	otherID := uuid.New()
 
-	key := func(id uuid.UUID, name string, keyType api.ApiKeyResponseType) api.ApiKeyResponse {
-		return api.ApiKeyResponse{Id: nullable.NewNullableWithValue(id.String()), Name: name, Type: nullable.NewNullableWithValue(keyType)}
+	key := func(id uuid.UUID, name string, keyType api.ApiKeyResponseOutputType) api.ApiKeyResponseOutput {
+		return api.ApiKeyResponseOutput{Id: nullable.NewNullableWithValue(id.String()), Name: name, Type: nullable.NewNullableWithValue(keyType)}
 	}
 	// The API always lists the two legacy keys, with their name as their ID. Their ID isn't a UUID.
-	legacy := func(name string) api.ApiKeyResponse {
-		return api.ApiKeyResponse{Id: nullable.NewNullableWithValue(name), Name: name, Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypeLegacy)}
+	legacy := func(name string) api.ApiKeyResponseOutput {
+		return api.ApiKeyResponseOutput{Id: nullable.NewNullableWithValue(name), Name: name, Type: nullable.NewNullableWithValue(api.ApiKeyResponseOutputTypeLegacy)}
 	}
 
 	tests := []struct {
 		name string
 		id   string
 		// keys is the project's key list the server returns. Nil means the test expects no API call.
-		keys []api.ApiKeyResponse
+		keys []api.ApiKeyResponseOutput
 
 		expectProjectRef   string
 		expectKeyID        string
@@ -86,16 +86,16 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 		{
 			name:             "import by name",
 			id:               testProjectRef + "/mykey",
-			keys:             []api.ApiKeyResponse{key(knownID, "mykey", api.ApiKeyResponseTypeSecret)},
+			keys:             []api.ApiKeyResponseOutput{key(knownID, "mykey", api.ApiKeyResponseOutputTypeSecret)},
 			expectProjectRef: testProjectRef,
 			expectKeyID:      knownID.String(),
 		},
 		{
 			name: "import by name and type",
 			id:   testProjectRef + "/mykey/secret",
-			keys: []api.ApiKeyResponse{
-				key(otherID, "mykey", api.ApiKeyResponseTypePublishable),
-				key(knownID, "mykey", api.ApiKeyResponseTypeSecret),
+			keys: []api.ApiKeyResponseOutput{
+				key(otherID, "mykey", api.ApiKeyResponseOutputTypePublishable),
+				key(knownID, "mykey", api.ApiKeyResponseOutputTypeSecret),
 			},
 			expectProjectRef: testProjectRef,
 			expectKeyID:      knownID.String(),
@@ -103,19 +103,19 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 		{
 			name: "import by name (ambiguous)",
 			id:   testProjectRef + "/mykey",
-			keys: []api.ApiKeyResponse{
-				key(knownID, "mykey", api.ApiKeyResponseTypePublishable),
-				key(otherID, "mykey", api.ApiKeyResponseTypeSecret),
+			keys: []api.ApiKeyResponseOutput{
+				key(knownID, "mykey", api.ApiKeyResponseOutputTypePublishable),
+				key(otherID, "mykey", api.ApiKeyResponseOutputTypeSecret),
 			},
 			expectErrorSummary: "Ambiguous Import Identifier",
 		},
 		{
 			name: "import by name with the legacy keys listed",
 			id:   testProjectRef + "/mykey",
-			keys: []api.ApiKeyResponse{
+			keys: []api.ApiKeyResponseOutput{
 				legacy("anon"),
 				legacy("service_role"),
-				key(knownID, "mykey", api.ApiKeyResponseTypeSecret),
+				key(knownID, "mykey", api.ApiKeyResponseOutputTypeSecret),
 			},
 			expectProjectRef: testProjectRef,
 			expectKeyID:      knownID.String(),
@@ -123,21 +123,21 @@ func TestResolveAPIKeyImportID(t *testing.T) {
 		{
 			name:               "import by name of the legacy anon key",
 			id:                 testProjectRef + "/anon",
-			keys:               []api.ApiKeyResponse{legacy("anon"), legacy("service_role")},
+			keys:               []api.ApiKeyResponseOutput{legacy("anon"), legacy("service_role")},
 			expectErrorSummary: "Legacy API Key",
 		},
 		{
 			name:               "import by name of the legacy service_role key",
 			id:                 testProjectRef + "/service_role",
-			keys:               []api.ApiKeyResponse{legacy("anon"), legacy("service_role")},
+			keys:               []api.ApiKeyResponseOutput{legacy("anon"), legacy("service_role")},
 			expectErrorSummary: "Legacy API Key",
 		},
 		{
 			name: "key name not found",
 			id:   testProjectRef + "/mykey",
-			keys: []api.ApiKeyResponse{
-				key(knownID, "knownkey", api.ApiKeyResponseTypePublishable),
-				key(otherID, "otherkey", api.ApiKeyResponseTypeSecret),
+			keys: []api.ApiKeyResponseOutput{
+				key(knownID, "knownkey", api.ApiKeyResponseOutputTypePublishable),
+				key(otherID, "otherkey", api.ApiKeyResponseOutputTypeSecret),
 			},
 			expectErrorSummary: "Import Error",
 		},
@@ -296,12 +296,12 @@ func TestCreateApiKey(t *testing.T) {
 
 	const keyName, description = "web_key", "Key for the browser"
 
-	keyReply := func(keyType api.ApiKeyResponseType) api.ApiKeyResponse {
+	keyReply := func(keyType api.ApiKeyResponseOutputType) api.ApiKeyResponseOutput {
 		template := nullable.NewNullNullable[map[string]any]()
-		if keyType == api.ApiKeyResponseTypeSecret {
+		if keyType == api.ApiKeyResponseOutputTypeSecret {
 			template = nullable.NewNullableWithValue(map[string]any{"role": "service_role"})
 		}
-		return api.ApiKeyResponse{
+		return api.ApiKeyResponseOutput{
 			SecretJwtTemplate: template,
 			Id:                nullable.NewNullableWithValue(testApiKeyUUID),
 			Name:              keyName,
@@ -319,33 +319,33 @@ func TestCreateApiKey(t *testing.T) {
 
 	tests := map[string]struct {
 		keyType  types.String
-		wantType api.ApiKeyResponseType
+		wantType api.ApiKeyResponseOutputType
 		requests []apiKeyRequest
 	}{
 		"publishable key": {
 			keyType:  types.StringValue("publishable"),
-			wantType: api.ApiKeyResponseTypePublishable,
+			wantType: api.ApiKeyResponseOutputTypePublishable,
 			requests: []apiKeyRequest{
 				{
 					method: http.MethodPost, path: apiKeysApiPath,
 					body:   map[string]any{"name": keyName, "type": "publishable", "description": description},
-					status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypePublishable),
+					status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseOutputTypePublishable),
 				},
 			},
 		},
 		// Secret keys are created directly: the provider doesn't create a "default" publishable key first.
 		"secret key when type is not set": {
 			keyType:  types.StringUnknown(),
-			wantType: api.ApiKeyResponseTypeSecret,
+			wantType: api.ApiKeyResponseOutputTypeSecret,
 			requests: []apiKeyRequest{
-				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
+				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseOutputTypeSecret)},
 			},
 		},
 		"secret key": {
 			keyType:  types.StringValue("secret"),
-			wantType: api.ApiKeyResponseTypeSecret,
+			wantType: api.ApiKeyResponseOutputTypeSecret,
 			requests: []apiKeyRequest{
-				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseTypeSecret)},
+				{method: http.MethodPost, path: apiKeysApiPath, body: secretBody, status: http.StatusCreated, reply: keyReply(api.ApiKeyResponseOutputTypeSecret)},
 			},
 		},
 	}
@@ -377,7 +377,7 @@ func TestCreateApiKey(t *testing.T) {
 				t.Errorf("expected type %q, got %q", tt.wantType, got)
 			}
 			wantRole := types.StringNull()
-			if tt.wantType == api.ApiKeyResponseTypeSecret {
+			if tt.wantType == api.ApiKeyResponseOutputTypeSecret {
 				wantRole = types.StringValue("service_role")
 			}
 			want := types.ObjectValueMust(secretJwtTemplateAttrTypes, map[string]attr.Value{"role": wantRole})
@@ -393,7 +393,7 @@ func TestCreateApiKeyWithoutID(t *testing.T) {
 	t.Parallel()
 
 	client := newApiKeyTestClient(t, []apiKeyRequest{
-		{method: http.MethodPost, path: apiKeysApiPath, status: http.StatusCreated, reply: api.ApiKeyResponse{Name: "web_key"}},
+		{method: http.MethodPost, path: apiKeysApiPath, status: http.StatusCreated, reply: api.ApiKeyResponseOutput{Name: "web_key"}},
 	})
 	plan := ApiKeyResourceModel{
 		ProjectRef: types.StringValue(testProjectRef),
@@ -412,8 +412,8 @@ func TestUpdateApiKey(t *testing.T) {
 	const keyName, description = "web_key", "Updated description"
 
 	// The reply differs from the plan, as if the key changed outside Terraform after planning.
-	keyReply := func(keyType api.ApiKeyResponseType) api.ApiKeyResponse {
-		return api.ApiKeyResponse{
+	keyReply := func(keyType api.ApiKeyResponseOutputType) api.ApiKeyResponseOutput {
+		return api.ApiKeyResponseOutput{
 			Id:                nullable.NewNullableWithValue(testApiKeyUUID),
 			Name:              "renamed_elsewhere",
 			Type:              nullable.NewNullableWithValue(keyType),
@@ -423,7 +423,7 @@ func TestUpdateApiKey(t *testing.T) {
 		}
 	}
 	tests := map[string]struct {
-		keyType     api.ApiKeyResponseType
+		keyType     api.ApiKeyResponseOutputType
 		description types.String
 		apiKey      types.String
 		wantAPIKey  string
@@ -432,7 +432,7 @@ func TestUpdateApiKey(t *testing.T) {
 		// The API keeps a JWT template that's left out of the request. Sending one would replace the key's
 		// role, for example rebinding a key with a custom role to service_role.
 		"secret key is updated without the JWT template": {
-			keyType:     api.ApiKeyResponseTypeSecret,
+			keyType:     api.ApiKeyResponseOutputTypeSecret,
 			description: types.StringValue(description),
 			apiKey:      types.StringValue("sb_secret_planned"),
 			wantAPIKey:  "sb_secret_planned",
@@ -440,13 +440,13 @@ func TestUpdateApiKey(t *testing.T) {
 				{
 					method: http.MethodPatch, path: apiKeyApiPath,
 					body:   map[string]any{"name": keyName, "description": description},
-					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret),
+					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseOutputTypeSecret),
 				},
 			},
 		},
 		// The API keeps a description that's left out of the request, so removing it must send null.
 		"removed description is sent as null": {
-			keyType:     api.ApiKeyResponseTypeSecret,
+			keyType:     api.ApiKeyResponseOutputTypeSecret,
 			description: types.StringNull(),
 			// A state without a stored key leaves it unknown in the plan.
 			apiKey:     types.StringUnknown(),
@@ -455,7 +455,7 @@ func TestUpdateApiKey(t *testing.T) {
 				{
 					method: http.MethodPatch, path: apiKeyApiPath,
 					body:   map[string]any{"name": keyName, "description": nil},
-					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseTypeSecret),
+					status: http.StatusOK, reply: keyReply(api.ApiKeyResponseOutputTypeSecret),
 				},
 			},
 		},
@@ -502,8 +502,8 @@ func TestUpdateApiKey(t *testing.T) {
 func TestReadApiKeyDatabase(t *testing.T) {
 	t.Parallel()
 
-	keyReply := func(keyType api.ApiKeyResponseType, template nullable.Nullable[map[string]any]) api.ApiKeyResponse {
-		return api.ApiKeyResponse{
+	keyReply := func(keyType api.ApiKeyResponseOutputType, template nullable.Nullable[map[string]any]) api.ApiKeyResponseOutput {
+		return api.ApiKeyResponseOutput{
 			Id:                nullable.NewNullableWithValue(testApiKeyUUID),
 			Name:              "web_key",
 			Type:              nullable.NewNullableWithValue(keyType),
@@ -511,20 +511,20 @@ func TestReadApiKeyDatabase(t *testing.T) {
 		}
 	}
 	tests := map[string]struct {
-		reply    api.ApiKeyResponse
+		reply    api.ApiKeyResponseOutput
 		wantRole types.String
 	}{
 		// A key imported or changed outside Terraform can have a role other than service_role.
 		"custom role is read": {
-			reply:    keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(map[string]any{"role": "custom_role"})),
+			reply:    keyReply(api.ApiKeyResponseOutputTypeSecret, nullable.NewNullableWithValue(map[string]any{"role": "custom_role"})),
 			wantRole: types.StringValue("custom_role"),
 		},
 		"service role is read": {
-			reply:    keyReply(api.ApiKeyResponseTypeSecret, nullable.NewNullableWithValue(map[string]any{"role": "service_role"})),
+			reply:    keyReply(api.ApiKeyResponseOutputTypeSecret, nullable.NewNullableWithValue(map[string]any{"role": "service_role"})),
 			wantRole: types.StringValue("service_role"),
 		},
 		"publishable key has no role": {
-			reply:    keyReply(api.ApiKeyResponseTypePublishable, nullable.NewNullNullable[map[string]any]()),
+			reply:    keyReply(api.ApiKeyResponseOutputTypePublishable, nullable.NewNullNullable[map[string]any]()),
 			wantRole: types.StringNull(),
 		},
 	}
@@ -557,10 +557,10 @@ func TestReadApiKeyDatabase(t *testing.T) {
 func TestApiKeyResourceRead_identity(t *testing.T) {
 	t.Parallel()
 
-	reply := api.ApiKeyResponse{
+	reply := api.ApiKeyResponseOutput{
 		Id:   nullable.NewNullableWithValue(testApiKeyUUID),
 		Name: "web_key",
-		Type: nullable.NewNullableWithValue(api.ApiKeyResponseTypePublishable),
+		Type: nullable.NewNullableWithValue(api.ApiKeyResponseOutputTypePublishable),
 	}
 	tests := map[string]struct {
 		id          string
@@ -1167,7 +1167,7 @@ func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
 						t.Fatal(err)
 					}
 					for _, key := range testAccListApiKeys(t, client, projectRef) {
-						if key.Name == "default" && key.Type.IsSpecified() && !key.Type.IsNull() && key.Type.MustGet() == api.ApiKeyResponseTypePublishable {
+						if key.Name == "default" && key.Type.IsSpecified() && !key.Type.IsNull() && key.Type.MustGet() == api.ApiKeyResponseOutputTypePublishable {
 							testAccDeleteApiKey(t, client, projectRef, key.Id.MustGet())
 						}
 					}
@@ -1181,7 +1181,7 @@ func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
 						return err
 					}
 					for _, key := range testAccListApiKeys(t, client, projectRef) {
-						if key.Name == "default" && key.Type.IsSpecified() && !key.Type.IsNull() && key.Type.MustGet() == api.ApiKeyResponseTypePublishable {
+						if key.Name == "default" && key.Type.IsSpecified() && !key.Type.IsNull() && key.Type.MustGet() == api.ApiKeyResponseOutputTypePublishable {
 							return fmt.Errorf("a publishable key named default was created with %s", resourceName)
 						}
 					}
@@ -1193,7 +1193,7 @@ func TestAccApiKeyResource_noDefaultKey(t *testing.T) {
 }
 
 // testAccListApiKeys lists a project's API keys, including the legacy ones.
-func testAccListApiKeys(t *testing.T, client *api.ClientWithResponses, projectRef string) []api.ApiKeyResponse {
+func testAccListApiKeys(t *testing.T, client *api.ClientWithResponses, projectRef string) []api.ApiKeyResponseOutput {
 	t.Helper()
 
 	resp, err := client.V1GetProjectApiKeysWithResponse(t.Context(), projectRef, &api.V1GetProjectApiKeysParams{})

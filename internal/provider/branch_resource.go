@@ -19,10 +19,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 	"github.com/supabase/terraform-provider-supabase/internal/retry"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
 	"github.com/supabase/terraform-provider-supabase/internal/wait"
@@ -393,7 +393,7 @@ func readBranchDatabase(ctx context.Context, state *BranchResourceModel, client 
 
 // getBranchDetail returns the database details of the branch with UUID id. It returns an errs.NotFoundErr when the
 // branch doesn't exist.
-func getBranchDetail(ctx context.Context, id string, client *api.ClientWithResponses) (*api.BranchDetailResponse, error) {
+func getBranchDetail(ctx context.Context, id string, client *api.ClientWithResponses) (*api.BranchDetailResponseOutput, error) {
 	httpResp, err := client.V1GetABranchConfigWithResponse(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read branch database, got error: %w", err)
@@ -414,7 +414,7 @@ func getBranchDetail(ctx context.Context, id string, client *api.ClientWithRespo
 }
 
 // setBranchDatabase sets the database block of state from the branch details.
-func setBranchDatabase(ctx context.Context, state *BranchResourceModel, branch *api.BranchDetailResponse) error {
+func setBranchDatabase(ctx context.Context, state *BranchResourceModel, branch *api.BranchDetailResponseOutput) error {
 	database := BranchDatabaseModel{
 		Id:        types.StringValue(branch.Ref),
 		Host:      types.StringValue(branch.DbHost),

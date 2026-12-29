@@ -35,6 +35,7 @@ linters:
       - legacy
       - std-error-handling
     paths:
+      - ^internal/gen/
       - third_party$
       - builtin$
       - examples$
@@ -54,3 +55,7 @@ formatters:
     goimports:
       local-prefixes:
         - github.com/supabase/terraform-provider-supabase
+  exclusions:
+    generated: lax
+    paths:
+      - ^internal/gen/

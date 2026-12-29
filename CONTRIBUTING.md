@@ -73,7 +73,7 @@ The `go` directive in `go.mod` is only the minimum language version and may be l
 
 ## Working on the provider
 
-The provider is built on the [Terraform Plugin Framework](https://developer.hashicorp.com/terraform/plugin/framework). Each resource calls the [Supabase Management API](https://supabase.com/docs/reference/api/introduction) through the generated Go client in [`github.com/supabase/cli/pkg/api`](https://pkg.go.dev/github.com/supabase/cli/pkg/api), so a resource can only use the endpoints that client exposes. If you're planning a feature, check that the endpoint you need is there before you start, and mention it in your issue if it isn't.
+The provider is built on the [Terraform Plugin Framework](https://developer.hashicorp.com/terraform/plugin/framework). Each resource calls the [Supabase Management API](https://supabase.com/docs/reference/api/introduction) through a Go client generated in this repository, in `internal/gen/api`, from a committed snapshot of the Management API's OpenAPI document, so a resource can only use the endpoints that client exposes. [internal/openapi/README.md](internal/openapi/README.md) explains how the client is generated and how to refresh the snapshot. If you're planning a feature, check that the endpoint you need is there before you start, and mention it in your issue if it isn't.
 
 Most of your work happens in `internal/provider/`, where each resource lives in its own file, such as `apikey_resource.go`, with its tests next to it in `apikey_resource_test.go`. The Terraform snippets in `examples/` appear in the docs, and many tests use them as their configuration too. The [examples README](examples/README.md) explains how that works.
 
