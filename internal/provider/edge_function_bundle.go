@@ -274,7 +274,9 @@ func (b *bundleBuilder) addMatches(pattern string) error {
 	start := strings.Join(segments[:literal], "/")
 
 	var matches []string
-	err = b.walk(start, func(name string) {
+	err = b.walk(start, func(dir string) bool {
+		return canMatchBelow(segments, strings.Split(dir, "/"))
+	}, func(name string) {
 		if matchBundlePattern(segments, strings.Split(name, "/")) {
 			matches = append(matches, name)
 		}
@@ -294,8 +296,8 @@ func (b *bundleBuilder) addMatches(pattern string) error {
 }
 
 // Calls `visit` with the name of every file below a directory, following symlinks to directories but not around
-// a cycle.
-func (b *bundleBuilder) walk(dir string, visit func(name string)) error {
+// a cycle. Subdirectories are entered when `enter` returns true.
+func (b *bundleBuilder) walk(dir string, enter func(dir string) bool, visit func(name string)) error {
 	var walkDir func(dir string, parents []string) error
 	walkDir = func(dir string, parents []string) error {
 		local := b.localPath(dir)
@@ -324,6 +326,9 @@ func (b *bundleBuilder) walk(dir string, visit func(name string)) error {
 				return fmt.Errorf("unable to read %s: %w", b.localPath(name), err)
 			}
 			if info.IsDir() {
+				if !enter(name) {
+					continue
+				}
 				if err := walkDir(name, append(parents, resolved)); err != nil {
 					return err
 				}
@@ -390,6 +395,23 @@ func matchBundlePattern(pattern, name []string) bool {
 		return false
 	}
 	return matchBundlePattern(pattern[1:], name[1:])
+}
+
+// Reports whether files below a directory can match a pattern, both split into segments.
+func canMatchBelow(pattern, dir []string) bool {
+	if len(dir) == 0 {
+		return len(pattern) > 0
+	}
+	if len(pattern) == 0 {
+		return false
+	}
+	if pattern[0] == "**" {
+		return true
+	}
+	if ok, _ := path.Match(pattern[0], dir[0]); !ok {
+		return false
+	}
+	return canMatchBelow(pattern[1:], dir[1:])
 }
 
 type bundleImportMapConfig struct {

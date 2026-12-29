@@ -120,6 +120,34 @@ func TestMatchBundlePattern(t *testing.T) {
 	}
 }
 
+func TestCanMatchBelow(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		pattern, dir string
+		want         bool
+	}{
+		{"data.txt", "hello", false},
+		{"hello/*.json", "hello", true},
+		{"hello/*.json", "hello/nested", false},
+		{"hello/*.json", "other", false},
+		{"*/templates/*", "hello", true},
+		{"*/templates/*", "hello/templates", true},
+		{"*/templates/*", "hello/data", false},
+		{"hello/**", "hello/a/b", true},
+		{"**/*.html", "hello/a", true},
+		{"hello/**/*.html", "other", false},
+	} {
+		segments, err := parseBundlePattern(tc.pattern)
+		if err != nil {
+			t.Fatalf("parseBundlePattern(%q): %v", tc.pattern, err)
+		}
+		if got := canMatchBelow(segments, strings.Split(tc.dir, "/")); got != tc.want {
+			t.Errorf("%q below %q = %v, want %v", tc.pattern, tc.dir, got, tc.want)
+		}
+	}
+}
+
 func TestParseBundlePattern_Invalid(t *testing.T) {
 	t.Parallel()
 
@@ -495,6 +523,33 @@ func TestBuildEdgeFunctionBundle_Symlinks(t *testing.T) {
 	want := []string{"_shared/helper.ts", "_shared/shared.ts", "hello/index.ts", "hello/templates/a.html", "hello/templates/sub/b.html"}
 	if got := bundle.Names(); !slices.Equal(got, want) {
 		t.Errorf("files = %q, want %q", got, want)
+	}
+}
+
+// Include patterns skip directories they can't match, so an unreadable one doesn't fail the bundle.
+func TestBuildEdgeFunctionBundle_UnreadableDirectory(t *testing.T) {
+	t.Parallel()
+
+	dir := writeTestFiles(t, t.TempDir(), map[string]string{
+		"index.ts":          `export {};`,
+		"data.txt":          `data`,
+		"private/secret.ts": `export {};`,
+	})
+	private := filepath.Join(dir, "private")
+	if err := os.Chmod(private, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(private, 0o755) })
+	if _, err := os.ReadDir(private); err == nil {
+		t.Skip("the directory is still readable here")
+	}
+
+	bundle, err := buildEdgeFunctionBundle(dir, "index.ts", []string{"data.txt"})
+	if err != nil {
+		t.Fatalf("buildEdgeFunctionBundle: %v", err)
+	}
+	if want := []string{"data.txt", "index.ts"}; !slices.Equal(bundle.Names(), want) {
+		t.Errorf("files = %q, want %q", bundle.Names(), want)
 	}
 }
 
