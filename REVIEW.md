@@ -9,7 +9,7 @@ How to review a pull request in this repository. It is written for human maintai
 Go through these sections of AGENTS.md for every changed file they apply to:
 
 - **Scope**: unrelated changes, protected files, hand-edited `docs/`, templates.
-- **Workflow**, step 2: every API method exists in `github.com/supabase/cli/pkg/api`, with no hand-written HTTP calls and no client version bump. Step 3: a test that fails without the change.
+- **Workflow**, step 2: every API method exists in the generated client in `internal/gen/api`, with no hand-written HTTP calls and no hand edits to `internal/gen/` or the OpenAPI snapshot. A snapshot refresh comes in its own PR. Step 3: a test that fails without the change.
 - **Resource patterns** and **Errors**: for changed resources and data sources, compared with `internal/provider/third_party_auth_resource.go`.
 - **Code style**.
 - **Tests**, including the gock rules.

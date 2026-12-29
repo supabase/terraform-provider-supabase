@@ -15,7 +15,7 @@ Review the change against `REVIEW.md` (the checklist) and `AGENTS.md` (the rules
    - Forbidden paths changed: `git diff origin/main...HEAD --name-only | grep -E '^(go\.(mod|sum)|\.github/|\.goreleaser\.yml|GNUmakefile)'`
    - New gock use: `git diff origin/main...HEAD -- '*_test.go' | grep -n '^+.*gock'`
    - Changelog entry: `git diff origin/main...HEAD --name-only | grep '^\.changes/unreleased/'`. If there is none, check for the `skip-changelog` label with `gh pr view <n> --json labels`.
-   - API methods exist: for each new client call, `go doc github.com/supabase/cli/pkg/api ClientWithResponses | grep -i <keyword>`.
+   - API methods exist: for each new client call, `go doc ./internal/gen/api ClientWithResponses | grep -i <keyword>`.
    - Generated files in step: `make generate` formats `examples/`, regenerates `registry_gen.go` and regenerates `docs/`, and can create new files. Run it in a throwaway worktree of the committed `HEAD`, so the checkout you're reviewing is never touched:
      ```shell
      (
