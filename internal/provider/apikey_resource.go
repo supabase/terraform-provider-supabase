@@ -236,7 +236,7 @@ type apiKeyImporter struct {
 	client client.ClientFunc
 }
 
-func (a *apiKeyImporter) Import(ctx context.Context, id string) (map[string]any, diag.Diagnostics) {
+func (a *apiKeyImporter) ParseImportID(ctx context.Context, id string) (map[string]any, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
 	projectRef, apiKeyID, d := resolveAPIKeyImportID(ctx, a.client(), id)

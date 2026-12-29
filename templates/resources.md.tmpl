@@ -26,14 +26,6 @@ description: |-
 
 The `<project_ref>` in an import ID is the project's reference ID. Find it in the Supabase dashboard under **Project Settings** > **General**, or in the project's URL: `https://supabase.com/dashboard/project/<project_ref>`.
 {{- end }}
-{{- if .HasImportIdentityConfig }}
-
-In Terraform v1.12.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `identity` attribute, for example:
-
-{{tffile .ImportIdentityConfigFile }}
-
-{{ .IdentitySchemaMarkdown | trimspace }}
-{{- end }}
 {{- if .HasImportIDConfig }}
 
 In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
@@ -45,4 +37,12 @@ In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 {{codefile "shell" .ImportFile }}
+{{- end }}
+{{- if .HasImportIdentityConfig }}
+
+In Terraform v1.12.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `identity` attribute, for example:
+
+{{tffile .ImportIdentityConfigFile }}
+
+{{ .IdentitySchemaMarkdown | trimspace }}
 {{- end }}
