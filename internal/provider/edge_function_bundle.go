@@ -78,6 +78,21 @@ func (b *edgeFunctionBundle) Names() []string {
 	return names
 }
 
+// Returns the names of the files matching the include patterns, for static_patterns. The API reads them as globs,
+// so [ is escaped.
+func (b *edgeFunctionBundle) StaticPatterns() []string {
+	var patterns []string
+	for _, name := range b.Names() {
+		segments := strings.Split(name, "/")
+		if slices.ContainsFunc(b.Include, func(pattern string) bool {
+			return matchBundlePattern(strings.Split(pattern, "/"), segments)
+		}) {
+			patterns = append(patterns, strings.ReplaceAll(name, "[", "[[]"))
+		}
+	}
+	return patterns
+}
+
 // Covers everything a deployment sends: the files' names and contents, the entrypoint, the import map and
 // the include patterns.
 func (b *edgeFunctionBundle) Checksum() string {
@@ -144,7 +159,7 @@ func (b *bundleBuilder) add(name string) (bool, error) {
 }
 
 // Adds the function's deno.json (or deno.jsonc) and the deno.lock next to it, if there are any. When the
-// deno.json names a separate import map with importMap, that file is added and used too.
+// deno.json has neither imports nor scopes, the file its importMap names is added and used too.
 func (b *bundleBuilder) addImportMap(dir string) error {
 	for _, candidate := range bundleImportMapNames {
 		name := path.Join(dir, candidate)
@@ -161,7 +176,7 @@ func (b *bundleBuilder) addImportMap(dir string) error {
 			return fmt.Errorf("unable to parse %s: %w", b.localPath(name), err)
 		}
 		b.imports = newBundleImportMap(dir, config)
-		if config.ImportMap != "" {
+		if config.ImportMap != "" && !config.hasImports {
 			if err := b.addSeparateImportMap(name, config.ImportMap); err != nil {
 				return err
 			}
@@ -175,7 +190,7 @@ func (b *bundleBuilder) addImportMap(dir string) error {
 }
 
 func (b *bundleBuilder) addSeparateImportMap(configName, importMap string) error {
-	if !isRelativeSpecifier(importMap) {
+	if isAbsoluteSpecifier(importMap) || hasURLScheme(importMap) {
 		return fmt.Errorf("%s: importMap %q must be a relative path, such as ./import_map.json", b.localPath(configName), importMap)
 	}
 	name, err := bundleName(path.Join(path.Dir(configName), importMap))
@@ -373,7 +388,7 @@ func hasGlobMeta(segment string) bool {
 }
 
 // Reports whether a file name matches a pattern, both split into segments. ** matches any number
-// of directories.
+// of directories. Names starting with . only match pattern segments starting with .
 func matchBundlePattern(pattern, name []string) bool {
 	if len(pattern) == 0 {
 		return len(name) == 0
@@ -383,16 +398,28 @@ func matchBundlePattern(pattern, name []string) bool {
 			if matchBundlePattern(pattern[1:], name[i:]) {
 				return true
 			}
+			if i < len(name) && isHiddenName(name[i]) {
+				return false
+			}
 		}
 		return false
 	}
-	if len(name) == 0 {
-		return false
-	}
-	if ok, _ := path.Match(pattern[0], name[0]); !ok {
+	if len(name) == 0 || !matchBundleSegment(pattern[0], name[0]) {
 		return false
 	}
 	return matchBundlePattern(pattern[1:], name[1:])
+}
+
+func matchBundleSegment(pattern, name string) bool {
+	if isHiddenName(name) && !isHiddenName(pattern) {
+		return false
+	}
+	ok, _ := path.Match(pattern, name)
+	return ok
+}
+
+func isHiddenName(name string) bool {
+	return strings.HasPrefix(name, ".")
 }
 
 // Reports whether files below a directory can match a pattern, both split into segments.
@@ -404,9 +431,9 @@ func canMatchBelow(pattern, dir []string) bool {
 		return false
 	}
 	if pattern[0] == "**" {
-		return true
+		return canMatchBelow(pattern[1:], dir) || (!isHiddenName(dir[0]) && canMatchBelow(pattern, dir[1:]))
 	}
-	if ok, _ := path.Match(pattern[0], dir[0]); !ok {
+	if !matchBundleSegment(pattern[0], dir[0]) {
 		return false
 	}
 	return canMatchBelow(pattern[1:], dir[1:])
@@ -416,13 +443,25 @@ type bundleImportMapConfig struct {
 	Imports   jsonObjectEntries[string]                    `json:"imports"`
 	Scopes    jsonObjectEntries[jsonObjectEntries[string]] `json:"scopes"`
 	ImportMap string                                       `json:"importMap"`
+	// Whether imports or scopes are set.
+	hasImports bool
 }
 
 // Reads the imports and scopes of a deno.json, deno.jsonc or import map file.
 func parseBundleImportMap(content []byte) (bundleImportMapConfig, error) {
 	var config bundleImportMapConfig
-	err := json.Unmarshal(jsoncToJSON(content), &config)
-	return config, err
+	data := jsoncToJSON(content)
+	if err := json.Unmarshal(data, &config); err != nil {
+		return config, err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return config, err
+	}
+	_, hasImports := keys["imports"]
+	_, hasScopes := keys["scopes"]
+	config.hasImports = hasImports || hasScopes
+	return config, nil
 }
 
 // A JSON object's entries in the order they're written.

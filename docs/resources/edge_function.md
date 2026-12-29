@@ -33,7 +33,7 @@ resource "supabase_edge_function" "hello" {
 }
 ```
 
-A function that imports shared modules, such as `import { cors } from "../_shared/cors.ts"`, is deployed from a `supabase_edge_function_bundle` data source, which follows its imports and keeps their layout. Files the function reads at runtime must be listed in the data source's `include`:
+A function that imports shared modules, such as `import { cors } from "../_shared/cors.ts"`, is deployed from a `supabase_edge_function_bundle` data source, which follows its imports and keeps their layout. Files the function reads at runtime, and modules it imports with a path built at runtime, must be listed in the data source's `include`:
 
 ```terraform
 # Bundles supabase/functions/hello/index.ts with the modules it imports, such as
@@ -93,7 +93,7 @@ Required:
 Optional:
 
 - `import_map` (String) Path relative to `source_dir` of the `deno.json` or `deno.jsonc` in the entrypoint's directory, which is uploaded as the function's import map. Null when there isn't one.
-- `include` (List of String) Patterns for files the function reads at runtime, e.g. templates or data files, relative to `source_dir`. E.g. `["hello/templates/**"]`. Patterns use the syntax of Go's [`path.Match`](https://pkg.go.dev/path#Match) for each path segment, and `**` matches any number of directories.
+- `include` (List of String) Patterns for files the function reads at runtime, e.g. templates or data files, relative to `source_dir`. E.g. `["hello/templates/**"]`. Patterns use the syntax of Go's [`path.Match`](https://pkg.go.dev/path#Match) for each path segment, and `**` matches any number of directories. Wildcards skip files and directories whose names start with `.`, such as `.env`, unless the pattern segment starts with `.` too. Code files that match are scanned for imports like the entrypoint, so their imports must resolve.
 
 ## Import
 

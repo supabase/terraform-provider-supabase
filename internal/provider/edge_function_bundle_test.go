@@ -109,6 +109,12 @@ func TestMatchBundlePattern(t *testing.T) {
 		{"hello/**/*.html", "hello/a/b/welcome.txt", false},
 		{"hello/data.json", "hello/data.json", true},
 		{"hello/[ab].txt", "hello/b.txt", true},
+		{"hello/**", "hello/.env", false},
+		{"hello/**", "hello/.git/config", false},
+		{"hello/*", "hello/.env", false},
+		{"hello/.env", "hello/.env", true},
+		{"hello/.*", "hello/.env", true},
+		{"**/.well-known/*", "hello/.well-known/keys.json", true},
 	} {
 		segments, err := parseBundlePattern(tc.pattern)
 		if err != nil {
@@ -137,6 +143,9 @@ func TestCanMatchBelow(t *testing.T) {
 		{"hello/**", "hello/a/b", true},
 		{"**/*.html", "hello/a", true},
 		{"hello/**/*.html", "other", false},
+		{"hello/**", "hello/.git", false},
+		{"**/*.html", ".cache", false},
+		{"**/.well-known/*", "hello/.well-known", true},
 	} {
 		segments, err := parseBundlePattern(tc.pattern)
 		if err != nil {
@@ -340,6 +349,45 @@ func TestBuildEdgeFunctionBundle(t *testing.T) {
 	}
 }
 
+func TestBuildEdgeFunctionBundle_HiddenFiles(t *testing.T) {
+	t.Parallel()
+
+	dir := writeTestFiles(t, t.TempDir(), map[string]string{
+		"hello/index.ts":    `export {};`,
+		"hello/data.txt":    `data`,
+		"hello/.env":        `SECRET=1`,
+		"hello/.git/config": `[core]`,
+		"hello/.well-known": `{}`,
+	})
+	bundle, err := buildEdgeFunctionBundle(dir, "hello/index.ts", []string{"hello/**", "hello/.well-known"})
+	if err != nil {
+		t.Fatalf("buildEdgeFunctionBundle: %v", err)
+	}
+	if want := []string{"hello/.well-known", "hello/data.txt", "hello/index.ts"}; !slices.Equal(bundle.Names(), want) {
+		t.Errorf("files = %q, want %q", bundle.Names(), want)
+	}
+}
+
+func TestEdgeFunctionBundle_StaticPatterns(t *testing.T) {
+	t.Parallel()
+
+	dir := writeTestFiles(t, t.TempDir(), map[string]string{
+		"hello/index.ts":            `import "./templates/[id].ts";`,
+		"hello/templates/[id].ts":   `export {};`,
+		"hello/templates/a.html":    `<p>A</p>`,
+		"hello/templates/[id].html": `<p>B</p>`,
+		"hello/templates/notes.txt": `notes`,
+	})
+	bundle, err := buildEdgeFunctionBundle(dir, "hello/index.ts", []string{"hello/templates/*.html"})
+	if err != nil {
+		t.Fatalf("buildEdgeFunctionBundle: %v", err)
+	}
+	want := []string{"hello/templates/[[]id].html", "hello/templates/a.html"}
+	if got := bundle.StaticPatterns(); !slices.Equal(got, want) {
+		t.Errorf("static patterns = %q, want %q", got, want)
+	}
+}
+
 func TestBuildEdgeFunctionBundle_Checksum(t *testing.T) {
 	t.Parallel()
 
@@ -497,6 +545,43 @@ func TestBuildEdgeFunctionBundle_ImportMapFiles(t *testing.T) {
 			t.Errorf("files = %q, want %q", bundle.Names(), want)
 		}
 	})
+
+	t.Run("importMap without ./", func(t *testing.T) {
+		t.Parallel()
+		dir := writeTestFiles(t, t.TempDir(), map[string]string{
+			"hello/index.ts":        `import "@shared/a.ts";`,
+			"hello/deno.json":       `{"importMap": "import_map.json"}`,
+			"hello/import_map.json": `{"imports": {"@shared/": "../_shared/"}}`,
+			"_shared/a.ts":          `export {};`,
+		})
+		bundle, err := buildEdgeFunctionBundle(dir, "hello/index.ts", nil)
+		if err != nil {
+			t.Fatalf("buildEdgeFunctionBundle: %v", err)
+		}
+		if want := []string{"_shared/a.ts", "hello/deno.json", "hello/import_map.json", "hello/index.ts"}; !slices.Equal(bundle.Names(), want) {
+			t.Errorf("files = %q, want %q", bundle.Names(), want)
+		}
+	})
+
+	t.Run("importMap ignored next to imports or scopes", func(t *testing.T) {
+		t.Parallel()
+		for _, config := range []string{
+			`{"imports": {}, "importMap": "./missing.json"}`,
+			`{"scopes": {}, "importMap": "./missing.json"}`,
+		} {
+			dir := writeTestFiles(t, t.TempDir(), map[string]string{
+				"hello/index.ts":  `export {};`,
+				"hello/deno.json": config,
+			})
+			bundle, err := buildEdgeFunctionBundle(dir, "hello/index.ts", nil)
+			if err != nil {
+				t.Fatalf("%s: buildEdgeFunctionBundle: %v", config, err)
+			}
+			if want := []string{"hello/deno.json", "hello/index.ts"}; !slices.Equal(bundle.Names(), want) {
+				t.Errorf("%s: files = %q, want %q", config, bundle.Names(), want)
+			}
+		}
+	})
 }
 
 func TestBuildEdgeFunctionBundle_Symlinks(t *testing.T) {
@@ -649,6 +734,14 @@ func TestBuildEdgeFunctionBundle_Errors(t *testing.T) {
 			files:      map[string]string{"hello/index.ts": `export {};`, "hello/deno.json": `{`},
 			entrypoint: "hello/index.ts",
 			want:       `unable to parse .*deno\.json`,
+		},
+		"importMap with a URL": {
+			files: map[string]string{
+				"hello/index.ts":  `export {};`,
+				"hello/deno.json": `{"importMap": "https://example.com/import_map.json"}`,
+			},
+			entrypoint: "hello/index.ts",
+			want:       `importMap "https://example\.com/import_map\.json" must be a relative path`,
 		},
 		"entrypoint is a directory": {
 			files:      map[string]string{"hello/index.ts/x.ts": `export {};`},

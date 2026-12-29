@@ -4,7 +4,7 @@ page_title: "supabase_edge_function_bundle Data Source - terraform-provider-supa
 subcategory: ""
 description: |-
   Collects the files of an Edge Function https://supabase.com/docs/guides/functions for supabase_edge_function to deploy. Pass the whole data source to the resource's bundle argument.
-  Starting from the entrypoint, it follows local imports, re-exports, dynamic imports with a literal path, and imports of JSON and other files through relative paths and the import map. Modules imported with npm:, jsr:, node: or https: specifiers are left to the platform, which downloads them when the function is deployed. The deno.json or deno.jsonc in the entrypoint's directory is uploaded as the import map with deno.lock next to it.
+  Starting from the entrypoint, it follows local imports, re-exports, dynamic imports with a literal path, and imports of JSON and other files through relative paths and the import map. Modules imported with npm:, jsr:, node: or https: specifiers are left to the platform, which downloads them when the function is deployed. The deno.json or deno.jsonc in the entrypoint's directory is uploaded as the import map with deno.lock next to it. If it has neither imports nor scopes, the file its importMap names is uploaded and used to resolve imports.
   Imports are read as follows: import type declarations are skipped, while unused imports and imports with inline type modifiers, such as import { type T } from "./types.ts", are followed, since the deploy needs their files. A dynamic import whose path is built at runtime, such as import(`./${name}.ts`), isn't followed: list those files in include. Code that can't be parsed fails the plan.
   Files the function reads at runtime aren't imports, so list them in include. An import of a local file that doesn't exist, or that is outside source_dir, fails the plan. Symlinks are followed wherever they point, and the files are uploaded under the paths of the links.
   The files are read when Terraform plans, and supabase_edge_function checks they are unchanged when it deploys.
@@ -14,7 +14,7 @@ description: |-
 
 Collects the files of an [Edge Function](https://supabase.com/docs/guides/functions) for `supabase_edge_function` to deploy. Pass the whole data source to the resource's `bundle` argument.
 
-Starting from the entrypoint, it follows local imports, re-exports, dynamic imports with a literal path, and imports of JSON and other files through relative paths and the import map. Modules imported with `npm:`, `jsr:`, `node:` or `https:` specifiers are left to the platform, which downloads them when the function is deployed. The `deno.json` or `deno.jsonc` in the entrypoint's directory is uploaded as the import map with `deno.lock` next to it.
+Starting from the entrypoint, it follows local imports, re-exports, dynamic imports with a literal path, and imports of JSON and other files through relative paths and the import map. Modules imported with `npm:`, `jsr:`, `node:` or `https:` specifiers are left to the platform, which downloads them when the function is deployed. The `deno.json` or `deno.jsonc` in the entrypoint's directory is uploaded as the import map with `deno.lock` next to it. If it has neither `imports` nor `scopes`, the file its `importMap` names is uploaded and used to resolve imports.
 
 Imports are read as follows: `import type` declarations are skipped, while unused imports and imports with inline `type` modifiers, such as `import { type T } from "./types.ts"`, are followed, since the deploy needs their files. A dynamic import whose path is built at runtime, such as ``import(`./${name}.ts`)``, isn't followed: list those files in `include`. Code that can't be parsed fails the plan.
 
@@ -52,7 +52,7 @@ resource "supabase_edge_function" "hello" {
 
 ### Optional
 
-- `include` (List of String) Patterns for files the function reads at runtime, e.g. templates or data files, relative to `source_dir`. E.g. `["hello/templates/**"]`. Patterns use the syntax of Go's [`path.Match`](https://pkg.go.dev/path#Match) for each path segment, and `**` matches any number of directories.
+- `include` (List of String) Patterns for files the function reads at runtime, e.g. templates or data files, relative to `source_dir`. E.g. `["hello/templates/**"]`. Patterns use the syntax of Go's [`path.Match`](https://pkg.go.dev/path#Match) for each path segment, and `**` matches any number of directories. Wildcards skip files and directories whose names start with `.`, such as `.env`, unless the pattern segment starts with `.` too. Code files that match are scanned for imports like the entrypoint, so their imports must resolve.
 
 ### Read-Only
 

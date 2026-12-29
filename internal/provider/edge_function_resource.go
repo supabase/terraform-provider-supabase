@@ -636,7 +636,7 @@ func deployEdgeFunctionBundle(ctx context.Context, data *EdgeFunctionResourceMod
 
 	meta := functionMetadata{
 		EntrypointPath: bundle.Entrypoint,
-		StaticPatterns: bundle.Include,
+		StaticPatterns: bundle.StaticPatterns(),
 	}
 	if bundle.ImportMap != "" {
 		meta.ImportMapPath = &bundle.ImportMap

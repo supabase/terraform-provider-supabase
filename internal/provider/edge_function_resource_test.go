@@ -1200,7 +1200,7 @@ func TestDeployEdgeFunction_Bundle(t *testing.T) {
 		"name":            functionSlug,
 		"entrypoint_path": "hello/index.ts",
 		"import_map_path": "hello/deno.json",
-		"static_patterns": []any{"hello/templates/**"},
+		"static_patterns": []any{"hello/templates/email/receipt.html", "hello/templates/welcome.html"},
 		"verify_jwt":      false,
 	}
 	for key, want := range wantMetadata {
