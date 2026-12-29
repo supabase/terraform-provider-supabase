@@ -23,6 +23,7 @@ var (
 )
 
 // identitySaver wraps a resource to save its identity after Create, Read and Update, so the resource doesn't have to.
+// Delete isn't wrapped: the framework clears the identity when it succeeds and keeps it when it fails.
 type identitySaver struct {
 	identifiableResource
 }

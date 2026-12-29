@@ -17,9 +17,10 @@ type defaultTimeout struct {
 	description string
 }
 
-// WithTimeouts holds a resource's default timeouts. Embed it next to ResourceWithConfigure, set the defaults in the
-// constructor, and use TimeoutsBlock for the resource's timeouts block. An operation without a default doesn't poll, so
-// it gets no timeout setting.
+// WithTimeouts holds a resource's default timeouts. Embed it next to ResourceWithConfigure or ResourceWithIdentity, set
+// the defaults in the constructor, and use TimeoutsBlock for the resource's timeouts block. A resource created with
+// NewResourceWithIdentity sets the defaults with options such as WithCreateTimeout. An operation without a default
+// doesn't poll, so it gets no timeout setting.
 type WithTimeouts struct {
 	create, read, update, delete defaultTimeout
 }
@@ -46,6 +47,46 @@ func (w *WithTimeouts) SetDefaultUpdateTimeout(d time.Duration, description stri
 // timeouts.delete after the default.
 func (w *WithTimeouts) SetDefaultDeleteTimeout(d time.Duration, description string) {
 	w.delete = defaultTimeout{duration: d, description: description}
+}
+
+// timeoutsResource is a resource that embeds WithTimeouts.
+type timeoutsResource interface {
+	SetDefaultCreateTimeout(time.Duration, string)
+	SetDefaultReadTimeout(time.Duration, string)
+	SetDefaultUpdateTimeout(time.Duration, string)
+	SetDefaultDeleteTimeout(time.Duration, string)
+}
+
+// timeoutOption returns an option that calls set with the resource. It panics if the resource doesn't embed
+// WithTimeouts: that's a mistake in the resource's constructor, and ignoring it would hide the missing timeout.
+func timeoutOption(name string, set func(timeoutsResource)) Option {
+	return func(r identifiableResource) {
+		t, ok := r.(timeoutsResource)
+		if !ok {
+			panic(fmt.Sprintf("%T uses %s but doesn't embed framework.WithTimeouts", r, name))
+		}
+		set(t)
+	}
+}
+
+// WithCreateTimeout sets the default create timeout, as SetDefaultCreateTimeout does. The resource must embed WithTimeouts.
+func WithCreateTimeout(d time.Duration, description string) Option {
+	return timeoutOption("WithCreateTimeout", func(r timeoutsResource) { r.SetDefaultCreateTimeout(d, description) })
+}
+
+// WithReadTimeout sets the default read timeout, as SetDefaultReadTimeout does. The resource must embed WithTimeouts.
+func WithReadTimeout(d time.Duration, description string) Option {
+	return timeoutOption("WithReadTimeout", func(r timeoutsResource) { r.SetDefaultReadTimeout(d, description) })
+}
+
+// WithUpdateTimeout sets the default update timeout, as SetDefaultUpdateTimeout does. The resource must embed WithTimeouts.
+func WithUpdateTimeout(d time.Duration, description string) Option {
+	return timeoutOption("WithUpdateTimeout", func(r timeoutsResource) { r.SetDefaultUpdateTimeout(d, description) })
+}
+
+// WithDeleteTimeout sets the default delete timeout, as SetDefaultDeleteTimeout does. The resource must embed WithTimeouts.
+func WithDeleteTimeout(d time.Duration, description string) Option {
+	return timeoutOption("WithDeleteTimeout", func(r timeoutsResource) { r.SetDefaultDeleteTimeout(d, description) })
 }
 
 // TimeoutsBlock returns the resource's timeouts block, with a setting for each operation that has a default.
