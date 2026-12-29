@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -568,19 +567,16 @@ func percentEncodeURLPart(s, escapes string) string {
 func decodeURLPath(p string) string {
 	decoded := make([]byte, 0, len(p))
 	for i := 0; i < len(p); i++ {
-		if p[i] == '%' && i+2 < len(p) && isHexDigit(p[i+1]) && isHexDigit(p[i+2]) {
-			value, _ := strconv.ParseUint(p[i+1:i+3], 16, 8)
-			decoded = append(decoded, byte(value))
-			i += 2
-		} else {
-			decoded = append(decoded, p[i])
+		if p[i] == '%' && i+2 < len(p) {
+			if value, err := hex.DecodeString(p[i+1 : i+3]); err == nil {
+				decoded = append(decoded, value[0])
+				i += 2
+				continue
+			}
 		}
+		decoded = append(decoded, p[i])
 	}
 	return string(decoded)
-}
-
-func isHexDigit(c byte) bool {
-	return strings.IndexByte("0123456789abcdefABCDEF", c) >= 0
 }
 
 var urlSchemePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
