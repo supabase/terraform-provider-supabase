@@ -179,7 +179,9 @@ func TestBundleImportMapLookup(t *testing.T) {
 			".": "./dot.ts",
 			"./my%20dir/a.ts": "./escaped.ts",
 			"./admin/x/..": "https://example.com/module/",
-			"./old.ts?v=1": "./versioned.ts"
+			"./old.ts?v=1": "./versioned.ts",
+			"./old.ts?q='#f'": "./quoted.ts",
+			"./old.ts#g\u0060": "./backtick.ts"
 		},
 		"scopes": {
 			"./": {"alias": "./scoped.ts"},
@@ -192,23 +194,25 @@ func TestBundleImportMapLookup(t *testing.T) {
 	for name, tc := range map[string]struct {
 		from, specifier, want string
 	}{
-		"bare":                                  {specifier: "stripe", want: "npm:stripe@22"},
-		"prefix":                                {specifier: "@shared/cors.ts", want: "../_shared/cors.ts"},
-		"longest prefix":                        {specifier: "@shared/api/x.ts", want: "../_api/x.ts"},
-		"relative key":                          {specifier: "./old.ts", want: "./new.ts"},
-		"relative key from another directory":   {from: "hello/lib/a.ts", specifier: "../old.ts", want: "./new.ts"},
-		"relative prefix key":                   {specifier: "./legacy/a.ts", want: "./modern/a.ts"},
-		"scope":                                 {specifier: "alias", want: "./scoped.ts"},
-		"the most specific scope, without ./":   {from: "hello/admin/page.ts", specifier: "alias", want: "./admin-scoped.ts"},
-		"a scope's own path covers its files":   {from: "other/index.ts", specifier: "alias", want: "./other-scoped.ts"},
-		"top-level imports apply inside scopes": {from: "hello/admin/page.ts", specifier: "stripe", want: "npm:stripe@22"},
-		"a scope without a slash is one path":   {from: "hello/lib/a.ts", specifier: "alias", want: "./scoped.ts"},
-		"a bare . key":                          {specifier: ".", want: "./dot.ts"},
-		"a key with an escape":                  {specifier: "./my%20dir/a.ts", want: "./escaped.ts"},
-		"a key with an escape, unescaped":       {specifier: "./my dir/a.ts", want: "./escaped.ts"},
-		"a key ending in ..":                    {specifier: "./admin/x/..", want: "https://example.com/module/"},
-		"a key with a query":                    {specifier: "./old.ts?v=1", want: "./versioned.ts"},
-		"an escaped dot segment":                {specifier: "./lib/%2e%2e/old.ts", want: "./new.ts"},
+		"bare":                                     {specifier: "stripe", want: "npm:stripe@22"},
+		"prefix":                                   {specifier: "@shared/cors.ts", want: "../_shared/cors.ts"},
+		"longest prefix":                           {specifier: "@shared/api/x.ts", want: "../_api/x.ts"},
+		"relative key":                             {specifier: "./old.ts", want: "./new.ts"},
+		"relative key from another directory":      {from: "hello/lib/a.ts", specifier: "../old.ts", want: "./new.ts"},
+		"relative prefix key":                      {specifier: "./legacy/a.ts", want: "./modern/a.ts"},
+		"scope":                                    {specifier: "alias", want: "./scoped.ts"},
+		"the most specific scope, without ./":      {from: "hello/admin/page.ts", specifier: "alias", want: "./admin-scoped.ts"},
+		"a scope's own path covers its files":      {from: "other/index.ts", specifier: "alias", want: "./other-scoped.ts"},
+		"top-level imports apply inside scopes":    {from: "hello/admin/page.ts", specifier: "stripe", want: "npm:stripe@22"},
+		"a scope without a slash is one path":      {from: "hello/lib/a.ts", specifier: "alias", want: "./scoped.ts"},
+		"a bare . key":                             {specifier: ".", want: "./dot.ts"},
+		"a key with an escape":                     {specifier: "./my%20dir/a.ts", want: "./escaped.ts"},
+		"a key with an escape, unescaped":          {specifier: "./my dir/a.ts", want: "./escaped.ts"},
+		"a key ending in ..":                       {specifier: "./admin/x/..", want: "https://example.com/module/"},
+		"a key with a query":                       {specifier: "./old.ts?v=1", want: "./versioned.ts"},
+		"a query and fragment encoded as in a URL": {specifier: "./old.ts?q=%27#f'", want: "./quoted.ts"},
+		"a fragment encoded as in a URL":           {specifier: "./old.ts#g%60", want: "./backtick.ts"},
+		"an escaped dot segment":                   {specifier: "./lib/%2e%2e/old.ts", want: "./new.ts"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -227,6 +231,7 @@ func TestBundleImportMapLookup(t *testing.T) {
 		"a scope outside the importing file": {from: "_shared/a.ts", specifier: "alias"},
 		"a bare specifier named like a path": {from: "hello/index.ts", specifier: "hello/old.ts"},
 		"an escaped ? isn't a query":         {from: "hello/index.ts", specifier: "./old.ts%3Fv=1"},
+		"' isn't encoded in fragments":       {from: "hello/index.ts", specifier: "./old.ts?q='#f%27"},
 	} {
 		if got, ok := importMap.lookup(tc.from, tc.specifier); ok {
 			t.Errorf("%s: lookup(%q, %q) = %q, want no mapping", name, tc.from, tc.specifier, got)

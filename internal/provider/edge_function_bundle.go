@@ -507,7 +507,7 @@ func importMapLocation(dir, relative string) (string, bool) {
 	if joined == ".." || strings.HasPrefix(joined, "../") {
 		return "", false
 	}
-	return bundleFileLocation(joined, isDir) + encodeURLPath(suffix, false), true
+	return bundleFileLocation(joined, isDir) + encodeURLSuffix(suffix), true
 }
 
 // Splits a relative URL into its path and its query and fragment.
@@ -521,7 +521,7 @@ func splitURLSuffix(relative string) (string, string) {
 // Joins a relative URL path to a directory in the bundle, percent-encoded as in a URL, and reports whether the result
 // is a directory.
 func joinURLPath(dir, relative string) (string, bool) {
-	segments := strings.Split(encodeURLPath(relative, false), "/")
+	segments := strings.Split(percentEncodeURLPart(relative, urlPathEscapes), "/")
 	for i, segment := range segments {
 		switch strings.ToLower(segment) {
 		case "%2e":
@@ -531,14 +531,31 @@ func joinURLPath(dir, relative string) (string, bool) {
 		}
 	}
 	last := segments[len(segments)-1]
-	return path.Join(encodeURLPath(dir, true), strings.Join(segments, "/")), last == "" || last == "." || last == ".."
+	return path.Join(percentEncodeURLPart(dir, filePathEscapes), strings.Join(segments, "/")), last == "" || last == "." || last == ".."
 }
 
-// Percent-encodes the characters that a URL doesn't allow, and "%", "?" and "#" in file paths.
-func encodeURLPath(p string, isFilePath bool) string {
+// Characters that a URL percent-encodes in each part, besides controls, spaces and non-ASCII characters.
+const (
+	urlPathEscapes     = "\"<>`{}"
+	filePathEscapes    = urlPathEscapes + "%?#"
+	urlQueryEscapes    = "\"#<>'"
+	urlFragmentEscapes = "\"<>`"
+)
+
+// Percent-encodes a query and fragment as in a URL.
+func encodeURLSuffix(suffix string) string {
+	query, fragment, hasFragment := strings.Cut(suffix, "#")
+	if !hasFragment {
+		return percentEncodeURLPart(query, urlQueryEscapes)
+	}
+	return percentEncodeURLPart(query, urlQueryEscapes) + "#" + percentEncodeURLPart(fragment, urlFragmentEscapes)
+}
+
+// Percent-encodes controls, spaces, non-ASCII characters and the given characters.
+func percentEncodeURLPart(s, escapes string) string {
 	var encoded strings.Builder
-	for _, c := range []byte(p) {
-		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"<>`{}", c) >= 0 || (isFilePath && strings.IndexByte("%?#", c) >= 0) {
+	for _, c := range []byte(s) {
+		if c <= ' ' || c >= 0x7f || strings.IndexByte(escapes, c) >= 0 {
 			fmt.Fprintf(&encoded, "%%%02X", c)
 		} else {
 			encoded.WriteByte(c)
@@ -597,7 +614,7 @@ func (m *bundleImportMap) lookup(from, specifier string) (string, bool) {
 		}
 		normalized = location
 	}
-	importer := bundleFileLocation(encodeURLPath(from, true), false)
+	importer := bundleFileLocation(percentEncodeURLPart(from, filePathEscapes), false)
 	for _, scope := range m.scopes {
 		if importer == scope.prefix || (strings.HasSuffix(scope.prefix, "/") && strings.HasPrefix(importer, scope.prefix)) {
 			if mapped, ok := matchImportMapEntry(scope.imports, normalized); ok {
