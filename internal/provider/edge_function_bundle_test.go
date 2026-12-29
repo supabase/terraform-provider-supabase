@@ -553,6 +553,37 @@ func TestBuildEdgeFunctionBundle_UnreadableDirectory(t *testing.T) {
 	}
 }
 
+// A symlink loop fails the bundle only where an include pattern can match it.
+func TestBuildEdgeFunctionBundle_SymlinkLoops(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		loop, include string
+		wantErr       bool
+	}{
+		"outside the pattern":      {loop: "loop", include: "data.txt"},
+		"the included file":        {loop: "data.txt", include: "data.txt", wantErr: true},
+		"in an included directory": {loop: "shared/loop", include: "shared/**", wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeTestFiles(t, t.TempDir(), map[string]string{
+				"index.ts":     `export {};`,
+				"shared/a.txt": `a`,
+			})
+			if tc.loop != "data.txt" {
+				writeTestFiles(t, dir, map[string]string{"data.txt": `data`})
+			}
+			loop := filepath.Join(dir, filepath.FromSlash(tc.loop))
+			testSymlink(t, filepath.Base(loop), loop)
+			_, err := buildEdgeFunctionBundle(dir, "index.ts", []string{tc.include})
+			if (err != nil) != tc.wantErr {
+				t.Errorf("error = %v, want an error: %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestBuildEdgeFunctionBundle_Errors(t *testing.T) {
 	t.Parallel()
 

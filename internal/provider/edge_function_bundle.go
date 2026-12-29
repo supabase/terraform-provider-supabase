@@ -273,14 +273,7 @@ func (b *bundleBuilder) addMatches(pattern string) error {
 	}
 	start := strings.Join(segments[:literal], "/")
 
-	var matches []string
-	err = b.walk(start, func(dir string) bool {
-		return canMatchBelow(segments, strings.Split(dir, "/"))
-	}, func(name string) {
-		if matchBundlePattern(segments, strings.Split(name, "/")) {
-			matches = append(matches, name)
-		}
-	})
+	matches, err := b.walk(start, segments)
 	if err != nil {
 		return err
 	}
@@ -295,9 +288,10 @@ func (b *bundleBuilder) addMatches(pattern string) error {
 	return nil
 }
 
-// Calls `visit` with the name of every file below a directory, following symlinks to directories but not around
-// a cycle. Subdirectories are entered when `enter` returns true.
-func (b *bundleBuilder) walk(dir string, enter func(dir string) bool, visit func(name string)) error {
+// Returns the files below a directory that match a pattern, following symlinks to directories but not around a cycle.
+// Entries that the pattern can't match aren't read.
+func (b *bundleBuilder) walk(dir string, pattern []string) ([]string, error) {
+	var matches []string
 	var walkDir func(dir string, parents []string) error
 	walkDir = func(dir string, parents []string) error {
 		local := b.localPath(dir)
@@ -317,6 +311,12 @@ func (b *bundleBuilder) walk(dir string, enter func(dir string) bool, visit func
 		}
 		for _, entry := range entries {
 			name := path.Join(dir, entry.Name())
+			segments := strings.Split(name, "/")
+			isMatch := matchBundlePattern(pattern, segments)
+			canMatch := canMatchBelow(pattern, segments)
+			if !isMatch && !canMatch {
+				continue
+			}
 			info, err := os.Stat(b.localPath(name))
 			if errors.Is(err, fs.ErrNotExist) {
 				// A broken symlink.
@@ -325,15 +325,12 @@ func (b *bundleBuilder) walk(dir string, enter func(dir string) bool, visit func
 			if err != nil {
 				return fmt.Errorf("unable to read %s: %w", b.localPath(name), err)
 			}
-			if info.IsDir() {
-				if !enter(name) {
-					continue
-				}
+			if info.IsDir() && canMatch {
 				if err := walkDir(name, append(parents, resolved)); err != nil {
 					return err
 				}
-			} else if info.Mode().IsRegular() {
-				visit(name)
+			} else if info.Mode().IsRegular() && isMatch {
+				matches = append(matches, name)
 			}
 		}
 		return nil
@@ -341,7 +338,8 @@ func (b *bundleBuilder) walk(dir string, enter func(dir string) bool, visit func
 	if dir == "" {
 		dir = "."
 	}
-	return walkDir(dir, nil)
+	err := walkDir(dir, nil)
+	return matches, err
 }
 
 // Splits an include pattern into its segments. Each segment is either ** or a pattern in the
