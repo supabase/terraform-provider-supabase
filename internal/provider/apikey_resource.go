@@ -11,7 +11,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
@@ -22,6 +21,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/oapi-codegen/nullable"
 
+	"github.com/supabase/terraform-provider-supabase/internal/client"
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
 	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
@@ -31,17 +31,22 @@ import (
 var (
 	_ resource.Resource                = &apiKeyResource{}
 	_ resource.ResourceWithImportState = &apiKeyResource{}
+	_ resource.ResourceWithIdentity    = &apiKeyResource{}
 )
 
 func NewApiKeyResource() resource.Resource {
-	r := apiKeyResource{}
-	r.SetName("apikey")
-	return &r
+	return framework.NewResourceWithIdentity(&apiKeyResource{}, "apikey",
+		framework.WithIdentityAttribute("id", "UUID of the key: the `id` field in the output of `supabase projects api-keys --output json`.", framework.IdentityTypeNameString, true),
+		framework.WithIdentityAttribute("project_ref", "Reference ID of the project the key belongs to.", framework.IdentityTypeNameString, true),
+		framework.WithClientImporter(func(c client.ClientFunc) framework.CustomImporter {
+			return &apiKeyImporter{client: c}
+		}),
+	)
 }
 
 // apiKeyResource defines the resource implementation.
 type apiKeyResource struct {
-	framework.ResourceWithConfigure
+	framework.ResourceWithIdentity
 }
 
 var secretJwtTemplateAttrTypes = map[string]attr.Type{
@@ -75,7 +80,7 @@ type ApiKeyResourceModel struct {
 	Id                types.String `tfsdk:"id"`
 }
 
-func (d *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *apiKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Creates and manages an API key for a Supabase project. " +
 			"Use a `secret` key in server-side code, where it has elevated privileges and bypasses Row Level Security (RLS), " +
@@ -227,14 +232,25 @@ func (r *apiKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-func (r *apiKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	projectRef, apiKeyID, diag := resolveAPIKeyImportID(ctx, r.Client(), req.ID)
-	if diag != nil {
-		resp.Diagnostics.Append(diag)
-		return
+type apiKeyImporter struct {
+	client client.ClientFunc
+}
+
+func (a *apiKeyImporter) Import(ctx context.Context, id string) (map[string]any, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	projectRef, apiKeyID, d := resolveAPIKeyImportID(ctx, a.client(), id)
+	diags.Append(d)
+	if diags.HasError() {
+		return nil, diags
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_ref"), types.StringValue(projectRef))...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), types.StringValue(apiKeyID))...)
+
+	result := map[string]any{
+		"project_ref": projectRef,
+		"id":          apiKeyID,
+	}
+
+	return result, diags
 }
 
 func resolveAPIKeyImportID(ctx context.Context, client *api.ClientWithResponses, importID string) (projectRef, apiKeyID string, _ diag.Diagnostic) {
@@ -411,7 +427,13 @@ func (r *apiKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 
 // readApiKeyDatabase refreshes state from the API. It returns an errs.NotFoundErr when the key no longer exists.
 func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client *api.ClientWithResponses) error {
-	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), uuid.MustParse(state.Id.ValueString()), &api.V1GetProjectApiKeyParams{Reveal: new(true)})
+	// An import by identity can set any ID.
+	keyID, err := uuid.Parse(state.Id.ValueString())
+	if err != nil {
+		return fmt.Errorf("unable to read api key, the id %q is not a UUID: %w", state.Id.ValueString(), err)
+	}
+
+	httpResp, err := client.V1GetProjectApiKeyWithResponse(ctx, state.ProjectRef.ValueString(), keyID, &api.V1GetProjectApiKeyParams{Reveal: new(true)})
 	if err != nil {
 		return fmt.Errorf("unable to read api key, got error: %w", err)
 	}
