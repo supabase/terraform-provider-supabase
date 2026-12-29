@@ -67,7 +67,7 @@ func TestWithIdentity_ImportState(t *testing.T) {
 
 	tests := map[string]struct {
 		id       string
-		options  []Option
+		options  []IdentityOption
 		importer *fakeImporter
 		// want holds the attributes expected in state. Every other attribute must be null.
 		want        map[string]attr.Value
@@ -76,12 +76,12 @@ func TestWithIdentity_ImportState(t *testing.T) {
 	}{
 		"passes the ID through to the only identity attribute": {
 			id:      "abc",
-			options: []Option{idAttribute},
+			options: []IdentityOption{idAttribute},
 			want:    map[string]attr.Value{"id": types.StringValue("abc")},
 		},
 		"passes the ID through to an attribute not named id": {
 			id:      "abc",
-			options: []Option{refAttribute},
+			options: []IdentityOption{refAttribute},
 			want:    map[string]attr.Value{"project_ref": types.StringValue("abc")},
 		},
 		"fails without identity attributes or an importer": {
@@ -90,11 +90,11 @@ func TestWithIdentity_ImportState(t *testing.T) {
 		},
 		"fails with several identity attributes and no importer": {
 			id:         "ref/abc",
-			options:    []Option{idAttribute, refAttribute},
+			options:    []IdentityOption{idAttribute, refAttribute},
 			wantErrors: []string{"Import Error"},
 		},
 		"fails without an import ID": {
-			options:    []Option{idAttribute},
+			options:    []IdentityOption{idAttribute},
 			wantErrors: []string{"Import Error"},
 		},
 		"fails without an import ID before calling the importer": {
@@ -103,7 +103,7 @@ func TestWithIdentity_ImportState(t *testing.T) {
 		},
 		"sets the importer's values of every type": {
 			id:      "ref/abc",
-			options: []Option{idAttribute, refAttribute},
+			options: []IdentityOption{idAttribute, refAttribute},
 			importer: &fakeImporter{result: map[string]any{
 				"id":          "abc",
 				"project_ref": types.StringValue("ref"),
@@ -442,8 +442,8 @@ func identityTestSchema() schema.Schema {
 }
 
 // newIdentityTestResource gives r an identity and returns it in its wrapper.
-func newIdentityTestResource(r identifiableResource, options ...Option) resource.Resource {
-	return NewResourceWithIdentity(r, "test", append([]Option{
+func newIdentityTestResource(r identifiableResource, options ...IdentityOption) resource.Resource {
+	return NewResourceWithIdentity(r, "test", append([]IdentityOption{
 		WithIdentityAttribute("id", "", IdentityTypeNameString, true),
 		WithIdentityAttribute("project_ref", "", IdentityTypeNameString, true),
 		WithIdentityAttribute("count64", "", IdentityTypeNameInt64, false),

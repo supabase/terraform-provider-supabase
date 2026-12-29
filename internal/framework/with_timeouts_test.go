@@ -126,7 +126,7 @@ func TestTimeoutOptions(t *testing.T) {
 
 	want := defaultTimeout{duration: 5 * time.Minute, description: "How long to wait."}
 	tests := map[string]struct {
-		option func(time.Duration, string) Option
+		option func(time.Duration, string) IdentityOption
 		want   WithTimeouts
 	}{
 		"WithCreateTimeout": {option: WithCreateTimeout, want: WithTimeouts{create: want}},

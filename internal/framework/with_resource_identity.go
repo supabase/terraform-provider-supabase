@@ -173,13 +173,13 @@ type identifiableResource interface {
 	setIdentity(context.Context, tfsdk.State, *tfsdk.ResourceIdentity) diag.Diagnostics
 }
 
-// Option configures a resource created with NewResourceWithIdentity.
-type Option func(identifiableResource)
+// IdentityOption configures a resource created with NewResourceWithIdentity.
+type IdentityOption func(identifiableResource)
 
 // NewResourceWithIdentity sets the name of r, which gives the type name supabase_<name>, applies the options to it and
 // returns it in a wrapper that saves its identity after Create, Read and Update. r must be a pointer to a struct that
 // embeds ResourceWithIdentity.
-func NewResourceWithIdentity(r identifiableResource, name string, options ...Option) resource.Resource {
+func NewResourceWithIdentity(r identifiableResource, name string, options ...IdentityOption) resource.Resource {
 	r.SetName(name)
 	for _, o := range options {
 		o(r)
@@ -189,7 +189,7 @@ func NewResourceWithIdentity(r identifiableResource, name string, options ...Opt
 
 // WithIdentityAttribute adds an attribute to the resource's identity. An attribute that isn't required for import is
 // optional.
-func WithIdentityAttribute(attribute, description string, typeName typeName, requiredForImport bool) Option {
+func WithIdentityAttribute(attribute, description string, typeName typeName, requiredForImport bool) IdentityOption {
 	return func(r identifiableResource) {
 		r.addIdentity(identity{
 			name:              attribute,
@@ -203,14 +203,14 @@ func WithIdentityAttribute(attribute, description string, typeName typeName, req
 // WithMutableIdentity lets the resource's identity change during its lifetime. Without it, Terraform reports an error when
 // Read or Update returns another identity than the one in state. Use it only for an object whose identity attributes can
 // change without replacing it.
-func WithMutableIdentity() Option {
+func WithMutableIdentity() IdentityOption {
 	return func(r identifiableResource) {
 		r.setMutableIdentity()
 	}
 }
 
 // WithImporter imports the resource with im. Use WithClientImporter for an importer that calls the API.
-func WithImporter(im CustomImporter) Option {
+func WithImporter(im CustomImporter) IdentityOption {
 	return func(r identifiableResource) {
 		r.setImporter(im)
 	}
@@ -218,7 +218,7 @@ func WithImporter(im CustomImporter) Option {
 
 // WithClientImporter imports the resource with the importer that newImporter returns. The client isn't configured yet
 // when newImporter runs, so the importer must keep the function and call it when it imports.
-func WithClientImporter(newImporter func(client.ClientFunc) CustomImporter) Option {
+func WithClientImporter(newImporter func(client.ClientFunc) CustomImporter) IdentityOption {
 	return func(r identifiableResource) {
 		r.setImporter(newImporter(r.Client))
 	}

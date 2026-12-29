@@ -36,7 +36,7 @@ var (
 
 func NewApiKeyResource() resource.Resource {
 	return framework.NewResourceWithIdentity(&apiKeyResource{}, "apikey",
-		framework.WithIdentityAttribute("id", "UUID of the key, as shown by supabase projects api-keys.", framework.IdentityTypeNameString, true),
+		framework.WithIdentityAttribute("id", "UUID of the key: the `id` field in the output of `supabase projects api-keys --output json`.", framework.IdentityTypeNameString, true),
 		framework.WithIdentityAttribute("project_ref", "Reference ID of the project the key belongs to.", framework.IdentityTypeNameString, true),
 		framework.WithClientImporter(func(c client.ClientFunc) framework.CustomImporter {
 			return &apiKeyImporter{client: c}

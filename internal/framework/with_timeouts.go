@@ -59,7 +59,7 @@ type timeoutsResource interface {
 
 // timeoutOption returns an option that calls set with the resource. It panics if the resource doesn't embed
 // WithTimeouts: that's a mistake in the resource's constructor, and ignoring it would hide the missing timeout.
-func timeoutOption(name string, set func(timeoutsResource)) Option {
+func timeoutOption(name string, set func(timeoutsResource)) IdentityOption {
 	return func(r identifiableResource) {
 		t, ok := r.(timeoutsResource)
 		if !ok {
@@ -70,22 +70,22 @@ func timeoutOption(name string, set func(timeoutsResource)) Option {
 }
 
 // WithCreateTimeout sets the default create timeout, as SetDefaultCreateTimeout does. The resource must embed WithTimeouts.
-func WithCreateTimeout(d time.Duration, description string) Option {
+func WithCreateTimeout(d time.Duration, description string) IdentityOption {
 	return timeoutOption("WithCreateTimeout", func(r timeoutsResource) { r.SetDefaultCreateTimeout(d, description) })
 }
 
 // WithReadTimeout sets the default read timeout, as SetDefaultReadTimeout does. The resource must embed WithTimeouts.
-func WithReadTimeout(d time.Duration, description string) Option {
+func WithReadTimeout(d time.Duration, description string) IdentityOption {
 	return timeoutOption("WithReadTimeout", func(r timeoutsResource) { r.SetDefaultReadTimeout(d, description) })
 }
 
 // WithUpdateTimeout sets the default update timeout, as SetDefaultUpdateTimeout does. The resource must embed WithTimeouts.
-func WithUpdateTimeout(d time.Duration, description string) Option {
+func WithUpdateTimeout(d time.Duration, description string) IdentityOption {
 	return timeoutOption("WithUpdateTimeout", func(r timeoutsResource) { r.SetDefaultUpdateTimeout(d, description) })
 }
 
 // WithDeleteTimeout sets the default delete timeout, as SetDefaultDeleteTimeout does. The resource must embed WithTimeouts.
-func WithDeleteTimeout(d time.Duration, description string) Option {
+func WithDeleteTimeout(d time.Duration, description string) IdentityOption {
 	return timeoutOption("WithDeleteTimeout", func(r timeoutsResource) { r.SetDefaultDeleteTimeout(d, description) })
 }
 

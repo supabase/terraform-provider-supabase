@@ -107,11 +107,11 @@ func TestIdentitySaver_Metadata(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		options     []Option
+		options     []IdentityOption
 		wantMutable bool
 	}{
 		"identity can't change by default":             {},
-		"identity can change with WithMutableIdentity": {options: []Option{WithMutableIdentity()}, wantMutable: true},
+		"identity can change with WithMutableIdentity": {options: []IdentityOption{WithMutableIdentity()}, wantMutable: true},
 	}
 
 	for name, tc := range tests {
