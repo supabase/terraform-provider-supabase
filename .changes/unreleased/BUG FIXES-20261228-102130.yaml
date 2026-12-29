@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Send `features.purgeCache` in `storage`, and detect changes made to it outside Terraform'
+time: 2026-12-28T10:21:30-05:00
+custom:
+    PR: "571"
