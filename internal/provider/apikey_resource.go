@@ -46,8 +46,7 @@ func NewApiKeyResource() resource.Resource {
 
 // apiKeyResource defines the resource implementation.
 type apiKeyResource struct {
-	framework.ResourceWithConfigure
-	framework.WithIdentity
+	framework.ResourceWithIdentity
 }
 
 var secretJwtTemplateAttrTypes = map[string]attr.Type{

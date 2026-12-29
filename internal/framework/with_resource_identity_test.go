@@ -21,10 +21,9 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/client"
 )
 
-// identityTestResource embeds the structs that NewResourceWithIdentity needs, as a resource does.
+// identityTestResource embeds ResourceWithIdentity, as a resource does.
 type identityTestResource struct {
-	ResourceWithConfigure
-	WithIdentity
+	ResourceWithIdentity
 	// apply changes the state in Create, Read and Update.
 	apply func(*tfsdk.State, *diag.Diagnostics)
 }
@@ -182,7 +181,7 @@ func TestWithIdentity_ImportState(t *testing.T) {
 			r := &identityTestResource{}
 			NewResourceWithIdentity(r, "test", options...)
 
-			resp := importTestState(t, &r.WithIdentity, tc.id)
+			resp := importTestState(t, &r.withIdentity, tc.id)
 
 			var gotErrors []string
 			for _, d := range resp.Diagnostics.Errors() {
@@ -208,14 +207,14 @@ func TestWithIdentity_ImportState(t *testing.T) {
 	}
 }
 
-func TestWithIdentity_NilCustomImporter(t *testing.T) {
+func TestWithIdentity_NilImporter(t *testing.T) {
 	t.Parallel()
 
 	r := &identityTestResource{}
 	NewResourceWithIdentity(r, "test", WithIdentityAttribute("id", "", IdentityTypeNameString, true))
-	r.WithCustomImporter(nil)
+	r.setImporter(nil)
 
-	resp := importTestState(t, &r.WithIdentity, "abc")
+	resp := importTestState(t, &r.withIdentity, "abc")
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("ImportState: %v", resp.Diagnostics)
 	}
@@ -443,7 +442,7 @@ func identityTestSchema() schema.Schema {
 }
 
 // newIdentityTestResource gives r an identity and returns it in its wrapper.
-func newIdentityTestResource(r identifier, options ...Option) resource.Resource {
+func newIdentityTestResource(r identifiableResource, options ...Option) resource.Resource {
 	return NewResourceWithIdentity(r, "test", append([]Option{
 		WithIdentityAttribute("id", "", IdentityTypeNameString, true),
 		WithIdentityAttribute("project_ref", "", IdentityTypeNameString, true),
@@ -469,7 +468,7 @@ func nullTestIdentity(t *testing.T, r *identityTestResource) *tfsdk.ResourceIden
 }
 
 // importTestState calls ImportState with an empty state, as Terraform does.
-func importTestState(t *testing.T, w *WithIdentity, id string) *resource.ImportStateResponse {
+func importTestState(t *testing.T, w *withIdentity, id string) *resource.ImportStateResponse {
 	t.Helper()
 	resp := &resource.ImportStateResponse{State: nullTestState(t)}
 	w.ImportState(t.Context(), resource.ImportStateRequest{ID: id}, resp)

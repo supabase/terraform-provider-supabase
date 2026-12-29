@@ -12,7 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-func TestIdentityResource_SavesIdentity(t *testing.T) {
+func TestIdentitySaver_SavesIdentity(t *testing.T) {
 	t.Parallel()
 
 	setID := func(id string) func(*tfsdk.State, *diag.Diagnostics) {
@@ -103,15 +103,42 @@ func TestIdentityResource_SavesIdentity(t *testing.T) {
 	}
 }
 
-func TestIdentityResource_OptionalInterfaces(t *testing.T) {
+func TestIdentitySaver_Metadata(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		options     []Option
+		wantMutable bool
+	}{
+		"identity can't change by default":             {},
+		"identity can change with WithMutableIdentity": {options: []Option{WithMutableIdentity()}, wantMutable: true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			resp := &resource.MetadataResponse{}
+			newIdentityTestResource(&identityTestResource{}, tc.options...).Metadata(t.Context(), resource.MetadataRequest{ProviderTypeName: "supabase"}, resp)
+			if resp.TypeName != "supabase_test" {
+				t.Errorf("type name = %q, want %q", resp.TypeName, "supabase_test")
+			}
+			if got := resp.ResourceBehavior.MutableIdentity; got != tc.wantMutable {
+				t.Errorf("MutableIdentity = %t, want %t", got, tc.wantMutable)
+			}
+		})
+	}
+}
+
+func TestIdentitySaver_OptionalInterfaces(t *testing.T) {
 	t.Parallel()
 
 	// callAll calls every optional method through the wrapper and returns how many values the methods returned.
 	callAll := func(t *testing.T, r resource.Resource) int {
 		t.Helper()
-		w, ok := r.(*identityResource)
+		w, ok := r.(*identitySaver)
 		if !ok {
-			t.Fatalf("NewResourceWithIdentity returned %T, want *identityResource", r)
+			t.Fatalf("NewResourceWithIdentity returned %T, want *identitySaver", r)
 		}
 		w.ValidateConfig(t.Context(), resource.ValidateConfigRequest{}, &resource.ValidateConfigResponse{})
 		w.ModifyPlan(t.Context(), resource.ModifyPlanRequest{}, &resource.ModifyPlanResponse{})

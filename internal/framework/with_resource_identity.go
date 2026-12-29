@@ -16,9 +16,17 @@ import (
 	"github.com/supabase/terraform-provider-supabase/internal/client"
 )
 
-type WithIdentity struct {
-	importer CustomImporter
-	identity []identity
+// ResourceWithIdentity is embedded by resources that have an identity. Create them with NewResourceWithIdentity.
+// Resources without an identity embed ResourceWithConfigure.
+type ResourceWithIdentity struct {
+	ResourceWithConfigure
+	withIdentity
+}
+
+type withIdentity struct {
+	importer        CustomImporter
+	identity        []identity
+	mutableIdentity bool
 }
 
 type identity struct {
@@ -46,7 +54,7 @@ func (a identity) schemaAttribute() identityschema.Attribute {
 	}
 }
 
-func (i *WithIdentity) IdentitySchema(_ context.Context, _ resource.IdentitySchemaRequest, response *resource.IdentitySchemaResponse) {
+func (i *withIdentity) IdentitySchema(_ context.Context, _ resource.IdentitySchemaRequest, response *resource.IdentitySchemaResponse) {
 	attributes := make(map[string]identityschema.Attribute, len(i.identity))
 	for _, v := range i.identity {
 		attributes[v.name] = v.schemaAttribute()
@@ -55,7 +63,7 @@ func (i *WithIdentity) IdentitySchema(_ context.Context, _ resource.IdentitySche
 	response.IdentitySchema = identityschema.Schema{Attributes: attributes}
 }
 
-func (i *WithIdentity) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
+func (i *withIdentity) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	if request.ID == "" {
 		i.importByIdentity(ctx, request, response)
 		return
@@ -88,7 +96,7 @@ func (i *WithIdentity) ImportState(ctx context.Context, request resource.ImportS
 
 // importByIdentity copies the identity of an import block to the state attributes with the same names. Read fills in the
 // rest.
-func (i *WithIdentity) importByIdentity(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
+func (i *withIdentity) importByIdentity(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	if len(i.identity) == 0 || request.Identity == nil || request.Identity.Raw.IsFullyNull() {
 		response.Diagnostics.AddError("Import Error", "Provide an import ID or a resource identity to import the resource.")
 		return
@@ -116,7 +124,7 @@ func (i *WithIdentity) importByIdentity(ctx context.Context, request resource.Im
 }
 
 // setIdentity copies the identity attributes from state to identity.
-func (i *WithIdentity) setIdentity(ctx context.Context, state tfsdk.State, identity *tfsdk.ResourceIdentity) diag.Diagnostics {
+func (i *withIdentity) setIdentity(ctx context.Context, state tfsdk.State, identity *tfsdk.ResourceIdentity) diag.Diagnostics {
 	var diags diag.Diagnostics
 	if identity == nil {
 		return diags
@@ -134,45 +142,55 @@ func (i *WithIdentity) setIdentity(ctx context.Context, state tfsdk.State, ident
 	return diags
 }
 
-func (i *WithIdentity) WithCustomImporter(im CustomImporter) {
+func (i *withIdentity) setImporter(im CustomImporter) {
 	i.importer = im
 }
 
-func (i *WithIdentity) addIdentity(a identity) {
+func (i *withIdentity) addIdentity(a identity) {
 	i.identity = append(i.identity, a)
 }
 
-// identifier is a resource that embeds both ResourceWithConfigure and WithIdentity.
-type identifier interface {
+func (i *withIdentity) setMutableIdentity() {
+	i.mutableIdentity = true
+}
+
+func (i *withIdentity) hasMutableIdentity() bool {
+	return i.mutableIdentity
+}
+
+// identifiableResource is a resource that embeds ResourceWithIdentity.
+type identifiableResource interface {
 	resource.ResourceWithConfigure
 	resource.ResourceWithIdentity
 	resource.ResourceWithImportState
 
 	SetName(string)
 	Client() *api.ClientWithResponses
-	WithCustomImporter(CustomImporter)
+	setImporter(CustomImporter)
 	addIdentity(identity)
+	setMutableIdentity()
+	hasMutableIdentity() bool
 	setIdentity(context.Context, tfsdk.State, *tfsdk.ResourceIdentity) diag.Diagnostics
 }
 
 // Option configures a resource created with NewResourceWithIdentity.
-type Option func(identifier)
+type Option func(identifiableResource)
 
 // NewResourceWithIdentity sets the name of r, which gives the type name supabase_<name>, applies the options to it and
 // returns it in a wrapper that saves its identity after Create, Read and Update. r must be a pointer to a struct that
-// embeds ResourceWithConfigure and WithIdentity.
-func NewResourceWithIdentity(r identifier, name string, options ...Option) resource.Resource {
+// embeds ResourceWithIdentity.
+func NewResourceWithIdentity(r identifiableResource, name string, options ...Option) resource.Resource {
 	r.SetName(name)
 	for _, o := range options {
 		o(r)
 	}
-	return &identityResource{r}
+	return &identitySaver{r}
 }
 
 // WithIdentityAttribute adds an attribute to the resource's identity. An attribute that isn't required for import is
 // optional.
 func WithIdentityAttribute(attribute, description string, typeName typeName, requiredForImport bool) Option {
-	return func(r identifier) {
+	return func(r identifiableResource) {
 		r.addIdentity(identity{
 			name:              attribute,
 			description:       description,
@@ -182,18 +200,27 @@ func WithIdentityAttribute(attribute, description string, typeName typeName, req
 	}
 }
 
+// WithMutableIdentity lets the resource's identity change during its lifetime. Without it, Terraform reports an error when
+// Read or Update returns another identity than the one in state. Use it only for an object whose identity attributes can
+// change without replacing it.
+func WithMutableIdentity() Option {
+	return func(r identifiableResource) {
+		r.setMutableIdentity()
+	}
+}
+
 // WithImporter imports the resource with im. Use WithClientImporter for an importer that calls the API.
 func WithImporter(im CustomImporter) Option {
-	return func(r identifier) {
-		r.WithCustomImporter(im)
+	return func(r identifiableResource) {
+		r.setImporter(im)
 	}
 }
 
 // WithClientImporter imports the resource with the importer that newImporter returns. The client isn't configured yet
 // when newImporter runs, so the importer must keep the function and call it when it imports.
 func WithClientImporter(newImporter func(client.ClientFunc) CustomImporter) Option {
-	return func(r identifier) {
-		r.WithCustomImporter(newImporter(r.Client))
+	return func(r identifiableResource) {
+		r.setImporter(newImporter(r.Client))
 	}
 }
 
