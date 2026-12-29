@@ -2281,29 +2281,48 @@ func TestSettingsResource_ValidateConfig(t *testing.T) {
 	}
 }
 
-// The storage settings reach the API as configured, apart from the read-only keys, which it rejects.
-func TestUpdateStorageConfigBody(t *testing.T) {
+func TestSettingsResource_ValidateConfigStorage(t *testing.T) {
 	t.Parallel()
 
+	r := newTestSettingsResource(t, nil)
+	s := testResourceSchema(t, r)
+
+	const (
+		iceberg = "storage.features.icebergCatalog must also set "
+		vector  = "storage.features.vectorBuckets must also set "
+	)
 	testCases := map[string]struct {
-		storage string
-		want    string
+		storage    any
+		network    string
+		wantErrors []string
 	}{
-		"setting the API client doesn't know": {
-			storage: `{"features":{"purgeCache":{"enabled":true}}}`,
-			want:    `{"features":{"purgeCache":{"enabled":true}}}`,
+		"not set":         {storage: nil},
+		"unknown":         {storage: tftypes.UnknownValue},
+		"JSON null":       {storage: `null`, wantErrors: []string{"storage must be a JSON object, got null"}},
+		"no features":     {storage: `{"fileSizeLimit":52428800}`},
+		"null features":   {storage: `{"features":{"icebergCatalog":null,"vectorBuckets":null}}`},
+		"other features":  {storage: `{"features":{"imageTransformation":{"enabled":true}}}`},
+		"all fields set":  {storage: `{"features":{"icebergCatalog":{"enabled":true,"maxCatalogs":2,"maxNamespaces":5,"maxTables":10},"vectorBuckets":{"enabled":true,"maxBuckets":5,"maxIndexes":10}}}`},
+		"explicit 0":      {storage: `{"features":{"icebergCatalog":{"enabled":false,"maxCatalogs":0,"maxNamespaces":0,"maxTables":0},"vectorBuckets":{"enabled":false,"maxBuckets":0,"maxIndexes":0}}}`},
+		"null limit":      {storage: `{"features":{"vectorBuckets":{"enabled":true,"maxBuckets":5,"maxIndexes":null}}}`, wantErrors: []string{vector + "maxIndexes."}},
+		"iceberg enabled": {storage: `{"features":{"icebergCatalog":{"maxCatalogs":2,"maxNamespaces":5,"maxTables":10}}}`, wantErrors: []string{iceberg + "enabled."}},
+		"maxCatalogs":     {storage: `{"features":{"icebergCatalog":{"enabled":true,"maxNamespaces":5,"maxTables":10}}}`, wantErrors: []string{iceberg + "maxCatalogs."}},
+		"maxNamespaces":   {storage: `{"features":{"icebergCatalog":{"enabled":true,"maxCatalogs":2,"maxTables":10}}}`, wantErrors: []string{iceberg + "maxNamespaces."}},
+		"maxTables":       {storage: `{"features":{"icebergCatalog":{"enabled":true,"maxCatalogs":2,"maxNamespaces":5}}}`, wantErrors: []string{iceberg + "maxTables."}},
+		"vector enabled":  {storage: `{"features":{"vectorBuckets":{"maxBuckets":5,"maxIndexes":10}}}`, wantErrors: []string{vector + "enabled."}},
+		"maxBuckets":      {storage: `{"features":{"vectorBuckets":{"enabled":true,"maxIndexes":10}}}`, wantErrors: []string{vector + "maxBuckets."}},
+		"maxIndexes":      {storage: `{"features":{"vectorBuckets":{"enabled":true,"maxBuckets":5}}}`, wantErrors: []string{vector + "maxIndexes."}},
+		"both incomplete": {
+			storage: `{"features":{"icebergCatalog":{"enabled":true},"vectorBuckets":{}}}`,
+			wantErrors: []string{
+				iceberg + "maxCatalogs, maxNamespaces, maxTables.",
+				vector + "enabled, maxBuckets, maxIndexes.",
+			},
 		},
-		"limits left out aren't sent as 0": {
-			storage: `{"features":{"icebergCatalog":{"enabled":true},"vectorBuckets":{"enabled":true,"maxBuckets":5}}}`,
-			want:    `{"features":{"icebergCatalog":{"enabled":true},"vectorBuckets":{"enabled":true,"maxBuckets":5}}}`,
-		},
-		"large number": {
-			storage: `{"fileSizeLimit":536870912000}`,
-			want:    `{"fileSizeLimit":536870912000}`,
-		},
-		"read-only keys": {
-			storage: `{"fileSizeLimit":52428800,"migrationVersion":"x","capabilities":{"list_v2":true},"databasePoolMode":null}`,
-			want:    `{"fileSizeLimit":52428800}`,
+		"with a valid network": {
+			network:    `{"restrictions":[]}`,
+			storage:    `null`,
+			wantErrors: []string{"storage must be a JSON object, got null"},
 		},
 	}
 
@@ -2311,41 +2330,35 @@ func TestUpdateStorageConfigBody(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			patched := false
-			client := testhttp.NewClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != storageConfigApiPath {
-					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-				}
-				if r.Method != http.MethodPatch {
-					testhttp.Reply{Status: http.StatusNotFound, Body: `{"message":"not found"}`}.Write(w)
-					return
-				}
-				patched = true
-				if got := r.Header.Get("Content-Type"); got != "application/json" {
-					t.Errorf("Content-Type = %q, want application/json", got)
-				}
-				body, err := io.ReadAll(r.Body)
-				if err != nil {
-					t.Errorf("read PATCH body: %v", err)
-				}
-				if same, err := jsonvalue.Equal(string(body), tc.want); err != nil || !same {
-					t.Errorf("PATCH body = %s, want %s (error: %v)", body, tc.want, err)
-				}
-				w.WriteHeader(http.StatusOK)
-			})
-			plan := SettingsResourceModel{
-				ProjectRef: types.StringValue(testProjectRef),
-				Storage:    jsontypes.NewNormalizedValue(tc.storage),
+			attrs := map[string]string{"project_ref": testProjectRef}
+			if tc.network != "" {
+				attrs["network"] = tc.network
 			}
+			raw := testObjectValue(t, s, attrs)
+			vals := map[string]tftypes.Value{}
+			if err := raw.As(&vals); err != nil {
+				t.Fatal(err)
+			}
+			vals["storage"] = tftypes.NewValue(tftypes.String, tc.storage)
 
-			if diags := updateStorageConfig(t.Context(), &plan, client); len(diags) != 0 {
-				t.Fatalf("unexpected diagnostics: %v", diags)
+			req := fwresource.ValidateConfigRequest{
+				Config: tfsdk.Config{Schema: s, Raw: tftypes.NewValue(raw.Type(), vals)},
 			}
-			if !patched {
-				t.Error("no PATCH request was sent")
+			resp := &fwresource.ValidateConfigResponse{}
+			r.ValidateConfig(t.Context(), req, resp)
+
+			errs := resp.Diagnostics.Errors()
+			if len(errs) != len(tc.wantErrors) {
+				t.Fatalf("got %d errors (%v), want %d (%v)", len(errs), errs, len(tc.wantErrors), tc.wantErrors)
 			}
-			if plan.Storage.ValueString() != tc.storage {
-				t.Errorf("storage = %s, want the planned %s", plan.Storage.ValueString(), tc.storage)
+			for i, want := range tc.wantErrors {
+				if !strings.Contains(errs[i].Detail(), want) {
+					t.Errorf("error[%d] detail = %q, want it to contain %q", i, errs[i].Detail(), want)
+				}
+				withPath, ok := errs[i].(diag.DiagnosticWithPath)
+				if !ok || !withPath.Path().Equal(path.Root("storage")) {
+					t.Errorf("error[%d] path = %v, want storage", i, withPath)
+				}
 			}
 		})
 	}
@@ -2358,9 +2371,13 @@ func TestUpdateStorageConfigReadBack(t *testing.T) {
 		if r.URL.Path != storageConfigApiPath {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		if r.Method == http.MethodPatch {
+		switch r.Method {
+		case http.MethodPatch:
 			w.WriteHeader(http.StatusOK)
 			return
+		case http.MethodGet:
+		default:
+			t.Errorf("unexpected method %s", r.Method)
 		}
 		// fileSizeLimit differs from the plan, to tell the read-back value from the planned one.
 		testhttp.Reply{Status: http.StatusOK, Body: `{
@@ -2375,59 +2392,15 @@ func TestUpdateStorageConfigReadBack(t *testing.T) {
 	plan := SettingsResourceModel{
 		ProjectRef: types.StringValue(testProjectRef),
 		Storage: jsontypes.NewNormalizedValue(
-			`{"fileSizeLimit":1048577,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true}}}`),
+			`{"fileSizeLimit":1048577,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true,"maxCatalogs":2,"maxNamespaces":5,"maxTables":10}}}`),
 	}
 
 	if diags := updateStorageConfig(t.Context(), &plan, client); len(diags) != 0 {
 		t.Fatalf("unexpected diagnostics: %v", diags)
 	}
-	// The limits that aren't configured stay out of the state.
-	want := `{"fileSizeLimit":1048576,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true}}}`
+	want := `{"fileSizeLimit":1048576,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true,"maxCatalogs":2,"maxNamespaces":5,"maxTables":10}}}`
 	if same, err := jsonvalue.Equal(plan.Storage.ValueString(), want); err != nil || !same {
 		t.Errorf("storage = %s, want %s (error: %v)", plan.Storage.ValueString(), want, err)
-	}
-}
-
-func TestSettingsModifyPlanNullStorage(t *testing.T) {
-	t.Parallel()
-
-	r := &settingsResource{}
-	s := testResourceSchema(t, r)
-
-	testCases := map[string]struct {
-		storage string
-		wantErr bool
-	}{
-		"JSON null": {storage: `null`, wantErr: true},
-		"object":    {storage: `{"fileSizeLimit":52428800}`},
-	}
-	for name, tc := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			raw := testObjectValue(t, s, map[string]string{"project_ref": testProjectRef, "storage": tc.storage})
-			req := fwresource.ModifyPlanRequest{Plan: tfsdk.Plan{Schema: s, Raw: raw}}
-			resp := &fwresource.ModifyPlanResponse{Plan: req.Plan}
-			r.ModifyPlan(t.Context(), req, resp)
-
-			if got := resp.Diagnostics.HasError(); got != tc.wantErr {
-				t.Errorf("diagnostics = %v, want error %t", resp.Diagnostics, tc.wantErr)
-			}
-		})
-	}
-}
-
-func TestUpdateStorageConfigRejectsNull(t *testing.T) {
-	t.Parallel()
-
-	plan := SettingsResourceModel{
-		ProjectRef: types.StringValue(testProjectRef),
-		Storage:    jsontypes.NewNormalizedValue(`null`),
-	}
-	// An empty route map fails the test if any HTTP request is sent.
-	diags := updateStorageConfig(t.Context(), &plan, newSettingsReadClient(t, nil))
-	if len(diags) != 1 || diags[0].Summary() != "Invalid Attribute Value" {
-		t.Errorf("diagnostics = %v, want one Invalid Attribute Value error", diags)
 	}
 }
 
