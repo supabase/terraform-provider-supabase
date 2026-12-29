@@ -30,10 +30,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 func testAccBranchLiveVariables(organizationID, projectName, gitBranch string, persistent bool) config.Variables {
@@ -93,7 +93,7 @@ func TestAccBranchResource_basic(t *testing.T) {
 						"password":   knownvalue.NotNull(),
 						"jwt_secret": knownvalue.NotNull(),
 						"version":    knownvalue.StringRegexp(regexp.MustCompile(`.+`)),
-						"status":     knownvalue.StringExact(string(api.BranchDetailResponseStatusACTIVEHEALTHY)),
+						"status":     knownvalue.StringExact(string(api.BranchDetailResponseOutputStatusACTIVEHEALTHY)),
 					})),
 				},
 			},
@@ -252,27 +252,27 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 
 	tests := map[string]struct {
 		// statuses are returned by successive branch detail requests. The last one repeats.
-		statuses []api.BranchDetailResponseStatus
+		statuses []api.BranchDetailResponseOutputStatus
 		// createTimeout sets timeouts.create when not empty.
 		createTimeout string
 		wantErr       string
 	}{
 		"waits until the branch is healthy": {
-			statuses: []api.BranchDetailResponseStatus{
-				api.BranchDetailResponseStatusUNKNOWN,
-				api.BranchDetailResponseStatusCOMINGUP,
-				api.BranchDetailResponseStatusACTIVEHEALTHY,
+			statuses: []api.BranchDetailResponseOutputStatus{
+				api.BranchDetailResponseOutputStatusUNKNOWN,
+				api.BranchDetailResponseOutputStatusCOMINGUP,
+				api.BranchDetailResponseOutputStatusACTIVEHEALTHY,
 			},
 		},
 		"fails when the branch fails to start": {
-			statuses: []api.BranchDetailResponseStatus{
-				api.BranchDetailResponseStatusCOMINGUP,
-				api.BranchDetailResponseStatusINITFAILED,
+			statuses: []api.BranchDetailResponseOutputStatus{
+				api.BranchDetailResponseOutputStatusCOMINGUP,
+				api.BranchDetailResponseOutputStatusINITFAILED,
 			},
 			wantErr: "terminal state: INIT_FAILED",
 		},
 		"fails when the branch is not healthy within timeouts.create": {
-			statuses:      []api.BranchDetailResponseStatus{api.BranchDetailResponseStatusCOMINGUP},
+			statuses:      []api.BranchDetailResponseOutputStatus{api.BranchDetailResponseOutputStatusCOMINGUP},
 			createTimeout: "1s",
 			wantErr:       "did not become active: timeout while waiting for state to become 'ACTIVE_HEALTHY'",
 		},
@@ -308,7 +308,7 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 					detailRequests++
 					// Like the API, report the Postgres version only once the branch is up.
 					version := ""
-					if status == api.BranchDetailResponseStatusACTIVEHEALTHY {
+					if status == api.BranchDetailResponseOutputStatusACTIVEHEALTHY {
 						version = "supabase-postgres-17.6.1.000"
 					}
 					fmt.Fprintf(w, `{"ref":"%s","db_host":"db.%s.supabase.co","db_port":5432,"db_user":"postgres","db_pass":"secret","jwt_secret":"jwt","postgres_version":"%s","status":"%s"}`,
@@ -384,7 +384,7 @@ func TestBranchResource_CreateWaitsForBranchToBecomeActive(t *testing.T) {
 				Password:  types.StringValue("secret"),
 				JwtSecret: types.StringValue("jwt"),
 				Version:   types.StringValue("supabase-postgres-17.6.1.000"),
-				Status:    types.StringValue(string(api.BranchDetailResponseStatusACTIVEHEALTHY)),
+				Status:    types.StringValue(string(api.BranchDetailResponseOutputStatusACTIVEHEALTHY)),
 			}
 			if gotDB != wantDB {
 				t.Errorf("database = %+v, want %+v", gotDB, wantDB)
@@ -485,7 +485,7 @@ func TestBranchResource_CreateRetriesFailedInsert(t *testing.T) {
 						testBranchUUID, testProjectRef, testBranchRef)
 				case r.Method == http.MethodGet && r.URL.Path == branchApiPath:
 					fmt.Fprintf(w, `{"ref":"%s","db_host":"db.%s.supabase.co","db_port":5432,"db_user":"postgres","db_pass":"secret","jwt_secret":"jwt","postgres_version":"supabase-postgres-17.6.1.000","status":"%s"}`,
-						testBranchRef, testBranchRef, api.BranchDetailResponseStatusACTIVEHEALTHY)
+						testBranchRef, testBranchRef, api.BranchDetailResponseOutputStatusACTIVEHEALTHY)
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					w.WriteHeader(http.StatusInternalServerError)
@@ -600,7 +600,7 @@ func TestBranchResource_UpdateKeepsPlannedValues(t *testing.T) {
 		Password:  types.StringValue("secret"),
 		JwtSecret: types.StringValue("jwt"),
 		Version:   types.StringValue("supabase-postgres-17.6.1.000"),
-		Status:    types.StringValue(string(api.BranchDetailResponseStatusACTIVEHEALTHY)),
+		Status:    types.StringValue(string(api.BranchDetailResponseOutputStatusACTIVEHEALTHY)),
 	})
 	if diags.HasError() {
 		t.Fatalf("building database object: %v", diags)

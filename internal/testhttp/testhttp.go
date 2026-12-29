@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/supabase/cli/pkg/api"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // RoundTripFunc is an http.RoundTripper that calls the function, so a test can answer requests without a network.

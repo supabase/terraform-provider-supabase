@@ -29,10 +29,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/oapi-codegen/nullable"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 	"github.com/supabase/terraform-provider-supabase/internal/wait"
 )
 
@@ -691,7 +691,7 @@ func updateDatabaseConfig(ctx context.Context, plan *SettingsResourceModel, clie
 }
 
 // decodeDatabaseConfig decodes a postgres config API response as a generic JSON
-// object instead of the generated api.PostgresConfigResponse struct.
+// object instead of the generated api.PostgresConfigResponseOutput struct.
 //
 // The generated request and response structs only know the parameters that
 // existed when the API client was generated, and encoding/json silently drops
@@ -859,12 +859,10 @@ var requestOnlyConfigKeys = map[string]bool{
 // preserved as planned so the read-back never differs from the plan.
 //
 // databasePoolMode is a legacy internal Storage flag. It is absent from the
-// public OpenAPI spec and recent responses omit it. However, the API client
-// used here (github.com/supabase/cli/pkg/api, generated from the Management API
-// spec in the supabase/cli repo, not in this repository) is pinned to a version
-// whose StorageConfigResponse still has a plain string DatabasePoolMode field.
-// A missing or null value therefore decodes to "" and would leak into state on
-// import unless it is filtered.
+// public OpenAPI spec, and the generated client in internal/gen/api has no
+// field for it, but some projects still return it, as null. It stays in this
+// list so that it is never written to state and a configured value is
+// reported by readOnlyStorageWarning, as the storage attribute documents.
 var readOnlyStorageKeys = []string{"migrationVersion", "capabilities", "databasePoolMode"}
 
 // restoreReadOnlyStorageKeys drops read-only keys from the refreshed value and
@@ -1011,7 +1009,7 @@ type LocalAuthConfig struct {
 
 // convertAuthResponse converts AuthConfigResponse to UpdateAuthConfigBody using JSON marshaling.
 // This ensures we use consistent JSON tags (with omitempty) for marshaling.
-func convertAuthResponse(ctx context.Context, resp *api.AuthConfigResponse) api.UpdateAuthConfigBody {
+func convertAuthResponse(ctx context.Context, resp *api.AuthConfigResponseOutput) api.UpdateAuthConfigBody {
 	// Marshal the response to JSON and unmarshal into UpdateAuthConfigBody
 	// This handles field mapping and type conversions automatically
 	data, err := json.Marshal(resp)
@@ -1220,7 +1218,7 @@ func readNetworkConfig(ctx context.Context, state *SettingsResourceModel, client
 
 // parseNetworkConfig reconstructs network settings from the API response while
 // preserving the existing restriction order when the CIDR set is unchanged.
-func parseNetworkConfig(field jsontypes.Normalized, resp *api.NetworkRestrictionsResponse) (jsontypes.Normalized, error) {
+func parseNetworkConfig(field jsontypes.Normalized, resp *api.NetworkRestrictionsResponseOutput) (jsontypes.Normalized, error) {
 	network := NetworkConfig{
 		Restrictions: []string{},
 	}
@@ -1235,7 +1233,7 @@ func parseNetworkConfig(field jsontypes.Normalized, resp *api.NetworkRestriction
 	// Never-applied projects return empty CIDR lists with a non-applied status
 	// (and allow all IPs). Return null so a configured restrictions = []
 	// still plans and sends the block-all update instead of looking in sync.
-	if len(network.Restrictions) == 0 && (resp == nil || resp.Status != api.NetworkRestrictionsResponseStatusApplied) {
+	if len(network.Restrictions) == 0 && (resp == nil || resp.Status != api.NetworkRestrictionsResponseOutputStatusApplied) {
 		return jsontypes.NewNormalizedNull(), nil
 	}
 
@@ -1306,7 +1304,7 @@ func updateNetworkConfig(ctx context.Context, plan *SettingsResourceModel, clien
 		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
 	}
 
-	if httpResp.JSON201.Status == api.NetworkRestrictionsResponseStatusApplied {
+	if httpResp.JSON201.Status == api.NetworkRestrictionsResponseOutputStatusApplied {
 		plan.Network, err = parseNetworkConfig(plan.Network, httpResp.JSON201)
 	} else {
 		// Preserve the planned value while an accepted apply is still pending.

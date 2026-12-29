@@ -37,21 +37,21 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/oapi-codegen/nullable"
 	openapi_types "github.com/oapi-codegen/runtime/types"
-	"github.com/supabase/cli/pkg/api"
 	"gopkg.in/h2non/gock.v1"
 
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
-var allServicesHealthy = []api.V1ServiceHealthResponse{
-	{Name: api.V1ServiceHealthResponseNameAuth, Status: api.ACTIVEHEALTHY, Healthy: true},
-	{Name: api.V1ServiceHealthResponseNameDb, Status: api.ACTIVEHEALTHY, Healthy: true},
-	{Name: api.V1ServiceHealthResponseNameDbPostgresUser, Status: api.ACTIVEHEALTHY, Healthy: true},
-	{Name: api.V1ServiceHealthResponseNamePgBouncer, Status: api.ACTIVEHEALTHY, Healthy: true},
-	{Name: api.V1ServiceHealthResponseNamePooler, Status: api.ACTIVEHEALTHY, Healthy: true},
-	{Name: api.V1ServiceHealthResponseNameRealtime, Status: api.ACTIVEHEALTHY, Healthy: true},
-	{Name: api.V1ServiceHealthResponseNameRest, Status: api.ACTIVEHEALTHY, Healthy: true},
-	{Name: api.V1ServiceHealthResponseNameStorage, Status: api.ACTIVEHEALTHY, Healthy: true},
+var allServicesHealthy = []api.V1ServiceHealthResponseOutput{
+	{Name: api.V1ServiceHealthResponseOutputNameAuth, Status: api.V1ServiceHealthResponseOutputStatusACTIVEHEALTHY, Healthy: true},
+	{Name: api.V1ServiceHealthResponseOutputNameDb, Status: api.V1ServiceHealthResponseOutputStatusACTIVEHEALTHY, Healthy: true},
+	{Name: api.V1ServiceHealthResponseOutputNameDbPostgresUser, Status: api.V1ServiceHealthResponseOutputStatusACTIVEHEALTHY, Healthy: true},
+	{Name: api.V1ServiceHealthResponseOutputNamePgBouncer, Status: api.V1ServiceHealthResponseOutputStatusACTIVEHEALTHY, Healthy: true},
+	{Name: api.V1ServiceHealthResponseOutputNamePooler, Status: api.V1ServiceHealthResponseOutputStatusACTIVEHEALTHY, Healthy: true},
+	{Name: api.V1ServiceHealthResponseOutputNameRealtime, Status: api.V1ServiceHealthResponseOutputStatusACTIVEHEALTHY, Healthy: true},
+	{Name: api.V1ServiceHealthResponseOutputNameRest, Status: api.V1ServiceHealthResponseOutputStatusACTIVEHEALTHY, Healthy: true},
+	{Name: api.V1ServiceHealthResponseOutputNameStorage, Status: api.V1ServiceHealthResponseOutputStatusACTIVEHEALTHY, Healthy: true},
 }
 
 // jsonSubsetCheck is a knownvalue.Check for JSON-encoded string attributes. It
@@ -678,14 +678,14 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(projectApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
+		JSON(api.V1ProjectWithDatabaseResponseOutput{
 			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+			Status: api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY,
 		})
 	gock.New(defaultApiEndpoint).
 		Get(postgrestApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{DbSchema: "public,storage,graphql_public"})
+		JSON(api.V1PostgrestConfigResponseOutput{DbSchema: "public,storage,graphql_public"})
 	gock.New(defaultApiEndpoint).
 		Get(healthApiPath).
 		Reply(http.StatusOK).
@@ -693,11 +693,11 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(dbConfigApiPath).
 		Reply(http.StatusOK).
-		JSON(api.PostgresConfigResponse{})
+		JSON(api.PostgresConfigResponseOutput{})
 	gock.New(defaultApiEndpoint).
 		Get(networkRestrictionsApiPath).
 		Reply(http.StatusOK).
-		JSON(api.NetworkRestrictionsResponse{
+		JSON(api.NetworkRestrictionsResponseOutput{
 			Config: api.NetworkRestrictionsRequest{
 				DbAllowedCidrs: new([]string{"203.0.113.1/32"}),
 			},
@@ -705,7 +705,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Post(networkRestrictionsApiPath).
 		Reply(http.StatusCreated).
-		JSON(api.NetworkRestrictionsResponse{
+		JSON(api.NetworkRestrictionsResponseOutput{
 			Config: api.NetworkRestrictionsRequest{
 				DbAllowedCidrs: new([]string{"203.0.113.1/32"}),
 			},
@@ -713,11 +713,11 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(postgrestApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{})
+		JSON(api.V1PostgrestConfigResponseOutput{})
 	gock.New(defaultApiEndpoint).
 		Get(authConfigApiPath).
 		Reply(http.StatusOK).
-		JSON(api.AuthConfigResponse{
+		JSON(api.AuthConfigResponseOutput{
 			SiteUrl:           nullable.NewNullableWithValue("http://localhost:3000"),
 			MailerOtpExp:      3600,
 			MfaPhoneOtpLength: 6,
@@ -727,7 +727,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Patch(authConfigApiPath).
 		Reply(http.StatusOK).
-		JSON(api.AuthConfigResponse{
+		JSON(api.AuthConfigResponseOutput{
 			SiteUrl:           nullable.NewNullableWithValue("http://localhost:3000"),
 			MailerOtpExp:      3600,
 			MfaPhoneOtpLength: 6,
@@ -737,7 +737,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(networkRestrictionsApiPath).
 		Reply(http.StatusOK).
-		JSON(api.NetworkRestrictionsResponse{
+		JSON(api.NetworkRestrictionsResponseOutput{
 			Config: api.NetworkRestrictionsRequest{
 				DbAllowedCidrs: new([]string{"203.0.113.1/32"}),
 			},
@@ -745,7 +745,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(authConfigApiPath).
 		Reply(http.StatusOK).
-		JSON(api.AuthConfigResponse{
+		JSON(api.AuthConfigResponseOutput{
 			SiteUrl:           nullable.NewNullableWithValue("http://localhost:3000"),
 			MailerOtpExp:      3600,
 			MfaPhoneOtpLength: 6,
@@ -755,14 +755,14 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(projectApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
+		JSON(api.V1ProjectWithDatabaseResponseOutput{
 			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+			Status: api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY,
 		})
 	gock.New(defaultApiEndpoint).
 		Get(postgrestApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{DbSchema: "public,storage,graphql_public"})
+		JSON(api.V1PostgrestConfigResponseOutput{DbSchema: "public,storage,graphql_public"})
 	gock.New(defaultApiEndpoint).
 		Get(healthApiPath).
 		Reply(http.StatusOK).
@@ -770,7 +770,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Post(networkRestrictionsApiPath).
 		Reply(http.StatusCreated).
-		JSON(api.NetworkRestrictionsResponse{
+		JSON(api.NetworkRestrictionsResponseOutput{
 			Config: api.NetworkRestrictionsRequest{
 				DbAllowedCidrs: new([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 			},
@@ -778,7 +778,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(networkRestrictionsApiPath).
 		Reply(http.StatusOK).
-		JSON(api.NetworkRestrictionsResponse{
+		JSON(api.NetworkRestrictionsResponseOutput{
 			Config: api.NetworkRestrictionsRequest{
 				DbAllowedCidrs: new([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 			},
@@ -786,7 +786,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(authConfigApiPath).
 		Reply(http.StatusOK).
-		JSON(api.AuthConfigResponse{
+		JSON(api.AuthConfigResponseOutput{
 			SiteUrl:           nullable.NewNullableWithValue("http://localhost:3000"),
 			MailerOtpExp:      3600,
 			MfaPhoneOtpLength: 6,
@@ -797,7 +797,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		gock.New(defaultApiEndpoint).
 			Get(networkRestrictionsApiPath).
 			Reply(http.StatusOK).
-			JSON(api.NetworkRestrictionsResponse{
+			JSON(api.NetworkRestrictionsResponseOutput{
 				Config: api.NetworkRestrictionsRequest{
 					DbAllowedCidrs: new([]string{"203.0.113.1/32", "198.51.100.1/32"}),
 				},
@@ -805,7 +805,7 @@ func TestAccSettingsResource_IgnoreChanges(t *testing.T) {
 		gock.New(defaultApiEndpoint).
 			Get(authConfigApiPath).
 			Reply(http.StatusOK).
-			JSON(api.AuthConfigResponse{
+			JSON(api.AuthConfigResponseOutput{
 				SiteUrl:           nullable.NewNullableWithValue("http://localhost:3000"),
 				MailerOtpExp:      3600,
 				MfaPhoneOtpLength: 6,
@@ -893,7 +893,7 @@ func TestParseConfigNestedOmitempty(t *testing.T) {
 			"s3Protocol": {"enabled": false}
 		}
 	}`
-	apiResponse := api.StorageConfigResponse{
+	apiResponse := api.StorageConfigResponseOutput{
 		FileSizeLimit: 52428800,
 		Features: struct {
 			IcebergCatalog struct {
@@ -972,7 +972,7 @@ func TestParseConfigNullablePreservesUserValue(t *testing.T) {
 		"external_apple_additional_client_ids": "com.example.app"
 	}`
 
-	apiResponse := api.AuthConfigResponse{
+	apiResponse := api.AuthConfigResponseOutput{
 		SiteUrl:                          nullable.NewNullableWithValue("http://localhost:3000"),
 		ExternalAppleAdditionalClientIds: nullable.NewNullNullable[string](),
 	}
@@ -1010,9 +1010,9 @@ func TestAccSettingsResource_DatabaseRejectsNull(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(projectApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
+		JSON(api.V1ProjectWithDatabaseResponseOutput{
 			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+			Status: api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY,
 		})
 	mockServicesActiveHealth()
 	putCalled := false
@@ -1128,8 +1128,8 @@ resource "supabase_settings" "test" {
 }
 `, testProjectRef)
 
-func sslEnforcementResponse(applied, database bool) api.SslEnforcementResponse {
-	resp := api.SslEnforcementResponse{AppliedSuccessfully: applied}
+func sslEnforcementResponse(applied, database bool) api.SslEnforcementResponseOutput {
+	resp := api.SslEnforcementResponseOutput{AppliedSuccessfully: applied}
 	resp.CurrentConfig.Database = database
 	return resp
 }
@@ -1155,7 +1155,7 @@ func mockServicesActiveHealth() {
 	gock.New(defaultApiEndpoint).
 		Get(postgrestApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1PostgrestConfigResponse{DbSchema: "public,storage,graphql_public"})
+		JSON(api.V1PostgrestConfigResponseOutput{DbSchema: "public,storage,graphql_public"})
 	gock.New(defaultApiEndpoint).
 		Get(healthApiPath).
 		Reply(http.StatusOK).
@@ -1168,9 +1168,9 @@ func TestAccSettingsResource_SslEnforcementAsyncConvergence(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(projectApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
+		JSON(api.V1ProjectWithDatabaseResponseOutput{
 			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+			Status: api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY,
 		})
 	mockServicesActiveHealth()
 
@@ -1220,9 +1220,9 @@ func TestAccSettingsResource_SslEnforcementCapabilityGatedImport(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(projectApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
+		JSON(api.V1ProjectWithDatabaseResponseOutput{
 			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+			Status: api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY,
 		})
 	mockServicesActiveHealth()
 
@@ -1257,9 +1257,9 @@ func TestAccSettingsResource_SslEnforcementCapabilityGatedImport(t *testing.T) {
 		}).
 		Persist().
 		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
+		JSON(api.V1ProjectWithDatabaseResponseOutput{
 			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+			Status: api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY,
 		})
 
 	var minimalConfig = fmt.Sprintf(`
@@ -1302,9 +1302,9 @@ func TestAccSettingsResource_SslEnforcementCapabilityGatedCreate(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(projectApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
+		JSON(api.V1ProjectWithDatabaseResponseOutput{
 			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+			Status: api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY,
 		})
 	mockServicesActiveHealth()
 	gock.New(defaultApiEndpoint).
@@ -1332,9 +1332,9 @@ func TestAccSettingsResource_SslEnforcement400NonCapability(t *testing.T) {
 	gock.New(defaultApiEndpoint).
 		Get(projectApiPath).
 		Reply(http.StatusOK).
-		JSON(api.V1ProjectWithDatabaseResponse{
+		JSON(api.V1ProjectWithDatabaseResponseOutput{
 			Id:     testProjectRef,
-			Status: api.V1ProjectWithDatabaseResponseStatusACTIVEHEALTHY,
+			Status: api.V1ProjectWithDatabaseResponseOutputStatusACTIVEHEALTHY,
 		})
 	mockServicesActiveHealth()
 	gock.New(defaultApiEndpoint).
@@ -1376,8 +1376,8 @@ func TestAccSettingsResource_BranchRef(t *testing.T) {
 	exactBranchProjectPath := func(req *http.Request, _ *gock.Request) (bool, error) {
 		return req.URL.Path == branchProjectApiPath, nil
 	}
-	branchAuthResponse := func(jwtExp int) api.AuthConfigResponse {
-		return api.AuthConfigResponse{
+	branchAuthResponse := func(jwtExp int) api.AuthConfigResponseOutput {
+		return api.AuthConfigResponseOutput{
 			SiteUrl:           nullable.NewNullableWithValue("http://localhost:3000"),
 			JwtExp:            nullable.NewNullableWithValue(jwtExp),
 			MailerOtpExp:      3600,
@@ -1410,14 +1410,14 @@ resource "supabase_settings" "branch" {
 		gock.New(defaultApiEndpoint).
 			Get(branchRefApiPath).
 			Reply(http.StatusOK).
-			JSON(api.BranchDetailResponse{
+			JSON(api.BranchDetailResponseOutput{
 				Ref:    testBranchRef,
-				Status: api.BranchDetailResponseStatusACTIVEHEALTHY,
+				Status: api.BranchDetailResponseOutputStatusACTIVEHEALTHY,
 			})
 		gock.New(defaultApiEndpoint).
 			Get(branchPostgrestApiPath).
 			Reply(http.StatusOK).
-			JSON(api.V1PostgrestConfigResponse{DbSchema: "public,storage,graphql_public"})
+			JSON(api.V1PostgrestConfigResponseOutput{DbSchema: "public,storage,graphql_public"})
 		gock.New(defaultApiEndpoint).
 			Get(branchHealthApiPath).
 			Reply(http.StatusOK).
@@ -1488,7 +1488,7 @@ func TestReadOnlyStorageWarning(t *testing.T) {
 
 func TestReadStorageConfigReadOnlyKeys(t *testing.T) {
 	// Captured from GET /v1/projects/{ref}/config/storage on staging.
-	var apiResponse api.StorageConfigResponse
+	var apiResponse api.StorageConfigResponseOutput
 	const apiPayload = `{"fileSizeLimit":52428800,"features":{"imageTransformation":{"enabled":true},"s3Protocol":{"enabled":true},"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true,"maxNamespaces":10,"maxTables":10,"maxCatalogs":2},"vectorBuckets":{"enabled":false,"maxBuckets":10,"maxIndexes":5}},"capabilities":{"list_v2":true,"iceberg_catalog":true,"object_versioning":true},"external":{"upstreamTarget":"canary"},"migrationVersion":"lifecycle-writer-coordination"}`
 	if err := json.Unmarshal([]byte(apiPayload), &apiResponse); err != nil {
 		t.Fatal(err)
@@ -1539,7 +1539,7 @@ func TestReadStorageConfigReadOnlyKeys(t *testing.T) {
 
 // Some projects return databasePoolMode as null (a legacy internal Storage flag).
 func TestReadStorageConfigNullDatabasePoolMode(t *testing.T) {
-	var apiResponse api.StorageConfigResponse
+	var apiResponse api.StorageConfigResponseOutput
 	const apiPayload = `{"fileSizeLimit":52428800,"features":{"imageTransformation":{"enabled":true},"s3Protocol":{"enabled":true},"icebergCatalog":{"enabled":true,"maxNamespaces":10,"maxTables":10,"maxCatalogs":2},"vectorBuckets":{"enabled":false,"maxBuckets":10,"maxIndexes":5}},"capabilities":{"list_v2":true,"iceberg_catalog":true,"object_versioning":true},"external":{"upstreamTarget":"canary"},"databasePoolMode":null,"migrationVersion":"lifecycle-writer-coordination"}`
 	if err := json.Unmarshal([]byte(apiPayload), &apiResponse); err != nil {
 		t.Fatal(err)
@@ -1997,6 +1997,86 @@ func TestUpdateStorageConfigUnavailableReadBack(t *testing.T) {
 	}
 }
 
+// TestUpdateSettingsSendsClientKeys checks that keys added to the API after the
+// provider's previous API client was generated reach the API. The update
+// functions decode the configured JSON into the client's typed request bodies,
+// which drop keys the client doesn't know without an error.
+func TestUpdateSettingsSendsClientKeys(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		path   string
+		key    string
+		value  any
+		update func(context.Context, *SettingsResourceModel, *api.ClientWithResponses) diag.Diagnostics
+		plan   func(jsontypes.Normalized) SettingsResourceModel
+	}{
+		"api db_pool_max_idletime": {
+			path:   postgrestApiPath,
+			key:    "db_pool_max_idletime",
+			value:  float64(300),
+			update: updateApiConfig,
+			plan: func(v jsontypes.Normalized) SettingsResourceModel {
+				return SettingsResourceModel{ProjectRef: types.StringValue(testProjectRef), Api: v}
+			},
+		},
+		"api db_pool_max_lifetime": {
+			path:   postgrestApiPath,
+			key:    "db_pool_max_lifetime",
+			value:  float64(1800),
+			update: updateApiConfig,
+			plan: func(v jsontypes.Normalized) SettingsResourceModel {
+				return SettingsResourceModel{ProjectRef: types.StringValue(testProjectRef), Api: v}
+			},
+		},
+		"auth security_update_password_require_current_password": {
+			path:   authConfigApiPath,
+			key:    "security_update_password_require_current_password",
+			value:  true,
+			update: updateAuthConfig,
+			plan: func(v jsontypes.Normalized) SettingsResourceModel {
+				return SettingsResourceModel{ProjectRef: types.StringValue(testProjectRef), Auth: v}
+			},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var got map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPatch || r.URL.Path != tc.path {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Errorf("decoding request body: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			t.Cleanup(server.Close)
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			config, err := json.Marshal(map[string]any{tc.key: tc.value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := tc.plan(jsontypes.NewNormalizedValue(string(config)))
+			if diags := tc.update(t.Context(), &plan, client); diags.HasError() {
+				t.Fatalf("unexpected diagnostics: %v", diags)
+			}
+			if v, ok := got[tc.key]; !ok || v != tc.value {
+				t.Errorf("request body %v: %s = %v (present=%v), want %v", got, tc.key, v, ok, tc.value)
+			}
+		})
+	}
+}
+
 func TestParseNetworkConfig(t *testing.T) {
 	t.Parallel()
 
@@ -2004,82 +2084,82 @@ func TestParseNetworkConfig(t *testing.T) {
 		field    string
 		v4       []string
 		v6       []string
-		status   api.NetworkRestrictionsResponseStatus
+		status   api.NetworkRestrictionsResponseOutputStatus
 		want     string
 		wantNull bool
 	}{
 		"empty restrictions with nil API lists stays empty array when applied": {
 			field:  `{"restrictions":[]}`,
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":[]}`,
 		},
 		"empty restrictions with empty API lists stays empty array when applied": {
 			field:  `{"restrictions":[]}`,
 			v4:     []string{},
 			v6:     []string{},
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":[]}`,
 		},
 		"import with applied empty API response returns empty array": {
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":[]}`,
 		},
 		"import with never-applied API response returns null": {
 			v4:       []string{},
 			v6:       []string{},
-			status:   api.NetworkRestrictionsResponseStatusStored,
+			status:   api.NetworkRestrictionsResponseOutputStatusStored,
 			wantNull: true,
 		},
 		"refresh of empty restrictions with unapplied status returns null": {
 			field:    `{"restrictions":[]}`,
 			v4:       []string{},
 			v6:       []string{},
-			status:   api.NetworkRestrictionsResponseStatusStored,
+			status:   api.NetworkRestrictionsResponseOutputStatusStored,
 			wantNull: true,
 		},
 		"import with mixed IPv4 and IPv6 returns API lists": {
 			v4:     []string{"203.0.113.1/32"},
 			v6:     []string{"2001:db8::/48"},
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":["203.0.113.1/32","2001:db8::/48"]}`,
 		},
 		"IPv6 before IPv4 preserves configured order": {
 			field:  `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
 			v4:     []string{"203.0.113.1/32"},
 			v6:     []string{"2001:db8::/48"},
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
 		},
 		"reordered same-family CIDRs keep configured order": {
 			field:  `{"restrictions":["2001:db8:2::/48","203.0.113.2/32","2001:db8:1::/48","203.0.113.1/32"]}`,
 			v4:     []string{"203.0.113.1/32", "203.0.113.2/32"},
 			v6:     []string{"2001:db8:1::/48", "2001:db8:2::/48"},
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":["2001:db8:2::/48","203.0.113.2/32","2001:db8:1::/48","203.0.113.1/32"]}`,
 		},
 		"non-canonical IPv6 CIDR matches canonical API response": {
 			field:  `{"restrictions":["2001:0db8::/48","203.0.113.1/32"]}`,
 			v4:     []string{"203.0.113.1/32"},
 			v6:     []string{"2001:db8::/48"},
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":["2001:0db8::/48","203.0.113.1/32"]}`,
 		},
 		"out-of-band CIDR change replaces prior list": {
 			field:  `{"restrictions":["2001:db8::/48","203.0.113.1/32"]}`,
 			v4:     []string{"203.0.113.1/32", "198.51.100.1/32"},
 			v6:     []string{"2001:db8::/48"},
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":["203.0.113.1/32","198.51.100.1/32","2001:db8::/48"]}`,
 		},
 		"duplicate prior restrictions are refreshed from API": {
 			field:  `{"restrictions":["203.0.113.1/32","203.0.113.1/32"]}`,
 			v4:     []string{"203.0.113.1/32"},
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{"restrictions":["203.0.113.1/32"]}`,
 		},
 		"omitted restrictions key stays empty object": {
 			field:  `{}`,
-			status: api.NetworkRestrictionsResponseStatusApplied,
+			status: api.NetworkRestrictionsResponseOutputStatusApplied,
 			want:   `{}`,
 		},
 	}
@@ -2091,7 +2171,7 @@ func TestParseNetworkConfig(t *testing.T) {
 			if tc.field != "" {
 				field = jsontypes.NewNormalizedValue(tc.field)
 			}
-			resp := &api.NetworkRestrictionsResponse{Status: tc.status}
+			resp := &api.NetworkRestrictionsResponseOutput{Status: tc.status}
 			if tc.v4 != nil {
 				resp.Config.DbAllowedCidrs = &tc.v4
 			}
@@ -2350,7 +2430,7 @@ func TestNetworkConfigRoundTrip(t *testing.T) {
 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				resp := api.NetworkRestrictionsResponse{Status: api.NetworkRestrictionsResponseStatusApplied}
+				resp := api.NetworkRestrictionsResponseOutput{Status: api.NetworkRestrictionsResponseOutputStatusApplied}
 				if tc.replyV4 != nil {
 					resp.Config.DbAllowedCidrs = &tc.replyV4
 				}

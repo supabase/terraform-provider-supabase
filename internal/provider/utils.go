@@ -10,9 +10,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	tftypes "github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/oapi-codegen/nullable"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // NullableToString converts an oapi-codegen [nullable.Nullable] to an appropriate

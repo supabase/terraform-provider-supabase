@@ -22,10 +22,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 	"github.com/supabase/terraform-provider-supabase/internal/retry"
 	"github.com/supabase/terraform-provider-supabase/internal/validators"
 	"github.com/supabase/terraform-provider-supabase/internal/wait"
@@ -440,7 +440,7 @@ func (r *projectResource) ImportState(ctx context.Context, req resource.ImportSt
 
 func createProject(ctx context.Context, data *ProjectResourceModel, client *api.ClientWithResponses, dbPass string) diag.Diagnostics {
 	regionSelection := api.V1CreateProjectBodyRegionSelection0{
-		Type: api.Specific,
+		Type: api.V1CreateProjectBodyRegionSelection0TypeSpecific,
 		Code: api.V1CreateProjectBodyRegionSelection0Code(data.Region.ValueString()),
 	}
 
@@ -526,11 +526,11 @@ func readProject(ctx context.Context, data *ProjectResourceModel, client *api.Cl
 	}
 
 	for _, addon := range addonsResp.JSON200.SelectedAddons {
-		if addon.Type != api.ListProjectAddonsResponseSelectedAddonsTypeComputeInstance {
+		if addon.Type != api.ListProjectAddonsResponseOutputSelectedAddonsTypeComputeInstance {
 			continue
 		}
 
-		val, err := addon.Variant.Id.AsListProjectAddonsResponseSelectedAddonsVariantId0()
+		val, err := addon.Variant.Id.AsListProjectAddonsResponseOutputSelectedAddonsVariantId0()
 		if err != nil {
 			return fmt.Errorf("unable to read compute instance addon, got error: %w", err)
 		}

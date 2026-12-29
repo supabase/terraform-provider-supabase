@@ -5,9 +5,9 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/client"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 type EphemeralResourceWithConfigure struct {

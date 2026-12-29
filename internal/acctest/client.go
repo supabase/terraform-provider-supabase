@@ -8,9 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/supabase/cli/pkg/api"
-
 	"github.com/supabase/terraform-provider-supabase/internal/client"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // Client returns a Management API client for live tests and sweepers that call the API directly. It reads the same

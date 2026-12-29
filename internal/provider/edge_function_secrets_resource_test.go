@@ -19,11 +19,11 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
-	"github.com/supabase/cli/pkg/api"
 	"gopkg.in/h2non/gock.v1"
 
 	"github.com/supabase/terraform-provider-supabase/examples"
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 type testAccSecret struct{ name, value string }
@@ -273,7 +273,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 		})
 
@@ -282,7 +282,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: driftedDigest},
 		})
 
@@ -296,7 +296,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 		})
 
@@ -451,7 +451,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 		})
 
@@ -521,7 +521,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{
 				Name:  "API_KEY",
 				Value: apiKeyDigest,
@@ -598,7 +598,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 			{Name: "MANAGEMENT_API_URL", Value: managementApiUrlDigest}, // Pre-existing, unmanaged
 		})
@@ -608,7 +608,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(1).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 			{Name: "MANAGEMENT_API_URL", Value: managementApiUrlDigest},
 		})
@@ -683,7 +683,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 			{Name: "DATABASE_URL", Value: dbUrlDigest},
 		})
@@ -753,7 +753,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(secretsApiPath).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 		})
 
@@ -788,7 +788,7 @@ func TestAccEdgeFunctionSecretsResource_ImportThenRefresh(t *testing.T) {
 	apiKeyDigest := computeSecretDigest(apiKeyPlain)
 	dbUrlDigest := computeSecretDigest(dbUrlPlain)
 
-	secretsResponse := []api.SecretResponse{
+	secretsResponse := []api.SecretResponseOutput{
 		{Name: "API_KEY", Value: apiKeyDigest},
 		{Name: "DATABASE_URL", Value: dbUrlDigest},
 	}
@@ -931,7 +931,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(fmt.Sprintf("/v1/projects/%s/secrets", projectRefA)).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 		})
 
@@ -950,7 +950,7 @@ resource "supabase_edge_function_secrets" "test" {
 		Get(fmt.Sprintf("/v1/projects/%s/secrets", projectRefB)).
 		Times(2).
 		Reply(http.StatusOK).
-		JSON([]api.SecretResponse{
+		JSON([]api.SecretResponseOutput{
 			{Name: "API_KEY", Value: apiKeyDigest},
 		})
 

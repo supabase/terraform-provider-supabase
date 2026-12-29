@@ -12,9 +12,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/examples"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // Plans and applies the embedded documentation example against a stand-in API,
@@ -29,7 +29,7 @@ func TestAccNetworkBansDataSource_example(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		if err := json.NewEncoder(w).Encode(api.NetworkBanResponse{
+		if err := json.NewEncoder(w).Encode(api.NetworkBanResponseOutput{
 			BannedIpv4Addresses: []string{"1.2.3.4", "5.6.7.8"},
 		}); err != nil {
 			t.Errorf("encoding reply: %v", err)

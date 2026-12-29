@@ -10,7 +10,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	sdkresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
-	"github.com/supabase/cli/pkg/api"
+
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // TestMain enables the -sweep flags so registered sweepers can be run. When it runs the tests instead, it deletes

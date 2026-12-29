@@ -21,10 +21,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/oapi-codegen/nullable"
-	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/errs"
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/gen/api"
 )
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -302,7 +302,7 @@ Example: myprojectref/00000000-0000-0000-0000-000000000000`,
 			continue
 		}
 		// Legacy keys can't be managed by this resource, so they never match.
-		if val.Type.IsSpecified() && !val.Type.IsNull() && val.Type.MustGet() == api.ApiKeyResponseTypeLegacy {
+		if val.Type.IsSpecified() && !val.Type.IsNull() && val.Type.MustGet() == api.ApiKeyResponseOutputTypeLegacy {
 			foundLegacy = true
 			continue
 		}
@@ -344,9 +344,9 @@ func importAPIKeyByNameAndType(ctx context.Context, client *api.ClientWithRespon
 		)
 	}
 
-	apiKeyType := api.ApiKeyResponseType(keyType)
+	apiKeyType := api.ApiKeyResponseOutputType(keyType)
 	switch apiKeyType {
-	case api.ApiKeyResponseTypePublishable, api.ApiKeyResponseTypeSecret:
+	case api.ApiKeyResponseOutputTypePublishable, api.ApiKeyResponseOutputTypeSecret:
 	default:
 		return "", diag.NewErrorDiagnostic(
 			"Unexpected Import Identifier",
@@ -426,7 +426,7 @@ func readApiKeyDatabase(ctx context.Context, state *ApiKeyResourceModel, client 
 }
 
 // setApiKeyState fills every attribute of a key, other than project_ref, from an API response.
-func setApiKeyState(state *ApiKeyResourceModel, key *api.ApiKeyResponse) error {
+func setApiKeyState(state *ApiKeyResourceModel, key *api.ApiKeyResponseOutput) error {
 	idValue := NullableToString(key.Id)
 	apiKeyValue := NullableToString(key.ApiKey)
 	typeValue := NullableToString(key.Type)
