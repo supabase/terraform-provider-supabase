@@ -66,11 +66,23 @@ func (i *withIdentity) IdentitySchema(_ context.Context, _ resource.IdentitySche
 func (i *withIdentity) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	if request.ID == "" {
 		i.importByIdentity(ctx, request, response)
+	} else {
+		i.importByID(ctx, request, response)
+	}
+	if response.Diagnostics.HasError() {
 		return
 	}
 
+	if p, ok := i.importer.(StatePopulator); ok {
+		response.Diagnostics.Append(p.PopulateState(ctx, &response.State)...)
+	}
+}
+
+// importByID sets the identity attributes that the importer gets from the import ID, or passes the ID through to the only
+// identity attribute when there's no importer.
+func (i *withIdentity) importByID(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
 	if i.importer != nil {
-		result, diags := i.importer.Import(ctx, request.ID)
+		result, diags := i.importer.ParseImportID(ctx, request.ID)
 		response.Diagnostics.Append(diags...)
 		if diags.HasError() {
 			return
@@ -224,8 +236,18 @@ func WithClientImporter(newImporter func(client.ClientFunc) CustomImporter) Iden
 	}
 }
 
+// CustomImporter turns an import ID into the values of the identity attributes. An import by identity doesn't call it,
+// because it already has the values.
 type CustomImporter interface {
-	Import(context.Context, string) (map[string]any, diag.Diagnostics)
+	ParseImportID(context.Context, string) (map[string]any, diag.Diagnostics)
+}
+
+// StatePopulator is a CustomImporter that also fills in state that Read can't. PopulateState runs for imports by ID and by
+// identity, once the identity attributes are in state. Checks of those attributes belong in PopulateState, because an
+// import by identity doesn't call ParseImportID.
+type StatePopulator interface {
+	CustomImporter
+	PopulateState(context.Context, *tfsdk.State) diag.Diagnostics
 }
 
 type typeName int

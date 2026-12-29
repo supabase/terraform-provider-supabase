@@ -54,9 +54,27 @@ type fakeImporter struct {
 	ids    []string
 }
 
-func (f *fakeImporter) Import(_ context.Context, id string) (map[string]any, diag.Diagnostics) {
+func (f *fakeImporter) ParseImportID(_ context.Context, id string) (map[string]any, diag.Diagnostics) {
 	f.ids = append(f.ids, id)
 	return f.result, f.diags
+}
+
+var _ StatePopulator = &fakePopulator{}
+
+// fakePopulator records the ID in state when PopulateState is called, and sets enabled.
+type fakePopulator struct {
+	fakeImporter
+	populateDiags diag.Diagnostics
+	populatedIDs  []string
+}
+
+func (f *fakePopulator) PopulateState(ctx context.Context, state *tfsdk.State) diag.Diagnostics {
+	var id types.String
+	diags := state.GetAttribute(ctx, path.Root("id"), &id)
+	f.populatedIDs = append(f.populatedIDs, id.ValueString())
+	diags.Append(state.SetAttribute(ctx, path.Root("enabled"), true)...)
+	diags.Append(f.populateDiags...)
+	return diags
 }
 
 func TestWithIdentity_ImportState(t *testing.T) {
@@ -282,6 +300,87 @@ func TestWithIdentity_ImportStateByIdentity(t *testing.T) {
 			}
 			if len(importer.ids) != 0 {
 				t.Errorf("importer called with %q, want no call", importer.ids)
+			}
+			checkTestState(t, resp.State, tc.want)
+		})
+	}
+}
+
+func TestWithIdentity_PopulateState(t *testing.T) {
+	t.Parallel()
+
+	imported := map[string]any{"id": "abc", "project_ref": "ref"}
+	populated := map[string]attr.Value{
+		"id": types.StringValue("abc"), "project_ref": types.StringValue("ref"), "enabled": types.BoolValue(true),
+	}
+	tests := map[string]struct {
+		id       string
+		identity map[string]any
+		importer *fakePopulator
+		// wantPopulatedIDs holds the ID in state at each PopulateState call.
+		wantPopulatedIDs []string
+		want             map[string]attr.Value
+		wantErrors       int
+		wantWarnings     int
+	}{
+		"runs after an import by ID": {
+			id:               "ref/abc",
+			importer:         &fakePopulator{fakeImporter: fakeImporter{result: imported}},
+			wantPopulatedIDs: []string{"abc"},
+			want:             populated,
+		},
+		"runs after an import by identity": {
+			identity:         imported,
+			importer:         &fakePopulator{},
+			wantPopulatedIDs: []string{"abc"},
+			want:             populated,
+		},
+		"doesn't run when the import ID is invalid": {
+			id:         "abc",
+			importer:   &fakePopulator{fakeImporter: fakeImporter{diags: diag.Diagnostics{diag.NewErrorDiagnostic("Invalid Import ID", "")}}},
+			wantErrors: 1,
+		},
+		"doesn't run when the identity is incomplete": {
+			identity:   map[string]any{"id": "abc"},
+			importer:   &fakePopulator{},
+			want:       map[string]attr.Value{"id": types.StringValue("abc")},
+			wantErrors: 1,
+		},
+		"reports its errors and warnings": {
+			identity: imported,
+			importer: &fakePopulator{populateDiags: diag.Diagnostics{
+				diag.NewErrorDiagnostic("Resource Not Found", ""), diag.NewWarningDiagnostic("Source Download Unavailable", ""),
+			}},
+			wantPopulatedIDs: []string{"abc"},
+			want:             populated,
+			wantErrors:       1,
+			wantWarnings:     1,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r := &identityTestResource{}
+			newIdentityTestResource(r, WithImporter(tc.importer))
+			req := resource.ImportStateRequest{ID: tc.id, Identity: nullTestIdentity(t, r)}
+			for name, value := range tc.identity {
+				if diags := req.Identity.SetAttribute(t.Context(), path.Root(name), value); diags.HasError() {
+					t.Fatalf("building identity: %v", diags)
+				}
+			}
+			resp := &resource.ImportStateResponse{State: nullTestState(t)}
+			r.ImportState(t.Context(), req, resp)
+
+			if got := resp.Diagnostics.ErrorsCount(); got != tc.wantErrors {
+				t.Errorf("ImportState returned %d errors, want %d: %v", got, tc.wantErrors, resp.Diagnostics)
+			}
+			if got := resp.Diagnostics.WarningsCount(); got != tc.wantWarnings {
+				t.Errorf("ImportState returned %d warnings, want %d: %v", got, tc.wantWarnings, resp.Diagnostics)
+			}
+			if !slices.Equal(tc.importer.populatedIDs, tc.wantPopulatedIDs) {
+				t.Errorf("PopulateState called with IDs %q in state, want %q", tc.importer.populatedIDs, tc.wantPopulatedIDs)
 			}
 			checkTestState(t, resp.State, tc.want)
 		})
