@@ -821,6 +821,62 @@ func TestAccApiKeyResource_identity(t *testing.T) {
 	})
 }
 
+// A key created by a release without resource identity gets one when the provider is upgraded, without any changes.
+func TestAccApiKeyResource_upgradeToIdentity(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	t.Parallel()
+	resourceName := "supabase_apikey.test"
+	projectRef := testAccSharedProject(t, organizationID)
+	// Steps with ExternalProviders can't use ConfigDirectory, so the configuration is inline.
+	configuration := fmt.Sprintf(`
+resource "supabase_apikey" "test" {
+  project_ref = %q
+  name        = %q
+}
+`, projectRef, testAccApiKeyName("test_upgrade"))
+	sameID := statecheck.CompareValue(compare.ValuesSame())
+
+	// The test called t.Parallel() itself, before creating the shared project: see testAccSharedProject.
+	resource.Test(t, resource.TestCase{
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			// Terraform stores resource identity since 1.12.
+			tfversion.SkipBelow(tfversion.Version1_12_0),
+		},
+		Steps: []resource.TestStep{
+			{
+				// The latest release before supabase_apikey had an identity. Update the pin only if a newer release
+				// still lacks it.
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"supabase": {Source: "supabase/supabase", VersionConstraint: "1.13.0"},
+				},
+				Config: configuration,
+				ConfigStateChecks: []statecheck.StateCheck{
+					sameID.AddStateValue(resourceName, tfjsonpath.New("id")),
+				},
+			},
+			{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+				Config:                   configuration,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				ConfigStateChecks: []statecheck.StateCheck{
+					sameID.AddStateValue(resourceName, tfjsonpath.New("id")),
+					statecheck.ExpectIdentity(resourceName, map[string]knownvalue.Check{
+						"id":          knownvalue.NotNull(),
+						"project_ref": knownvalue.StringExact(projectRef),
+					}),
+					statecheck.ExpectIdentityValueMatchesState(resourceName, tfjsonpath.New("id")),
+				},
+			},
+		},
+	})
+}
+
 func TestAccApiKeyResource_update(t *testing.T) {
 	organizationID := os.Getenv("ORGANIZATION_ID")
 	if organizationID == "" {
