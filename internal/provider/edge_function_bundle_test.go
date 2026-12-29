@@ -176,7 +176,9 @@ func TestBundleImportMapLookup(t *testing.T) {
 			"./old.ts": "./new.ts",
 			"./legacy/": "./modern/",
 			"../../x.ts": "./never.ts",
-			".": "./dot.ts"
+			".": "./dot.ts",
+			"./my%20dir/a.ts": "./escaped.ts",
+			"./admin/x/..": "https://example.com/module/"
 		},
 		"scopes": {
 			"./": {"alias": "./scoped.ts"},
@@ -201,6 +203,10 @@ func TestBundleImportMapLookup(t *testing.T) {
 		"top-level imports apply inside scopes": {from: "hello/admin/page.ts", specifier: "stripe", want: "npm:stripe@22"},
 		"a scope without a slash is one path":   {from: "hello/lib/a.ts", specifier: "alias", want: "./scoped.ts"},
 		"a bare . key":                          {specifier: ".", want: "./dot.ts"},
+		"a key with an escape":                  {specifier: "./my%20dir/a.ts", want: "./escaped.ts"},
+		"a key with an escape, unescaped":       {specifier: "./my dir/a.ts", want: "./escaped.ts"},
+		"a key ending in ..":                    {specifier: "./admin/x/..", want: "https://example.com/module/"},
+		"an escaped dot segment":                {specifier: "./lib/%2e%2e/old.ts", want: "./new.ts"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -397,6 +403,28 @@ func TestBuildEdgeFunctionBundle_ImportMapFiles(t *testing.T) {
 		}
 	})
 
+	// Escapes in specifiers and keys are decoded as in a URL.
+	t.Run("percent escapes", func(t *testing.T) {
+		t.Parallel()
+		dir := writeTestFiles(t, t.TempDir(), map[string]string{
+			"hello/index.ts":       `import "./my dir/a.ts"; import "./my%20dir/b.ts"; import "./lib/%2E%2E/c.ts"; import "./%zz.ts";`,
+			"hello/deno.json":      `{"imports": {"./my%20dir/a.ts": "./replacement.ts"}}`,
+			"hello/my dir/a.ts":    `export {};`,
+			"hello/my dir/b.ts":    `export {};`,
+			"hello/c.ts":           `export {};`,
+			"hello/%zz.ts":         `export {};`,
+			"hello/replacement.ts": `export {};`,
+		})
+		bundle, err := buildEdgeFunctionBundle(dir, "hello/index.ts", nil)
+		if err != nil {
+			t.Fatalf("buildEdgeFunctionBundle: %v", err)
+		}
+		want := []string{"hello/%zz.ts", "hello/c.ts", "hello/deno.json", "hello/index.ts", "hello/my dir/b.ts", "hello/replacement.ts"}
+		if !slices.Equal(bundle.Names(), want) {
+			t.Errorf("files = %q, want %q", bundle.Names(), want)
+		}
+	})
+
 	t.Run("importMap in deno.json", func(t *testing.T) {
 		t.Parallel()
 		dir := writeTestFiles(t, t.TempDir(), map[string]string{
@@ -480,6 +508,11 @@ func TestBuildEdgeFunctionBundle_Errors(t *testing.T) {
 			files:      map[string]string{"hello/index.ts": `import "../../elsewhere.ts";`},
 			entrypoint: "hello/index.ts",
 			want:       `imports "\.\./\.\./elsewhere\.ts": the path is outside source_dir: set source_dir`,
+		},
+		"escaped import outside source_dir": {
+			files:      map[string]string{"hello/index.ts": `import "./%2e%2e/%2e%2e/elsewhere.ts";`},
+			entrypoint: "hello/index.ts",
+			want:       `the path is outside source_dir`,
 		},
 		"absolute import": {
 			files:      map[string]string{"hello/index.ts": `import "/etc/x.ts";`},

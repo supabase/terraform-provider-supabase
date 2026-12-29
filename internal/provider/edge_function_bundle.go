@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -239,9 +240,10 @@ func (b *bundleBuilder) resolve(from, specifier string) (string, error) {
 	return "", nil
 }
 
-// Returns the bundle name of a relative path from a directory in the bundle.
+// Returns the bundle name of a relative URL from a directory in the bundle.
 func localBundleName(dir, relative string) (string, error) {
-	name, err := bundleName(path.Join(dir, relative))
+	joined, _ := joinURLPath(dir, relative)
+	name, err := bundleName(decodeURLPath(joined))
 	if err != nil {
 		return "", fmt.Errorf("%w: set source_dir to a directory that contains every file the function imports", err)
 	}
@@ -486,7 +488,7 @@ func normalizeImportMapKey(dir, key string) (string, bool) {
 	if !isRelativeSpecifier(key) {
 		return key, true
 	}
-	return resolveImportMapPath(dir, key)
+	return importMapLocation(dir, key)
 }
 
 // Resolves a scope, which is always a path relative to the import map.
@@ -494,18 +496,64 @@ func normalizeScopePrefix(dir, scope string) (string, bool) {
 	if scope == "" || isAbsoluteSpecifier(scope) || hasURLScheme(scope) {
 		return "", false
 	}
-	return resolveImportMapPath(dir, scope)
+	return importMapLocation(dir, scope)
 }
 
-// Returns the location of a path relative to the import map, or false when it's outside source_dir.
-func resolveImportMapPath(dir, relative string) (string, bool) {
-	joined := path.Join(dir, relative)
+// Returns the location of a relative URL from a directory in the bundle, or false when it's outside source_dir.
+func importMapLocation(dir, relative string) (string, bool) {
+	joined, isDir := joinURLPath(dir, relative)
 	if joined == ".." || strings.HasPrefix(joined, "../") {
 		return "", false
 	}
-	last := path.Base(relative)
-	isDir := strings.HasSuffix(relative, "/") || last == "." || last == ".."
 	return bundleFileLocation(joined, isDir), true
+}
+
+// Joins a relative URL to a directory's path, both percent-encoded as in a URL, and reports whether the result is a
+// directory.
+func joinURLPath(dir, relative string) (string, bool) {
+	segments := strings.Split(encodeURLPath(relative), "/")
+	for i, segment := range segments {
+		switch strings.ToLower(segment) {
+		case "%2e":
+			segments[i] = "."
+		case ".%2e", "%2e.", "%2e%2e":
+			segments[i] = ".."
+		}
+	}
+	last := segments[len(segments)-1]
+	return path.Join(encodeURLPath(dir), strings.Join(segments, "/")), last == "" || last == "." || last == ".."
+}
+
+// Percent-encodes the characters that a URL path doesn't allow. Existing escapes stay as written.
+func encodeURLPath(p string) string {
+	var encoded strings.Builder
+	for _, c := range []byte(p) {
+		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"#<>?`{}", c) >= 0 {
+			fmt.Fprintf(&encoded, "%%%02X", c)
+		} else {
+			encoded.WriteByte(c)
+		}
+	}
+	return encoded.String()
+}
+
+// Decodes the valid percent escapes in a URL path. Others stay as written.
+func decodeURLPath(p string) string {
+	decoded := make([]byte, 0, len(p))
+	for i := 0; i < len(p); i++ {
+		if p[i] == '%' && i+2 < len(p) && isHexDigit(p[i+1]) && isHexDigit(p[i+2]) {
+			value, _ := strconv.ParseUint(p[i+1:i+3], 16, 8)
+			decoded = append(decoded, byte(value))
+			i += 2
+		} else {
+			decoded = append(decoded, p[i])
+		}
+	}
+	return string(decoded)
+}
+
+func isHexDigit(c byte) bool {
+	return strings.IndexByte("0123456789abcdefABCDEF", c) >= 0
 }
 
 var urlSchemePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
@@ -533,9 +581,13 @@ func (m *bundleImportMap) lookup(from, specifier string) (string, bool) {
 	}
 	normalized := specifier
 	if isRelativeSpecifier(specifier) {
-		normalized = bundleFileLocation(path.Join(path.Dir(from), specifier), false)
+		location, ok := importMapLocation(path.Dir(from), specifier)
+		if !ok {
+			return "", false
+		}
+		normalized = location
 	}
-	importer := bundleFileLocation(from, false)
+	importer := bundleFileLocation(encodeURLPath(from), false)
 	for _, scope := range m.scopes {
 		if importer == scope.prefix || (strings.HasSuffix(scope.prefix, "/") && strings.HasPrefix(importer, scope.prefix)) {
 			if mapped, ok := matchImportMapEntry(scope.imports, normalized); ok {
