@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,13 +98,15 @@ func TestPlatformName(t *testing.T) {
 	}
 }
 
-// TestConfigure_SendsClientHeaders drives the real Configure and checks the
-// headers that reach the API for a request made with the configured client.
-func TestConfigure_SendsClientHeaders(t *testing.T) {
+// TestConfigure drives the real Configure. It checks the headers, including the
+// access token, that reach the API for a request made with the configured client,
+// and that invalid values are reported.
+func TestConfigure(t *testing.T) {
 	t.Parallel()
 
-	var gotUserAgent, gotClientInfo string
+	var gotAuthorization, gotUserAgent, gotClientInfo string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuthorization = r.Header.Get("Authorization")
 		gotUserAgent = r.Header.Get("User-Agent")
 		gotClientInfo = r.Header.Get("X-Client-Info")
 		w.WriteHeader(http.StatusOK)
@@ -117,22 +120,26 @@ func TestConfigure_SendsClientHeaders(t *testing.T) {
 	var schemaResp provider.SchemaResponse
 	p.Schema(ctx, provider.SchemaRequest{}, &schemaResp)
 
-	config := tfsdk.Config{
-		Schema: schemaResp.Schema,
-		Raw: tftypes.NewValue(
-			tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-				"endpoint":     tftypes.String,
-				"access_token": tftypes.String,
-			}},
-			map[string]tftypes.Value{
-				"endpoint":     tftypes.NewValue(tftypes.String, server.URL),
-				"access_token": tftypes.NewValue(tftypes.String, "test"),
-			},
-		),
+	configure := func(endpoint, accessToken string) provider.ConfigureResponse {
+		config := tfsdk.Config{
+			Schema: schemaResp.Schema,
+			Raw: tftypes.NewValue(
+				tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+					"endpoint":     tftypes.String,
+					"access_token": tftypes.String,
+				}},
+				map[string]tftypes.Value{
+					"endpoint":     tftypes.NewValue(tftypes.String, endpoint),
+					"access_token": tftypes.NewValue(tftypes.String, accessToken),
+				},
+			),
+		}
+		var resp provider.ConfigureResponse
+		p.Configure(ctx, provider.ConfigureRequest{Config: config, TerraformVersion: "1.7.5"}, &resp)
+		return resp
 	}
 
-	var resp provider.ConfigureResponse
-	p.Configure(ctx, provider.ConfigureRequest{Config: config, TerraformVersion: "1.7.5"}, &resp)
+	resp := configure(server.URL, "test")
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("Configure returned errors: %v", resp.Diagnostics)
 	}
@@ -145,6 +152,9 @@ func TestConfigure_SendsClientHeaders(t *testing.T) {
 		t.Fatalf("request failed: %v", err)
 	}
 
+	if want := "Bearer test"; gotAuthorization != want {
+		t.Errorf("Authorization = %q, want %q", gotAuthorization, want)
+	}
 	if want := "TFProvider/1.2.3 Terraform/1.7.5"; gotUserAgent != want {
 		t.Errorf("User-Agent = %q, want %q", gotUserAgent, want)
 	}
@@ -153,5 +163,17 @@ func TestConfigure_SendsClientHeaders(t *testing.T) {
 	}
 	if want := "; runtime=terraform; runtime-version=1.7.5; "; !strings.Contains(gotClientInfo, want) {
 		t.Errorf("X-Client-Info = %q, want it to contain %q", gotClientInfo, want)
+	}
+	// Both values are checked, so one run reports every problem.
+	invalid := configure("ftp://api.supabase.com", " ")
+	var got []string
+	for _, d := range invalid.Diagnostics {
+		got = append(got, d.Summary())
+	}
+	if want := []string{"Invalid Supabase API Endpoint", "Missing Supabase API Access Token"}; !slices.Equal(got, want) {
+		t.Errorf("error summaries = %q, want %q", got, want)
+	}
+	if invalid.ResourceData != nil {
+		t.Errorf("ResourceData = %T, want no client after an error", invalid.ResourceData)
 	}
 }

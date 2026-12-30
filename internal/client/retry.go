@@ -14,9 +14,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
-// DefaultAPIEndpoint is the Management API endpoint used when none is configured.
-const DefaultAPIEndpoint = "https://api.supabase.com"
-
 // retryState decides the retries of one call to the API, and how long to wait before each. retryStateTransport makes
 // one for each call and gives retryablehttp its methods as callbacks.
 type retryState struct {

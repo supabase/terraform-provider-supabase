@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/function"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -92,82 +93,11 @@ func (p *SupabaseProvider) Configure(ctx context.Context, req provider.Configure
 
 	// Configuration values are now available.
 
-	// Validate endpoint
-	if data.Endpoint.IsUnknown() {
-		resp.Diagnostics.AddAttributeError(
-			path.Root("endpoint"),
-			"Unknown Supabase API Endpoint",
-			"The provider cannot create the Supabase API client as there is an unknown configuration value for the Supabase API endpoint. "+
-				"Either target apply the source of the value first, set the value statically in the configuration, use the SUPABASE_API_ENDPOINT environment variable"+
-				", or use none of these options to let the endpoint default to https://api.supabase.com",
-		)
-	}
-	apiEndpoint := os.Getenv("SUPABASE_API_ENDPOINT")
-	if !data.Endpoint.IsNull() {
-		apiEndpoint = data.Endpoint.ValueString()
-	}
-
-	// Save original endpoint to check for whitespace-only strings
-	originalEndpoint := apiEndpoint
-	apiEndpoint = strings.TrimSpace(apiEndpoint)
-
-	if apiEndpoint == "" {
-		if originalEndpoint != "" {
-			// The input was only whitespace, which is invalid
-			resp.Diagnostics.AddAttributeError(
-				path.Root("endpoint"),
-				"Invalid Supabase API Endpoint",
-				"The endpoint cannot be only whitespace.",
-			)
-		} else {
-			apiEndpoint = defaultApiEndpoint
-		}
-	} else {
-		// Validate URL structure, scheme, host, queries, fragments, and ports
-		u, err := url.Parse(apiEndpoint)
-		invalid := err != nil ||
-			(u.Scheme != "https" && u.Scheme != "http") ||
-			u.Hostname() == "" ||
-			u.RawQuery != "" || u.ForceQuery ||
-			strings.Contains(apiEndpoint, "#") ||
-			strings.HasSuffix(u.Host, ":")
-
-		if !invalid {
-			if portText := u.Port(); portText != "" {
-				port, portErr := strconv.Atoi(portText)
-				invalid = portErr != nil || port < 1 || port > 65535
-			}
-		}
-
-		if invalid {
-			resp.Diagnostics.AddAttributeError(
-				path.Root("endpoint"),
-				"Invalid Supabase API Endpoint",
-				fmt.Sprintf("The endpoint %q is not a valid Supabase API endpoint. Use a fully-qualified HTTP or HTTPS URL with a hostname, no query or fragment, and, if specified, a port from 1 to 65535.", apiEndpoint),
-			)
-			// Intentionally not returning here so Terraform can also evaluate access_token errors below
-		}
-	}
-
-	// Validate access_token
-	if data.AccessToken.IsUnknown() {
-		resp.Diagnostics.AddAttributeError(
-			path.Root("access_token"),
-			"Unknown Supabase API Access Token",
-			"The provider cannot create the Supabase API client as there is an unknown configuration value for the Supabase API access token. "+
-				"Either target apply the source of the value first, set the value statically in the configuration, or use the SUPABASE_ACCESS_TOKEN environment variable.",
-		)
-	}
-	accessToken := os.Getenv("SUPABASE_ACCESS_TOKEN")
-	if !data.AccessToken.IsNull() {
-		accessToken = data.AccessToken.ValueString()
-	}
-	accessToken = strings.TrimSpace(accessToken)
-	if accessToken == "" {
-		resp.Diagnostics.AddAttributeError(path.Root("access_token"),
-			"Missing Supabase API Access Token",
-			"Set the access token using either the access_token parameter or the SUPABASE_ACCESS_TOKEN environment variable")
-	}
+	apiEndpoint, diags := resolveEndpoint(data.Endpoint)
+	resp.Diagnostics.Append(diags...)
+	// Intentionally not returning here so Terraform can also evaluate access_token errors.
+	accessToken, diags := resolveAccessToken(data.AccessToken)
+	resp.Diagnostics.Append(diags...)
 
 	if resp.Diagnostics.HasError() {
 		return
@@ -203,6 +133,95 @@ func (p *SupabaseProvider) Configure(ctx context.Context, req provider.Configure
 	resp.DataSourceData = client
 	resp.ResourceData = client
 	resp.EphemeralResourceData = client
+}
+
+// resolveEndpoint returns the API endpoint from the provider config, then SUPABASE_API_ENDPOINT, then the default.
+func resolveEndpoint(config types.String) (string, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	if config.IsUnknown() {
+		diags.AddAttributeError(
+			path.Root("endpoint"),
+			"Unknown Supabase API Endpoint",
+			"The provider cannot create the Supabase API client as there is an unknown configuration value for the Supabase API endpoint. "+
+				"Either target apply the source of the value first, set the value statically in the configuration, use the SUPABASE_API_ENDPOINT environment variable"+
+				", or use none of these options to let the endpoint default to https://api.supabase.com",
+		)
+		return "", diags
+	}
+
+	endpoint := os.Getenv(client.EndpointEnvVar)
+	if !config.IsNull() {
+		endpoint = config.ValueString()
+	}
+	if endpoint == "" {
+		return defaultApiEndpoint, diags
+	}
+
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		diags.AddAttributeError(
+			path.Root("endpoint"),
+			"Invalid Supabase API Endpoint",
+			"The endpoint cannot be only whitespace.",
+		)
+		return "", diags
+	}
+
+	// Validate URL structure, scheme, host, queries, fragments, and ports.
+	u, err := url.Parse(endpoint)
+	invalid := err != nil ||
+		(u.Scheme != "https" && u.Scheme != "http") ||
+		u.Hostname() == "" ||
+		u.RawQuery != "" || u.ForceQuery ||
+		strings.Contains(endpoint, "#") ||
+		strings.HasSuffix(u.Host, ":")
+
+	if !invalid {
+		if portText := u.Port(); portText != "" {
+			port, portErr := strconv.Atoi(portText)
+			invalid = portErr != nil || port < 1 || port > 65535
+		}
+	}
+
+	if invalid {
+		diags.AddAttributeError(
+			path.Root("endpoint"),
+			"Invalid Supabase API Endpoint",
+			fmt.Sprintf("The endpoint %q is not a valid Supabase API endpoint. Use a fully-qualified HTTP or HTTPS URL with a hostname, no query or fragment, and, if specified, a port from 1 to 65535.", endpoint),
+		)
+		return "", diags
+	}
+
+	return endpoint, diags
+}
+
+// resolveAccessToken returns the access token from the provider config, then
+// SUPABASE_ACCESS_TOKEN, with surrounding whitespace removed. A token is required.
+func resolveAccessToken(config types.String) (string, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	if config.IsUnknown() {
+		diags.AddAttributeError(
+			path.Root("access_token"),
+			"Unknown Supabase API Access Token",
+			"The provider cannot create the Supabase API client as there is an unknown configuration value for the Supabase API access token. "+
+				"Either target apply the source of the value first, set the value statically in the configuration, or use the SUPABASE_ACCESS_TOKEN environment variable.",
+		)
+		return "", diags
+	}
+	token := os.Getenv(client.AccessTokenEnvVar)
+	if !config.IsNull() {
+		token = config.ValueString()
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		diags.AddAttributeError(path.Root("access_token"),
+			"Missing Supabase API Access Token",
+			"Set the access token using either the access_token parameter or the SUPABASE_ACCESS_TOKEN environment variable")
+	}
+
+	return token, diags
 }
 
 func (p *SupabaseProvider) Resources(ctx context.Context) []func() resource.Resource {

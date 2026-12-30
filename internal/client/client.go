@@ -7,6 +7,15 @@ import (
 	"github.com/supabase/cli/pkg/api"
 )
 
+// DefaultAPIEndpoint is the Management API endpoint used when none is configured.
+const DefaultAPIEndpoint = "https://api.supabase.com"
+
+// The environment variables that supply the API endpoint and access token.
+const (
+	EndpointEnvVar    = "SUPABASE_API_ENDPOINT"
+	AccessTokenEnvVar = "SUPABASE_ACCESS_TOKEN"
+)
+
 // ExtractClient extracts the API client from provider data.
 // Returns the client and true if successful, nil and false otherwise.
 // Adds an error to diagnostics if the provider data is not the expected type.
