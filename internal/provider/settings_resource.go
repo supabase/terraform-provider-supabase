@@ -157,34 +157,41 @@ func (r *settingsResource) Schema(ctx context.Context, req resource.SchemaReques
 	}
 }
 
-// ValidateConfig checks network at plan time: restrictions must be a list, and
-// each entry must be a network the API accepts, listed once.
+// ValidateConfig checks network and storage at plan time.
 func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var network jsontypes.Normalized
+	var network, storage jsontypes.Normalized
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("network"), &network)...)
-	if resp.Diagnostics.HasError() || network.IsNull() || network.IsUnknown() {
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("storage"), &storage)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	if !json.Valid([]byte(network.ValueString())) {
-		return
+	resp.Diagnostics.Append(validateNetwork(network)...)
+	resp.Diagnostics.Append(validateStorage(storage)...)
+}
+
+// validateNetwork checks that restrictions is a list, and that each entry is a
+// network the API accepts, listed once.
+func validateNetwork(network jsontypes.Normalized) (diags diag.Diagnostics) {
+	if network.IsNull() || network.IsUnknown() || !json.Valid([]byte(network.ValueString())) {
+		return diags
 	}
 
 	var cfg NetworkConfig
 	if err := json.Unmarshal([]byte(network.ValueString()), &cfg); err != nil {
-		resp.Diagnostics.AddAttributeError(
+		diags.AddAttributeError(
 			path.Root("network"),
 			"Invalid Network Restrictions",
 			fmt.Sprintf("network must be a JSON object with a restrictions list: %s", err),
 		)
-		return
+		return diags
 	}
 	if cfg.Restrictions == nil {
-		resp.Diagnostics.AddAttributeError(
+		diags.AddAttributeError(
 			path.Root("network"),
 			"Invalid Network Restrictions",
 			"network.restrictions must be set to a list of CIDRs; use [] to block all connections.",
 		)
-		return
+		return diags
 	}
 
 	// Duplicates are checked with cidrNetwork, as refresh compares networks, so
@@ -201,9 +208,76 @@ func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.Vali
 			}
 		}
 		if problem != "" {
-			resp.Diagnostics.AddAttributeError(path.Root("network"), "Invalid Network Restrictions", problem)
+			diags.AddAttributeError(path.Root("network"), "Invalid Network Restrictions", problem)
 		}
 	}
+	return diags
+}
+
+// validateStorage checks that storage isn't a JSON null, and that icebergCatalog
+// and vectorBuckets are complete. The API client always sends all their fields,
+// so one that is left out would be set to 0 or false on the project.
+func validateStorage(storage jsontypes.Normalized) (diags diag.Diagnostics) {
+	if storage.IsNull() || storage.IsUnknown() {
+		return diags
+	}
+
+	var cfg *struct {
+		Features struct {
+			IcebergCatalog *struct {
+				Enabled       any `json:"enabled"`
+				MaxCatalogs   any `json:"maxCatalogs"`
+				MaxNamespaces any `json:"maxNamespaces"`
+				MaxTables     any `json:"maxTables"`
+			} `json:"icebergCatalog"`
+			VectorBuckets *struct {
+				Enabled    any `json:"enabled"`
+				MaxBuckets any `json:"maxBuckets"`
+				MaxIndexes any `json:"maxIndexes"`
+			} `json:"vectorBuckets"`
+		} `json:"features"`
+	}
+	if err := json.Unmarshal([]byte(storage.ValueString()), &cfg); err != nil {
+		return diags // The update reports values of the wrong type.
+	}
+	if cfg == nil {
+		diags.AddAttributeError(path.Root("storage"), "Invalid Storage Settings", "storage must be a JSON object, got null.")
+		return diags
+	}
+
+	requireFields := func(name string, fields map[string]any) {
+		var missing []string
+		for field, value := range fields {
+			if value == nil {
+				missing = append(missing, field)
+			}
+		}
+		if len(missing) == 0 {
+			return
+		}
+		slices.Sort(missing)
+		diags.AddAttributeError(
+			path.Root("storage"),
+			"Incomplete Storage Settings",
+			fmt.Sprintf("storage.features.%s must also set %s. A field that is left out would be sent as 0 or false.", name, strings.Join(missing, ", ")),
+		)
+	}
+	if c := cfg.Features.IcebergCatalog; c != nil {
+		requireFields("icebergCatalog", map[string]any{
+			"enabled":       c.Enabled,
+			"maxCatalogs":   c.MaxCatalogs,
+			"maxNamespaces": c.MaxNamespaces,
+			"maxTables":     c.MaxTables,
+		})
+	}
+	if b := cfg.Features.VectorBuckets; b != nil {
+		requireFields("vectorBuckets", map[string]any{
+			"enabled":    b.Enabled,
+			"maxBuckets": b.MaxBuckets,
+			"maxIndexes": b.MaxIndexes,
+		})
+	}
+	return diags
 }
 
 // checkRestrictionCIDR parses one network.restrictions entry and returns a
