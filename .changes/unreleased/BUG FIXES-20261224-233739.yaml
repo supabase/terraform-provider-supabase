@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_edge_function: Skip null elements in `static_files` when computing the local checksum and deploying, instead of failing with a Value Conversion Error'
+time: 2026-12-24T23:37:39.2827107+05:30
+custom:
+    PR: "564"

@@ -72,3 +72,7 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
+
+// The API client moved to a new path in supabase/cli and has since been removed from that repository. This is the
+// newest commit that works without changing the provider's code.
+replace github.com/supabase/cli/pkg => github.com/supabase/cli/apps/cli-go/pkg v0.0.0-20260721133826-2b8083c08524

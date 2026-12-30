@@ -1,0 +1,5 @@
+kind: ENHANCEMENTS
+body: 'resource/supabase_apikey: Add Resource Identity support'
+time: 2026-12-28T21:28:48.488862-05:00
+custom:
+    PR: "563"

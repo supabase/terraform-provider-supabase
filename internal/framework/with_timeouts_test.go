@@ -2,6 +2,7 @@ package framework
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,6 +112,50 @@ func TestWithTimeouts_MissingDefaults(t *testing.T) {
 		if _, diags := get(t.Context(), value); !diags.HasError() {
 			t.Errorf("%s timeout without a default returned no error", name)
 		}
+	}
+}
+
+// timeoutsTestResource has both an identity and timeouts.
+type timeoutsTestResource struct {
+	identityTestResource
+	WithTimeouts
+}
+
+func TestTimeoutOptions(t *testing.T) {
+	t.Parallel()
+
+	want := defaultTimeout{duration: 5 * time.Minute, description: "How long to wait."}
+	tests := map[string]struct {
+		option func(time.Duration, string) IdentityOption
+		want   WithTimeouts
+	}{
+		"WithCreateTimeout": {option: WithCreateTimeout, want: WithTimeouts{create: want}},
+		"WithReadTimeout":   {option: WithReadTimeout, want: WithTimeouts{read: want}},
+		"WithUpdateTimeout": {option: WithUpdateTimeout, want: WithTimeouts{update: want}},
+		"WithDeleteTimeout": {option: WithDeleteTimeout, want: WithTimeouts{delete: want}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r := &timeoutsTestResource{}
+			NewResourceWithIdentity(r, "test", tc.option(want.duration, want.description))
+			if r.WithTimeouts != tc.want {
+				t.Errorf("timeouts = %+v, want %+v", r.WithTimeouts, tc.want)
+			}
+		})
+		t.Run(name+" without WithTimeouts", func(t *testing.T) {
+			t.Parallel()
+
+			defer func() {
+				msg, ok := recover().(string)
+				if !ok || !strings.Contains(msg, "identityTestResource uses "+name+" ") {
+					t.Errorf("panic = %q, want one that names the resource and %s", msg, name)
+				}
+			}()
+			NewResourceWithIdentity(&identityTestResource{}, "test", tc.option(want.duration, want.description))
+		})
 	}
 }
 
