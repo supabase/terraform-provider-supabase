@@ -147,6 +147,10 @@ func (b *bundleBuilder) add(name string) (bool, error) {
 	if info.IsDir() {
 		return false, fmt.Errorf("%s is a directory, not a file", file)
 	}
+	// Reading a device or named pipe could block.
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("%s is not a regular file", file)
+	}
 	content, err := os.ReadFile(file)
 	if err != nil {
 		return false, fmt.Errorf("unable to read %s: %w", file, err)

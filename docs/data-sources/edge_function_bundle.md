@@ -52,7 +52,7 @@ resource "supabase_edge_function" "hello" {
 
 ### Optional
 
-- `include` (List of String) Patterns for files the function reads at runtime, e.g. templates or data files, relative to `source_dir`. E.g. `["hello/templates/**"]`. Patterns use the syntax of Go's [`path.Match`](https://pkg.go.dev/path#Match) for each path segment, and `**` matches any number of directories. Wildcards skip files and directories whose names start with `.`, such as `.env`, unless the pattern segment starts with `.` too. Code files that match are scanned for imports like the entrypoint, so their imports must resolve.
+- `include` (List of String) Patterns for files the function reads at runtime, e.g. templates or data files, relative to `source_dir`. E.g. `["hello/templates/**"]`. Patterns use the syntax of Go's [`path.Match`](https://pkg.go.dev/path#Match) for each path segment, and `**` matches any number of directories. Wildcards skip files and directories whose names start with `.`, such as `.env`, unless the pattern segment starts with `.` too. Code files that match are scanned for imports like the entrypoint, so their imports must resolve. Matched files ending in `.json`, `.js`, `.jsx`, `.ts` or `.tsx`, files with no extension, and files with spaces or non-ASCII characters in their names can't currently be read at runtime. Import JSON instead of reading it. See also the [limits of API deploys](https://supabase.com/docs/guides/functions/limits).
 
 ### Read-Only
 
