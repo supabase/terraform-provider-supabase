@@ -2380,12 +2380,22 @@ func TestSettingsResource_ValidateConfigStorage(t *testing.T) {
 func TestUpdateStorageConfigReadBack(t *testing.T) {
 	t.Parallel()
 
+	const storage = `{"fileSizeLimit":1048577,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true,"maxCatalogs":2,"maxNamespaces":5,"maxTables":10}}}`
+	patches := 0
 	client := testhttp.NewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != storageConfigApiPath {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		switch r.Method {
 		case http.MethodPatch:
+			patches++
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read body: %v", err)
+			}
+			if same, err := jsonvalue.Equal(string(body), storage); err != nil || !same {
+				t.Errorf("PATCH body = %s, want %s (error: %v)", body, storage, err)
+			}
 			w.WriteHeader(http.StatusOK)
 			return
 		case http.MethodGet:
@@ -2404,12 +2414,14 @@ func TestUpdateStorageConfigReadBack(t *testing.T) {
 	})
 	plan := SettingsResourceModel{
 		ProjectRef: types.StringValue(testProjectRef),
-		Storage: jsontypes.NewNormalizedValue(
-			`{"fileSizeLimit":1048577,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true,"maxCatalogs":2,"maxNamespaces":5,"maxTables":10}}}`),
+		Storage:    jsontypes.NewNormalizedValue(storage),
 	}
 
 	if diags := updateStorageConfig(t.Context(), &plan, client); len(diags) != 0 {
 		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	if patches != 1 {
+		t.Errorf("got %d PATCH requests, want 1", patches)
 	}
 	want := `{"fileSizeLimit":1048576,"features":{"purgeCache":{"enabled":true},"icebergCatalog":{"enabled":true,"maxCatalogs":2,"maxNamespaces":5,"maxTables":10}}}`
 	if same, err := jsonvalue.Equal(plan.Storage.ValueString(), want); err != nil || !same {
