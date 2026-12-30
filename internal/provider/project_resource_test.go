@@ -74,8 +74,8 @@ func TestAccProjectResource_basic(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 
-				// database_password and force_destroy are not returned by the API
-				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
+				// database_password is not returned by the API
+				ImportStateVerifyIgnore: []string{"database_password"},
 			},
 		},
 	})
@@ -168,8 +168,8 @@ func TestAccProjectResource_update(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 
-				// database_password and force_destroy are not returned by the API
-				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
+				// database_password is not returned by the API
+				ImportStateVerifyIgnore: []string{"database_password"},
 			},
 		},
 	})
@@ -349,6 +349,73 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 	}
 }
 
+func TestProjectResource_readForceDestroy(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		prior types.Bool
+		want  types.Bool
+	}{
+		// An imported project, or one saved before force_destroy was added.
+		"null becomes the default": {
+			prior: types.BoolNull(),
+			want:  types.BoolValue(false),
+		},
+		"true is kept": {
+			prior: types.BoolValue(true),
+			want:  types.BoolValue(true),
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == projectApiPath:
+					_, _ = fmt.Fprintf(w, `{"id":%q,"name":"foo","organization_id":"continued-brown-smelt","region":"us-east-1"}`, testProjectRef)
+				case r.Method == http.MethodGet && r.URL.Path == apiKeysApiPath+"/legacy":
+					_, _ = w.Write([]byte(`{"enabled":false}`))
+				case r.Method == http.MethodGet && r.URL.Path == billingApiPath:
+					_, _ = w.Write([]byte(`{"selected_addons":[],"available_addons":[]}`))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}))
+			defer server.Close()
+
+			client, err := api.NewClientWithResponses(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			r := newTestProjectResource(t, client)
+			s := testResourceSchema(t, r)
+			state := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{"id": testProjectRef})}
+			if diags := state.SetAttribute(t.Context(), path.Root("force_destroy"), tc.prior); diags.HasError() {
+				t.Fatalf("setting force_destroy: %v", diags)
+			}
+
+			resp := &fwresource.ReadResponse{State: state}
+			r.Read(t.Context(), fwresource.ReadRequest{State: state}, resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected error: %v", resp.Diagnostics)
+			}
+
+			var got types.Bool
+			if diags := resp.State.GetAttribute(t.Context(), path.Root("force_destroy"), &got); diags.HasError() {
+				t.Fatalf("reading force_destroy: %v", diags)
+			}
+			if !got.Equal(tc.want) {
+				t.Errorf("force_destroy in state = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // The API never returns the password, so this test can't check what was sent.
 // TestProjectResource_updatePassword and TestCreateProject_password check that.
 func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
@@ -413,8 +480,6 @@ func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
 				ImportStateVerifyIgnore: []string{
 					// The API doesn't return the password, so its version counter can't be imported.
 					"database_password_wo_version",
-					// force_destroy is not returned by the API either.
-					"force_destroy",
 				},
 			},
 			// Bumping the version rotates the password in place.
