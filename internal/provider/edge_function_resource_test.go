@@ -908,6 +908,7 @@ func TestLocalChecksumPlanModifier(t *testing.T) {
 	}{
 		"entrypoint only":                    {known(entrypoint), null, nullList, false, false},
 		"entrypoint, import map and static":  {known(entrypoint), known(importMap), list(known(staticFile)), false, false},
+		"null and known static files":        {known(entrypoint), null, list(null, known(staticFile)), false, false},
 		"unknown entrypoint":                 {unknown, null, nullList, true, false},
 		"unknown import map":                 {known(entrypoint), unknown, nullList, true, false},
 		"unknown static files list":          {known(entrypoint), null, unknownList, true, false},
@@ -945,6 +946,37 @@ func TestLocalChecksumPlanModifier(t *testing.T) {
 			t.Fatal("adding an import map should change the checksum")
 		}
 	})
+}
+
+func TestStaticFilePatterns(t *testing.T) {
+	t.Parallel()
+
+	list := func(elems ...attr.Value) types.List {
+		return types.ListValueMust(types.StringType, elems)
+	}
+
+	tests := map[string]struct {
+		files types.List
+		want  []string
+	}{
+		"empty":      {files: list()},
+		"known":      {files: list(types.StringValue("*.json"), types.StringValue("templates/*.html")), want: []string{"*.json", "templates/*.html"}},
+		"only nulls": {files: list(types.StringNull(), types.StringNull())},
+		"mixed":      {files: list(types.StringNull(), types.StringValue("*.json")), want: []string{"*.json"}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, diags := staticFilePatterns(t.Context(), tc.files)
+			if diags.HasError() {
+				t.Fatalf("staticFilePatterns: %v", diags)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("patterns = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestDeployEdgeFunction_VerifyJwt(t *testing.T) {

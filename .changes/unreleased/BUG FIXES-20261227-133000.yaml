@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_settings: Reject `storage` at plan time when `icebergCatalog` or `vectorBuckets` leaves out a field, which was sent as 0 or false before, or when it is a JSON `null`. If you left limits out with an older version, check them on the project, as they may have been set to 0'
+time: 2026-12-27T13:30:00+05:30
+custom:
+    PR: "567"

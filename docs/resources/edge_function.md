@@ -22,6 +22,11 @@ Terraform doesn't check the deployment `status` after uploading.
 ## Example Usage
 
 ```terraform
+variable "include_templates" {
+  type    = bool
+  default = false
+}
+
 resource "supabase_edge_function" "hello" {
   project_ref = "mayuaycdtijbctgqbycg"
   slug        = "hello"
@@ -29,6 +34,7 @@ resource "supabase_edge_function" "hello" {
   import_map  = "${path.module}/functions/hello/deno.json"
   static_files = [
     "${path.module}/functions/hello/*.json",
+    var.include_templates ? "${path.module}/functions/hello/templates/*.html" : null,
   ]
 }
 ```

@@ -9,11 +9,14 @@ resource "terraform_data" "static_file" {
 }
 
 resource "supabase_edge_function" "test" {
-  project_ref  = supabase_project.test.id
-  slug         = var.slug
-  entrypoint   = var.entrypoint
-  import_map   = terraform_data.import_map.output
-  static_files = [terraform_data.static_file.output]
+  project_ref = supabase_project.test.id
+  slug        = var.slug
+  entrypoint  = var.entrypoint
+  import_map  = terraform_data.import_map.output
+  static_files = [
+    terraform_data.static_file.output,
+    var.include_extra_static_file ? terraform_data.static_file.output : null,
+  ]
 }
 
 resource "supabase_project" "test" {
@@ -49,4 +52,9 @@ variable "import_map" {
 variable "static_file" {
   nullable    = false
   description = "Absolute path to a static file"
+}
+
+variable "include_extra_static_file" {
+  type    = bool
+  default = false
 }
