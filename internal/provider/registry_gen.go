@@ -32,6 +32,7 @@ func (generatedRegistry) DataSources() []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewAPIKeysDataSource,
 		NewBranchDataSource,
+		NewEdgeFunctionBundleDataSource,
 		NewNetworkBansDataSource,
 		NewPoolerDataSource,
 	}

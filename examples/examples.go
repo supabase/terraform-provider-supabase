@@ -39,6 +39,8 @@ var (
 	BranchDataSourceConfig string
 	//go:embed data-sources/supabase_pooler/data-source.tf
 	PoolerDataSourceConfig string
+	//go:embed data-sources/supabase_edge_function_bundle/data-source.tf
+	EdgeFunctionBundleDataSourceConfig string
 	//go:embed data-sources/supabase_apikeys/data-source.tf
 	APIKeysDataSourceConfig string
 	//go:embed data-sources/supabase_network_bans/data-source.tf

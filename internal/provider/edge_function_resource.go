@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	tfpath "github.com/hashicorp/terraform-plugin-framework/path"
@@ -30,6 +31,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/supabase/cli/pkg/api"
 
@@ -37,9 +39,10 @@ import (
 )
 
 var (
-	_ resource.Resource                = &edgeFunctionResource{}
-	_ resource.ResourceWithImportState = &edgeFunctionResource{}
-	_ resource.ResourceWithModifyPlan  = &edgeFunctionResource{}
+	_ resource.Resource                     = &edgeFunctionResource{}
+	_ resource.ResourceWithImportState      = &edgeFunctionResource{}
+	_ resource.ResourceWithModifyPlan       = &edgeFunctionResource{}
+	_ resource.ResourceWithConfigValidators = &edgeFunctionResource{}
 )
 
 // computes checksum from local files during plan phase
@@ -56,6 +59,23 @@ func (m localChecksumPlanModifier) MarkdownDescription(_ context.Context) string
 
 func (m localChecksumPlanModifier) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
 	if req.Plan.Raw.IsNull() {
+		return
+	}
+
+	// A bundle has its checksum already, from when the data source read the files.
+	var bundle types.Object
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, tfpath.Root("bundle"), &bundle)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if bundle.IsUnknown() {
+		resp.PlanValue = types.StringUnknown()
+		return
+	}
+	if !bundle.IsNull() {
+		var checksum types.String
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, tfpath.Root("bundle").AtName("checksum"), &checksum)...)
+		resp.PlanValue = checksum
 		return
 	}
 
@@ -123,6 +143,7 @@ type EdgeFunctionResourceModel struct {
 	Entrypoint  types.String `tfsdk:"entrypoint"`
 	ImportMap   types.String `tfsdk:"import_map"`
 	StaticFiles types.List   `tfsdk:"static_files"`
+	Bundle      types.Object `tfsdk:"bundle"`
 	VerifyJwt   types.Bool   `tfsdk:"verify_jwt"`
 
 	Id            types.String `tfsdk:"id"`
@@ -161,9 +182,18 @@ func getPartPath(header textproto.MIMEHeader) string {
 	return params["filename"]
 }
 
+func (r *edgeFunctionResource) ConfigValidators(ctx context.Context) []resource.ConfigValidator {
+	return []resource.ConfigValidator{
+		resourcevalidator.ExactlyOneOf(tfpath.MatchRoot("entrypoint"), tfpath.MatchRoot("bundle")),
+		resourcevalidator.Conflicting(tfpath.MatchRoot("bundle"), tfpath.MatchRoot("import_map")),
+		resourcevalidator.Conflicting(tfpath.MatchRoot("bundle"), tfpath.MatchRoot("static_files")),
+	}
+}
+
 func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform bundles the entrypoint, import map and static files, uploads them to the project, and redeploys whenever their contents change.\n\n" +
+		MarkdownDescription: "Deploys a [Supabase Edge Function](https://supabase.com/docs/guides/functions) from source files on the machine running Terraform. Terraform uploads the function's files to the project and redeploys whenever their contents change.\n\n" +
+			"Set `bundle` to a `supabase_edge_function_bundle` data source to upload the files the entrypoint imports. Files the function reads at runtime must be listed in the data source's `include`. Alternatively, set `entrypoint`, with `import_map` and `static_files`, to upload exactly those files.\n\n" +
 			"Relative paths resolve against the directory Terraform is run from, not the module's directory. Use `${path.module}` to make them independent of where Terraform runs. The files must exist when Terraform plans, so a plan fails if one is missing. If a path comes from another resource and isn't known until apply, the file only has to exist when the function is deployed.\n\n" +
 			"Terraform doesn't check the deployment `status` after uploading.",
 
@@ -191,8 +221,8 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				},
 			},
 			"entrypoint": schema.StringAttribute{
-				MarkdownDescription: "Path to the function's entrypoint file, for example `supabase/functions/hello/index.ts`. Only the file's base name is uploaded, so the entrypoint is deployed at the root of the function. Changing the path or the contents redeploys the function in place.",
-				Required:            true,
+				MarkdownDescription: "Path to the function's entrypoint file, for example `supabase/functions/hello/index.ts`. Only the file's base name is uploaded, so the entrypoint is deployed at the root of the function, and the modules it imports aren't uploaded unless `static_files` matches them. Set either `entrypoint` or `bundle`. Changing the path or the contents redeploys the function in place.",
+				Optional:            true,
 			},
 			"import_map": schema.StringAttribute{
 				MarkdownDescription: "Path to a [Deno import map](https://supabase.com/docs/guides/functions/dependencies) JSON file. Like the entrypoint, only its base name is uploaded. Changing the path or the contents redeploys the function in place.",
@@ -204,6 +234,38 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				ElementType:         types.StringType,
 				PlanModifiers: []planmodifier.List{
 					listplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"bundle": schema.SingleNestedAttribute{
+				MarkdownDescription: "The function's files, from a `supabase_edge_function_bundle` data source, e.g.: `bundle = data.supabase_edge_function_bundle.hello`. The files are uploaded under their paths relative to the data source's `source_dir`. Set either `bundle` or `entrypoint`. Changing the files or their contents redeploys the function in place.",
+				Optional:            true,
+				Attributes: map[string]schema.Attribute{
+					"source_dir": schema.StringAttribute{
+						MarkdownDescription: edgeFunctionBundleSourceDirDescription,
+						Required:            true,
+					},
+					"entrypoint": schema.StringAttribute{
+						MarkdownDescription: edgeFunctionBundleEntrypointDescription,
+						Required:            true,
+					},
+					"include": schema.ListAttribute{
+						MarkdownDescription: edgeFunctionBundleIncludeDescription,
+						Optional:            true,
+						ElementType:         types.StringType,
+					},
+					"import_map": schema.StringAttribute{
+						MarkdownDescription: edgeFunctionBundleImportMapDescription,
+						Optional:            true,
+					},
+					"files": schema.SetAttribute{
+						MarkdownDescription: edgeFunctionBundleFilesDescription,
+						Required:            true,
+						ElementType:         types.StringType,
+					},
+					"checksum": schema.StringAttribute{
+						MarkdownDescription: edgeFunctionBundleChecksumDescription,
+						Required:            true,
+					},
 				},
 			},
 			"verify_jwt": schema.BoolAttribute{
@@ -234,7 +296,7 @@ func (r *edgeFunctionResource) Schema(ctx context.Context, req resource.SchemaRe
 				Computed:            true,
 			},
 			"local_checksum": schema.StringAttribute{
-				MarkdownDescription: "SHA-256 checksum of the local entrypoint, import map and static files, including their paths. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply, and shows as known after apply in a plan when a file path comes from another resource.",
+				MarkdownDescription: "SHA-256 checksum of the local entrypoint, import map and static files, including their paths, or the `checksum` of `bundle`. Terraform compares it with the saved value on each plan and redeploys the function when it differs, so moving a file redeploys it too. It is empty after an import until the first apply, and shows as known after apply in a plan when a file path comes from another resource.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
 					localChecksumPlanModifier{},
@@ -375,6 +437,7 @@ func (r *edgeFunctionResource) ImportState(ctx context.Context, req resource.Imp
 	data := EdgeFunctionResourceModel{
 		ProjectRef: types.StringValue(projectRef),
 		Slug:       types.StringValue(slug),
+		Bundle:     types.ObjectNull(edgeFunctionBundleAttrTypes),
 	}
 
 	httpResp, err := r.Client().V1GetAFunctionWithResponse(ctx, projectRef, slug)
@@ -441,14 +504,11 @@ func (r *edgeFunctionResource) ImportState(ctx context.Context, req resource.Imp
 }
 
 func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
-	projectRef := data.ProjectRef.ValueString()
-	slug := data.Slug.ValueString()
-	entrypoint := data.Entrypoint.ValueString()
-
-	name := data.Name.ValueString()
-	if name == "" {
-		name = slug
+	if !data.Bundle.IsNull() {
+		return deployEdgeFunctionBundle(ctx, data, client)
 	}
+
+	entrypoint := data.Entrypoint.ValueString()
 
 	// Compute local checksum before deployment
 	localChecksum, diags := computeLocalChecksum(ctx, data)
@@ -539,7 +599,6 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 
 	meta := functionMetadata{
 		EntrypointPath: filepath.Base(entrypoint),
-		Name:           name,
 	}
 	if importMapPath != nil {
 		basePath := filepath.Base(*importMapPath)
@@ -547,6 +606,95 @@ func deployEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 	}
 	if len(staticPatterns) > 0 {
 		meta.StaticPatterns = staticPatterns
+	}
+	return submitEdgeFunction(ctx, data, client, writer, body, meta)
+}
+
+// Uploads the files of a bundle under their names, after checking that they haven't changed
+// since the data source read them.
+func deployEdgeFunctionBundle(ctx context.Context, data *EdgeFunctionResourceModel, client *api.ClientWithResponses) diag.Diagnostics {
+	bundle, diags := readEdgeFunctionBundle(ctx, data.Bundle)
+	if diags.HasError() {
+		return diags
+	}
+	data.LocalChecksum = types.StringValue(bundle.Checksum())
+
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	for _, name := range bundle.Names() {
+		part, err := writer.CreateFormFile("file", name)
+		if err != nil {
+			msg := fmt.Sprintf("Unable to create form file for %s, got error: %s", name, err)
+			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		}
+		if _, err := part.Write(bundle.Files[name]); err != nil {
+			msg := fmt.Sprintf("Unable to write the content of %s, got error: %s", name, err)
+			return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		}
+	}
+
+	meta := functionMetadata{
+		EntrypointPath: bundle.Entrypoint,
+		StaticPatterns: bundle.StaticPatterns(),
+	}
+	if bundle.ImportMap != "" {
+		meta.ImportMapPath = &bundle.ImportMap
+	}
+	return submitEdgeFunction(ctx, data, client, writer, body, meta)
+}
+
+// Reads the files that the bundle data source listed, and fails if they changed since.
+func readEdgeFunctionBundle(ctx context.Context, value types.Object) (*edgeFunctionBundle, diag.Diagnostics) {
+	var model EdgeFunctionBundleModel
+	if diags := value.As(ctx, &model, basetypes.ObjectAsOptions{}); diags.HasError() {
+		return nil, diags
+	}
+	var names []string
+	if diags := model.Files.ElementsAs(ctx, &names, false); diags.HasError() {
+		return nil, diags
+	}
+	include, diags := bundleIncludePatterns(ctx, model.Include)
+	if diags.HasError() {
+		return nil, diags
+	}
+
+	sourceDir := model.SourceDir.ValueString()
+	bundle := &edgeFunctionBundle{
+		Entrypoint: model.Entrypoint.ValueString(),
+		ImportMap:  model.ImportMap.ValueString(),
+		Files:      make(map[string][]byte, len(names)),
+	}
+	if entrypoint, err := bundleName(bundle.Entrypoint); err == nil {
+		bundle.Entrypoint = entrypoint
+	}
+	for _, pattern := range include {
+		if segments, err := parseBundlePattern(pattern); err == nil {
+			bundle.Include = append(bundle.Include, strings.Join(segments, "/"))
+		}
+	}
+	for _, name := range names {
+		content, err := os.ReadFile(filepath.Join(sourceDir, filepath.FromSlash(name)))
+		if err != nil {
+			msg := fmt.Sprintf("Unable to read %s from the bundle, got error: %s. Run terraform apply again to bundle the function's current files.", name, err)
+			return nil, diag.Diagnostics{diag.NewAttributeErrorDiagnostic(tfpath.Root("bundle"), "Bundle Changed", msg)}
+		}
+		bundle.Files[name] = content
+	}
+	if bundle.Checksum() != model.Checksum.ValueString() {
+		msg := "The function's files changed after Terraform read them with the supabase_edge_function_bundle data source. Run terraform apply again to deploy the current files."
+		return nil, diag.Diagnostics{diag.NewAttributeErrorDiagnostic(tfpath.Root("bundle"), "Bundle Changed", msg)}
+	}
+	return bundle, nil
+}
+
+// Finishes the multipart body with the function's metadata, deploys it, and saves the result.
+func submitEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, client *api.ClientWithResponses, writer *multipart.Writer, body *bytes.Buffer, meta functionMetadata) diag.Diagnostics {
+	projectRef := data.ProjectRef.ValueString()
+	slug := data.Slug.ValueString()
+
+	meta.Name = data.Name.ValueString()
+	if meta.Name == "" {
+		meta.Name = slug
 	}
 	if !data.VerifyJwt.IsNull() && !data.VerifyJwt.IsUnknown() {
 		meta.VerifyJwt = data.VerifyJwt.ValueBoolPointer()
