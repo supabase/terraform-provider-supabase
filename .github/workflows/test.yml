@@ -1,10 +1,13 @@
 # Terraform Provider testing workflow.
 name: Tests
 
-# This GitHub action runs your tests for each pull request and push.
+# This GitHub action runs your tests for each pull request, merge queue entry and push.
 # Optionally, you can turn it on using a schedule for regular testing.
 on:
   pull_request:
+  # The required checks must report on each merge queue entry, or the queue waits until it times out.
+  merge_group:
+    types: [checks_requested]
   push:
     branches:
       - main
@@ -67,12 +70,21 @@ jobs:
       - run: go mod download
       - run: go test -v -cover ./...
 
-  # Run every acceptance test after each push to main and nightly. Acceptance tests for pull
-  # requests run from test-authorization.yml, once a maintainer has approved them.
-  testacc-main:
-    name: Terraform Provider Acceptance Tests (all)
+  # Run the acceptance tests, which use real credentials. testacc.yml picks which ones:
+  #   - push to main and nightly: every test.
+  #   - merge queue entry: the tests for changed files. This is the only run with secrets for pull
+  #     requests from forks and from Dependabot, and it starts after review.
+  #   - pull request from a branch in this repository: the tests for changed files, on each push by
+  #     a person. Pushes by bots wait for the merge queue, so no app gets the secrets before review.
+  #     Dependabot's pull requests always wait, even when a person pushes to them.
+  testacc:
+    name: Terraform Provider Acceptance Tests
     needs: build
-    if: github.event_name == 'push' || github.event_name == 'schedule'
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.sender.type != 'Bot')
     permissions:
       contents: read
     uses: ./.github/workflows/testacc.yml
@@ -83,11 +95,31 @@ jobs:
       ORGANIZATION_ID: ${{ secrets.ORGANIZATION_ID }}
       SUPABASE_API_ENDPOINT: ${{ secrets.SUPABASE_API_ENDPOINT }}
 
+  # The required status check for the acceptance tests. The checks of the job above have names that
+  # depend on the run, and none report when it is skipped, so branch protection requires this one.
+  # It passes when the tests passed or did not need to run, such as on a pull request from a fork.
+  # It skips runs on main, where a newer push cancels the older run on purpose.
+  testacc-result:
+    name: Acceptance Tests Result
+    needs: [build, testacc]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the results
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          if [ "$FAILED" = true ]; then
+            echo "::error::The build or the acceptance tests failed or were cancelled."
+            exit 1
+          fi
+
   # Nobody watches the nightly run, so a failure would go unseen without an alert. Runs for pull
-  # requests and pushes do not alert, because the author sees those.
+  # requests, merge queue entries and pushes do not alert, because the author sees those.
   notify-nightly-failure:
     name: Notify Slack on nightly failure
-    needs: [build, generate, test, testacc-main]
+    needs: [build, generate, test, testacc]
     if: ${{ always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -101,4 +133,4 @@ jobs:
           title: Nightly tests failed
           message: >-
             Results: build ${{ needs.build.result }}, generate ${{ needs.generate.result }},
-            unit tests ${{ needs.test.result }}, acceptance tests ${{ needs.testacc-main.result }}.
+            unit tests ${{ needs.test.result }}, acceptance tests ${{ needs.testacc.result }}.

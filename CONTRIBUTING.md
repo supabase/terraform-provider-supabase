@@ -197,6 +197,8 @@ CodeRabbit also reviews each pull request automatically once it's out of draft. 
 
 If this is your first contribution to the repository, GitHub may wait for a maintainer to approve your CI run before it starts. That's a standard GitHub safeguard for new contributors.
 
+If your pull request comes from a fork, the live acceptance tests don't run when you push, because they need credentials that forks can't use. They run once a maintainer has approved the pull request and added it to the merge queue, and it merges only if they pass. The other checks, including the unit tests, run on each push.
+
 If you'd like feedback on an approach before you finish, open a draft pull request and say what you're unsure about.
 
 Most review comments come back to the same few patterns, such as how a resource handles a 404 or formats its import ID. [AGENTS.md](AGENTS.md) collects them for coding agents, and its [resource patterns](AGENTS.md#resource-patterns), [errors](AGENTS.md#errors) and [tests](AGENTS.md#tests) sections are just as useful to skim before you ask for review.
