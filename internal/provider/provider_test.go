@@ -4,19 +4,20 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/function"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/echoprovider"
-	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
-	"gopkg.in/h2non/gock.v1"
 )
 
 // newWithBaseClient injects a base HTTP client into the provider for acceptance
@@ -86,347 +87,103 @@ func testAccPreCheck(t *testing.T) {
 	t.Setenv("SUPABASE_API_ENDPOINT", defaultApiEndpoint)
 }
 
-func TestAccProviderConfigure_AccessTokenRequired(t *testing.T) {
-	// Verify that an error is returned when neither the
-	// access_token configuration nor the
-	// SUPABASE_ACCESS_TOKEN environment variable is set.
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-				ExpectError: regexp.MustCompile("Missing Supabase API Access Token"),
-			},
-		},
-	})
-}
+func TestResolveEndpoint(t *testing.T) {
+	const (
+		configURL = "https://api.cfg.example"
+		envURL    = "https://api.env.example"
+		invalid   = "Invalid Supabase API Endpoint"
+	)
 
-func TestAccProviderConfigure_EnvVarOnly(t *testing.T) {
-	// Verify that setting only the SUPABASE_ACCESS_TOKEN
-	// environment variable successfully configures the provider.
-	defer gock.OffAll()
-	gock.New(defaultApiEndpoint).
-		Get(branchesApiPath).
-		MatchHeader("Authorization", "^Bearer env-token$").
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "env-token")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-			},
-		},
-	})
-}
-
-func TestAccProviderConfigure_ConfigOnly(t *testing.T) {
-	// Verify that setting only the access_token
-	// in the provider configuration successfully configures the provider.
-	defer gock.OffAll()
-	gock.New(defaultApiEndpoint).
-		Get(branchesApiPath).
-		MatchHeader("Authorization", "^Bearer config-token$").
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-provider "supabase" {
-  access_token = "config-token"
-}
-
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-			},
-		},
-	})
-}
-
-func TestAccProviderConfigure_ConfigTakesPrecedence(t *testing.T) {
-	// Verify that when both the access_token configuration and
-	// SUPABASE_ACCESS_TOKEN environment variable
-	// are set, the configuration value takes precedence.
-	defer gock.OffAll()
-	gock.New(defaultApiEndpoint).
-		Get(branchesApiPath).
-		MatchHeader("Authorization", "^Bearer config-token$").
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "env-token")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-provider "supabase" {
-  access_token = "config-token"
-}
-
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-			},
-		},
-	})
-}
-
-func TestAccProviderConfigure_EndpointDefault(t *testing.T) {
-	// Verify that when neither the endpoint configuration nor the
-	// SUPABASE_API_ENDPOINT environment variable is set,
-	// the endpoint defaults to defaultApiEndpoint.
-
-	defer gock.OffAll()
-	gock.New(defaultApiEndpoint).
-		Get(branchesApiPath).
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_API_ENDPOINT", "")
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "test-token")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-			},
-		},
-	})
-}
-
-func TestAccProviderConfigure_EndpointEnvVarOnly(t *testing.T) {
-	// Verify that setting only the SUPABASE_API_ENDPOINT environment variable
-	// successfully configures the provider.
-	defer gock.OffAll()
-	gock.New("https://api.env-endpoint.com").
-		Get(branchesApiPath).
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_API_ENDPOINT", "https://api.env-endpoint.com")
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "test-token")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-			},
-		},
-	})
-}
-
-func TestAccProviderConfigure_EndpointConfigOnly(t *testing.T) {
-	// Verify that setting only the endpoint in the provider
-	// configuration successfully configures the provider.
-	defer gock.OffAll()
-	gock.New("https://api.config-endpoint.com").
-		Get(branchesApiPath).
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_API_ENDPOINT", "")
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "test-token")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-provider "supabase" {
-  endpoint = "https://api.config-endpoint.com"
-}
-
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-			},
-		},
-	})
-}
-
-func TestAccProviderConfigure_EndpointConfigTakesPrecedence(t *testing.T) {
-	// Verify that when both the endpoint configuration and SUPABASE_API_ENDPOINT
-	// environment variable are set, the configuration value takes precedence.
-	defer gock.OffAll()
-	gock.New("https://api.config-endpoint.com").
-		Get(branchesApiPath).
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_API_ENDPOINT", "https://api.env-endpoint.com")
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "test-token")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-provider "supabase" {
-  endpoint = "https://api.config-endpoint.com"
-}
-
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-			},
-		},
-	})
-}
-
-func TestAccProviderTrimsAccessTokenWhitespace(t *testing.T) {
-	// Verify that access tokens with trailing whitespace (common from file() function)
-	// are trimmed before being set in the Authorization header.
-	defer gock.OffAll()
-	gock.New(defaultApiEndpoint).
-		Get(branchesApiPath).
-		MatchHeader("Authorization", "^Bearer sbp_test123$").
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
-
-	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-provider "supabase" {
-  access_token = "sbp_test123\n"
-}
-
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-			},
-		},
-	})
-}
-
-func TestAccProviderConfigure_EndpointValidation_Invalid(t *testing.T) {
-	// Verify that invalid endpoints trigger a diagnostic error and halt execution.
-	invalidEndpoints := []string{
-		"api.supabase.com",                          // Missing scheme
-		"http:////api.supabase.com",                 // Malformed
-		"ftp://api.supabase.com",                    // Unsupported scheme
-		"https://:443",                              // Port without hostname
-		"https://localhost:99999",                   // Port out of range
-		"https://gateway.example/supabase?tenant=x", // Query component
-		"https://gateway.example/supabase?",         // Empty query component
-		"https://gateway.example/supabase#frag",     // Fragment component
-		"https://gateway.example/supabase#",         // Empty fragment
-		"https://selfhosted.example.com:",           // Empty explicit port
-		"   ",                                       // Whitespace-only endpoint
+	tests := map[string]struct {
+		config    types.String
+		env       string
+		want      string
+		wantError string
+	}{
+		"default":               {config: types.StringNull(), want: "https://api.supabase.com"},
+		"env only":              {config: types.StringNull(), env: envURL, want: envURL},
+		"config only":           {config: types.StringValue(configURL), want: configURL},
+		"config wins":           {config: types.StringValue(configURL), env: envURL, want: configURL},
+		"empty config":          {config: types.StringValue(""), env: envURL, want: "https://api.supabase.com"},
+		"trimmed config":        {config: types.StringValue("  https://x.example  "), want: "https://x.example"},
+		"trimmed env":           {config: types.StringNull(), env: "  https://x.example  ", want: "https://x.example"},
+		"http with port":        {config: types.StringValue("http://127.0.0.1:54321"), want: "http://127.0.0.1:54321"},
+		"whitespace only":       {config: types.StringValue("   "), wantError: invalid},
+		"missing scheme":        {config: types.StringValue("api.supabase.com"), wantError: invalid},
+		"malformed":             {config: types.StringValue("http:////api.supabase.com"), wantError: invalid},
+		"unsupported scheme":    {config: types.StringValue("ftp://api.supabase.com"), wantError: invalid},
+		"port without hostname": {config: types.StringValue("https://:443"), wantError: invalid},
+		"port out of range":     {config: types.StringValue("https://localhost:99999"), wantError: invalid},
+		"empty port":            {config: types.StringValue("https://selfhosted.example.com:"), wantError: invalid},
+		"query":                 {config: types.StringValue("https://gateway.example/supabase?tenant=x"), wantError: invalid},
+		"empty query":           {config: types.StringValue("https://gateway.example/supabase?"), wantError: invalid},
+		"fragment":              {config: types.StringValue("https://gateway.example/supabase#frag"), wantError: invalid},
+		"empty fragment":        {config: types.StringValue("https://gateway.example/supabase#"), wantError: invalid},
+		"invalid env":           {config: types.StringNull(), env: "api.supabase.com", wantError: invalid},
+		"unknown config":        {config: types.StringUnknown(), env: envURL, wantError: "Unknown Supabase API Endpoint"},
 	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("SUPABASE_API_ENDPOINT", tt.env)
 
-	for _, endpoint := range invalidEndpoints {
-		t.Run(endpoint, func(t *testing.T) {
-			resource.Test(t, resource.TestCase{
-				PreCheck: func() {
-					testAccPreCheck(t)
-					t.Setenv("SUPABASE_API_ENDPOINT", endpoint)
-					t.Setenv("SUPABASE_ACCESS_TOKEN", "test-token")
-				},
-				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-				Steps: []resource.TestStep{
-					{
-						Config: fmt.Sprintf(`
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
-}
-`, testProjectRef),
-						ExpectError: regexp.MustCompile("Invalid Supabase API Endpoint"),
-					},
-				},
-			})
+			got, diags := resolveEndpoint(tt.config)
+			assertAttributeErrors(t, diags, path.Root("endpoint"), tt.wantError)
+			if tt.wantError == "" && got != tt.want {
+				t.Errorf("resolveEndpoint() = %q, want %q", got, tt.want)
+			}
 		})
 	}
 }
 
-func TestAccProviderConfigure_EndpointValidation_Trimmed(t *testing.T) {
-	// Verify that endpoints with accidental whitespace are successfully trimmed and used.
-	defer gock.OffAll()
-	gock.New("https://api.supabase.com").
-		Get(branchesApiPath).
-		Persist().
-		Reply(http.StatusOK).
-		JSON([]map[string]any{})
+func TestResolveAccessToken(t *testing.T) {
+	const missing = "Missing Supabase API Access Token"
 
-	resource.Test(t, resource.TestCase{
-		PreCheck: func() {
-			testAccPreCheck(t)
-			t.Setenv("SUPABASE_API_ENDPOINT", "  https://api.supabase.com  ")
-			t.Setenv("SUPABASE_ACCESS_TOKEN", "test-token")
-		},
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: fmt.Sprintf(`
-data "supabase_branch" "test" {
-  parent_project_ref = "%s"
+	tests := map[string]struct {
+		config     types.String
+		env        string
+		want       string
+		wantErrors []string
+	}{
+		"env only":        {config: types.StringNull(), env: "env-token", want: "env-token"},
+		"config only":     {config: types.StringValue("config-token"), want: "config-token"},
+		"config wins":     {config: types.StringValue("config-token"), env: "env-token", want: "config-token"},
+		"trimmed config":  {config: types.StringValue("  config-token\n"), want: "config-token"},
+		"trimmed env":     {config: types.StringNull(), env: "  env-token\n", want: "env-token"},
+		"missing":         {config: types.StringNull(), wantErrors: []string{missing}},
+		"empty config":    {config: types.StringValue(""), env: "env-token", wantErrors: []string{missing}},
+		"whitespace only": {config: types.StringNull(), env: "   ", wantErrors: []string{missing}},
+		"unknown config":  {config: types.StringUnknown(), env: "env-token", wantErrors: []string{"Unknown Supabase API Access Token"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("SUPABASE_ACCESS_TOKEN", tt.env)
+
+			got, diags := resolveAccessToken(tt.config)
+			assertAttributeErrors(t, diags, path.Root("access_token"), tt.wantErrors...)
+			if len(tt.wantErrors) == 0 && got != tt.want {
+				t.Errorf("resolveAccessToken() = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }
-`, testProjectRef),
-			},
-		},
-	})
+
+// assertAttributeErrors checks that diags holds exactly the errors with the given
+// summaries, in order, all on the attribute at want. An empty summary is ignored.
+func assertAttributeErrors(t *testing.T, diags diag.Diagnostics, want path.Path, summaries ...string) {
+	t.Helper()
+
+	var got []string
+	for _, d := range diags {
+		got = append(got, d.Summary())
+		withPath, ok := d.(diag.DiagnosticWithPath)
+		if !ok || !withPath.Path().Equal(want) || d.Severity() != diag.SeverityError {
+			t.Errorf("diagnostic %q is not an error on %s", d.Summary(), want)
+		}
+	}
+	summaries = slices.DeleteFunc(slices.Clone(summaries), func(s string) bool { return s == "" })
+	if !slices.Equal(got, summaries) {
+		t.Errorf("error summaries = %q, want %q", got, summaries)
+	}
 }
 
 type fakeRegistry struct{}
