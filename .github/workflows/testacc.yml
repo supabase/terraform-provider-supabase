@@ -2,13 +2,16 @@
 # they need the SUPABASE_ACCESS_TOKEN and ORGANIZATION_ID secrets. Without ORGANIZATION_ID those
 # tests skip themselves.
 #
-# This is a reusable workflow. test.yml calls it after each push to main and nightly, and
-# test-authorization.yml calls it for pull requests that a maintainer has approved.
+# This is a reusable workflow. test.yml calls it for each merge queue entry, for pull requests from
+# branches in this repository, after each push to main and nightly.
 #
-# For a pull request event it tests the head commit named in the event, which cannot change after
-# the approval, and runs only the tests for the files the pull request changed. For any other event
-# it tests the tip of the default branch as it is when the acceptance job starts, and runs every
-# test.
+# For a pull request event it tests the head commit named in the event, and for a merge_group event
+# the commit the queue would merge. Both run only the tests for the changed files. For any other
+# event it tests the tip of the default branch as it is when the acceptance job starts, and runs
+# every test.
+#
+# A queued run has the secrets and uses the pull request's copy of the workflows. For pull requests
+# from forks, review is the only safeguard, so review changes under .github/ as well as the code.
 name: Acceptance Tests
 
 on:
@@ -40,8 +43,7 @@ env:
   ACC_TEST_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
-  # Decide which acceptance tests are needed. See the script for the rules. The checked-out code
-  # may come from a fork, so this job gets no secrets.
+  # Decide which acceptance tests are needed. See the script for the rules. It needs no secrets.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
@@ -53,21 +55,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: select
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           base=""
           if [ -n "$BASE_SHA" ]; then
-            # A fork may not have the base commit, so fetch it from the calling repository.
-            git fetch --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$BASE_SHA"
             base=$(git merge-base "$BASE_SHA" HEAD || true)
           fi
-          # An empty base makes the script run every test.
+          # An empty base makes the script run every test. A merge queue entry selects tests the
+          # same way as a pull request, so the script is told it is one.
           BASE="$base" EVENT_NAME=pull_request bash .github/scripts/select-acceptance-tests.sh
       # Skip a push run when main has already moved past its commit, because the run for the newer
       # commit covers it. This only saves work. The acceptance job tests main as it is when that job
@@ -85,8 +85,9 @@ jobs:
 
   # Run acceptance tests with the latest stable Terraform CLI.
   testacc:
-    # Pull requests run only the tests for changed files, so the name says which kind of run this is.
-    name: Run acceptance tests (${{ github.event_name == 'pull_request_target' && 'changes' || 'all' }})
+    # Pull requests and merge queue entries run only the tests for changed files, so the name says
+    # which kind of run this is.
+    name: Run acceptance tests (${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'changes' || 'all' }})
     needs: changes
     if: needs.changes.outputs.acceptance == 'true' && needs.changes.outputs.superseded != 'true'
     runs-on: ubuntu-latest
@@ -95,23 +96,26 @@ jobs:
     timeout-minutes: 160
     # A new push to a pull request cancels the run for its older commit. Runs on main, whether from
     # a push or the nightly schedule, share one group so they never test the same organization at
-    # once. Pull requests get a group each, so one cannot cancel another. A push to main cancels the
-    # run in progress on main, including the nightly run, because a push tests every acceptance test
-    # on a commit that includes the earlier one. The nightly run doesn't cancel a run in progress.
-    # It waits, and a later push can still replace it while it waits. A run on main tests main as it
-    # is when this job starts, so whichever run is left after the cancellations tests the tip of
-    # main, even when an older commit's run joined the group last. A nightly run that replaces a
-    # waiting push run tests that push too.
+    # once. Pull requests and merge queue entries get a group each, so one cannot cancel another or
+    # a run on main. A push to main cancels the run in progress on main, including the nightly run,
+    # because a push tests every acceptance test on a commit that includes the earlier one. The
+    # nightly run doesn't cancel a run in progress. It waits, and a later push can still replace it
+    # while it waits. A run on main tests main as it is when this job starts, so whichever run is
+    # left after the cancellations tests the tip of main, even when an older commit's run joined the
+    # group last. A nightly run that replaces a waiting push run tests that push too.
     concurrency:
-      group: ${{ github.event_name == 'pull_request_target' && format('testacc-pr-{0}', github.event.pull_request.number) || 'testacc-main' }}
+      group: >-
+        ${{ github.event_name == 'pull_request' && format('testacc-pr-{0}', github.event.pull_request.number)
+        || github.event_name == 'merge_group' && format('testacc-queue-{0}', github.event.merge_group.head_ref)
+        || 'testacc-main' }}
       cancel-in-progress: ${{ github.event_name != 'schedule' }}
     steps:
-      # A pull request tests the head commit named in the event. Runs on main check out main as it
-      # is when this job starts, not the commit that started the run.
+      # A pull request tests the head commit named in the event, and a merge queue entry the commit
+      # the event is for. Runs on main check out main as it is when this job starts, not the commit
+      # that started the run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.ref }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -122,12 +126,10 @@ jobs:
           terraform_version: latest
           terraform_wrapper: false
       - name: Record the tested commit
-        env:
-          TESTED_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
           tested=$(git rev-parse HEAD)
-          echo "Tested commit: $TESTED_REPO@$tested" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$GITHUB_EVENT_NAME" != pull_request_target ] && [ "$tested" != "$GITHUB_SHA" ]; then
+          echo "Tested commit: $tested" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$tested" != "$GITHUB_SHA" ]; then
             echo "::notice::main moved from $GITHUB_SHA to $tested before this job started, so this run tests $tested."
           fi
       - run: go mod download
@@ -144,8 +146,13 @@ jobs:
           ORGANIZATION_ID: ${{ secrets.ORGANIZATION_ID }}
           SUPABASE_API_ENDPOINT: ${{ secrets.SUPABASE_API_ENDPOINT }}
         run: |
-          # The live tests skip themselves without ORGANIZATION_ID, so say so rather than let a
-          # green run look like a passing one.
+          # The live tests skip themselves without ORGANIZATION_ID. The merge queue is the last
+          # check before main, so it fails there. Elsewhere, say so rather than let a green run
+          # look like a passing one.
+          if [ -z "$ORGANIZATION_ID" ] && [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            echo "::error::ORGANIZATION_ID is not set, so the live tests cannot run."
+            exit 1
+          fi
           [ -n "$ORGANIZATION_ID" ] || echo "::notice::ORGANIZATION_ID is not set, so the live tests will skip."
           echo "$ACC_TEST_CMD -parallel $PARALLEL -run '$RUN'" > "$RUNNER_TEMP/testacc.cmd"
           $ACC_TEST_CMD -parallel "$PARALLEL" -run "$RUN" 2>&1 | tee "$RUNNER_TEMP/testacc.log"

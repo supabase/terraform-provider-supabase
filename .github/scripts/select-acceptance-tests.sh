@@ -12,9 +12,10 @@
 # Rules:
 #   - Changes only under tools/, docs/, assets/ or templates/, or to README.md,
 #     run nothing.
-#   - On a pull request, only .go files (including _test.go files), go.mod,
-#     go.sum, .go-version, files under internal/provider/test-fixtures/ and .tf
-#     files under examples/ count. If none changed, run nothing.
+#   - On a pull request or merge queue entry (testacc.yml passes EVENT_NAME=pull_request
+#     for both), only .go files (including _test.go files), go.mod, go.sum,
+#     .go-version, files under internal/provider/test-fixtures/ and .tf files under
+#     examples/ count. If none changed, run nothing.
 #   - On a pull request, when every counted file is one of the following, run
 #     only the acceptance tests in the matching test files:
 #       - a resource, data source or function (or its test) in internal/provider

@@ -57,7 +57,7 @@ resource "supabase_edge_function_secrets" "example" {
 
 ### Read-Only
 
-- `id` (String) Reference ID of the project. It has the same value as `project_ref`.
+- `id` (String, Deprecated) Deprecated: use `project_ref`, which has the same value. `id` will be removed in the next major version.
 - `secret_digests` (Map of String) Map of each secret's name to the SHA-256 hash of its value, as hex. Supabase never returns a secret's value, so Terraform compares these hashes to notice when a secret was changed outside Terraform.
 
 <a id="nestedatt--secrets"></a>

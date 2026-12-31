@@ -88,6 +88,8 @@ func testAccPreCheck(t *testing.T) {
 }
 
 func TestResolveEndpoint(t *testing.T) {
+	t.Parallel()
+
 	const (
 		configURL = "https://api.cfg.example"
 		envURL    = "https://api.env.example"
@@ -124,9 +126,9 @@ func TestResolveEndpoint(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("SUPABASE_API_ENDPOINT", tt.env)
+			t.Parallel()
 
-			got, diags := resolveEndpoint(tt.config)
+			got, diags := resolveEndpoint(tt.config, tt.env)
 			assertAttributeErrors(t, diags, path.Root("endpoint"), tt.wantError)
 			if tt.wantError == "" && got != tt.want {
 				t.Errorf("resolveEndpoint() = %q, want %q", got, tt.want)
@@ -136,6 +138,8 @@ func TestResolveEndpoint(t *testing.T) {
 }
 
 func TestResolveAccessToken(t *testing.T) {
+	t.Parallel()
+
 	const missing = "Missing Supabase API Access Token"
 
 	tests := map[string]struct {
@@ -156,9 +160,9 @@ func TestResolveAccessToken(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("SUPABASE_ACCESS_TOKEN", tt.env)
+			t.Parallel()
 
-			got, diags := resolveAccessToken(tt.config)
+			got, diags := resolveAccessToken(tt.config, tt.env)
 			assertAttributeErrors(t, diags, path.Root("access_token"), tt.wantErrors...)
 			if len(tt.wantErrors) == 0 && got != tt.want {
 				t.Errorf("resolveAccessToken() = %q, want %q", got, tt.want)
