@@ -634,6 +634,70 @@ func TestBranchResource_UpdateKeepsPlannedValues(t *testing.T) {
 	}
 }
 
+// An imported branch has no region in state, because no API call returns it, so setting region in the configuration must
+// not replace the branch and delete its database.
+func TestAccBranchResource_importedWithRegion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		branch := fmt.Sprintf(`{"id":"%s","name":"develop","git_branch":"develop","parent_project_ref":"%s","project_ref":"%s","persistent":false}`,
+			testBranchUUID, testProjectRef, testBranchRef)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == branchesApiPath:
+			fmt.Fprintf(w, "[%s]", branch)
+		case r.Method == http.MethodGet && r.URL.Path == branchApiPath:
+			fmt.Fprintf(w, `{"ref":"%s","db_host":"db.example.com","db_port":5432,"postgres_version":"17","status":"ACTIVE_HEALTHY"}`, testBranchRef)
+		case r.Method == http.MethodPost && r.URL.Path == branchesApiPath:
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, branch)
+		case r.Method == http.MethodPatch && r.URL.Path == branchApiPath:
+			fmt.Fprint(w, branch)
+		case r.Method == http.MethodDelete && r.URL.Path == branchApiPath:
+			fmt.Fprint(w, `{"message":"ok"}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	config := func(region string) string {
+		return providerConfigForEndpoint(server.URL) + fmt.Sprintf(`
+resource "supabase_branch" "test" {
+  parent_project_ref = %q
+  git_branch         = "develop"
+  region             = %q
+}
+`, testProjectRef, region)
+	}
+	expectAction := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+			plancheck.ExpectResourceAction("supabase_branch.test", action),
+		}}
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:             config("us-east-1"),
+				ResourceName:       "supabase_branch.test",
+				ImportState:        true,
+				ImportStateId:      testProjectRef + "/" + testBranchUUID,
+				ImportStatePersist: true,
+			},
+			{
+				Config:           config("us-east-1"),
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionUpdate),
+			},
+			// Once the region is in state, changing it replaces the branch as before.
+			{
+				Config:           config("us-west-1"),
+				ConfigPlanChecks: expectAction(plancheck.ResourceActionDestroyBeforeCreate),
+			},
+		},
+	})
+}
+
 // Plans the embedded documentation examples, so a broken example fails the tests
 // before it reaches the docs. Planning new resources makes no API calls.
 func TestAccBranchResource_example(t *testing.T) {
