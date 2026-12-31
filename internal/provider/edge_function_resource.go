@@ -19,6 +19,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -36,6 +37,7 @@ import (
 	"github.com/supabase/cli/pkg/api"
 
 	"github.com/supabase/terraform-provider-supabase/internal/framework"
+	"github.com/supabase/terraform-provider-supabase/internal/retry"
 )
 
 var (
@@ -687,6 +689,16 @@ func readEdgeFunctionBundle(ctx context.Context, value types.Object) (*edgeFunct
 	return bundle, nil
 }
 
+const (
+	// Part of the API's message for a deploy that conflicts with another one.
+	concurrentDeployMessage = "deployed concurrently by another request"
+
+	// edgeFunctionDeployTimeout is how long a deploy is retried after those
+	// message. It also cancels a request in flight, so it leaves ample time for
+	// the API to bundle the function.
+	edgeFunctionDeployTimeout = 5 * time.Minute
+)
+
 // Finishes the multipart body with the function's metadata, deploys it, and saves the result.
 func submitEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, client *api.ClientWithResponses, writer *multipart.Writer, body *bytes.Buffer, meta functionMetadata) diag.Diagnostics {
 	projectRef := data.ProjectRef.ValueString()
@@ -720,21 +732,30 @@ func submitEdgeFunction(ctx context.Context, data *EdgeFunctionResourceModel, cl
 		Slug: &slug,
 	}
 
-	httpResp, err := client.V1DeployAFunctionWithBodyWithResponse(
-		ctx,
-		projectRef,
-		params,
-		writer.FormDataContentType(),
-		body,
-	)
+	var httpResp *api.V1DeployAFunctionResponse
+	// The API answers 409 Conflict when another deployment of the function gets
+	// in the way, which can happen soon after an earlier deploy. It asks for the
+	// request to be retried, and it saves nothing before answering, so sending
+	// the same deploy again is safe.
+	err = retry.WhenErrMessageContains(ctx, edgeFunctionDeployTimeout, func(ctx context.Context) error {
+		var err error
+		httpResp, err = client.V1DeployAFunctionWithBodyWithResponse(
+			ctx,
+			projectRef,
+			params,
+			writer.FormDataContentType(),
+			bytes.NewReader(body.Bytes()),
+		)
+		if err != nil {
+			return fmt.Errorf("unable to deploy edge function, got error: %w", err)
+		}
+		if httpResp.JSON201 == nil {
+			return fmt.Errorf("unable to deploy edge function, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
+		}
+		return nil
+	}, concurrentDeployMessage)
 	if err != nil {
-		msg := fmt.Sprintf("Unable to deploy edge function, got error: %s", err)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
-	}
-
-	if httpResp.JSON201 == nil {
-		msg := fmt.Sprintf("Unable to deploy edge function, got status %d: %s", httpResp.StatusCode(), httpResp.Body)
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", msg)}
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Client Error", err.Error())}
 	}
 
 	result := httpResp.JSON201

@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_edge_function: Retry a deploy that the API rejects because the function was deployed concurrently, instead of failing the apply'
+time: 2026-12-31T11:43:37-05:00
+custom:
+    PR: "583"
