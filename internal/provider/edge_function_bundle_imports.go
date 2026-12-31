@@ -12,8 +12,9 @@ import (
 
 // Matches TypeScript's verbatimModuleSyntax, as the platform does: `import type` declarations are dropped, while
 // unused imports and imports with inline `type` modifiers (`import { type T } from "./t.ts"`) are kept, so their files
-// must be deployed.
-const bundleTsconfig = `{"compilerOptions":{"verbatimModuleSyntax":true}}`
+// must be deployed. experimentalDecorators follows the function's deno.json, since each decorator syntax rejects code
+// that the other accepts.
+const bundleTsconfig = `{"compilerOptions":{"verbatimModuleSyntax":true,"experimentalDecorators":%t}}`
 
 var bundleLoaders = map[string]api.Loader{
 	".ts":  api.LoaderTS,
@@ -36,7 +37,7 @@ func isBundleCode(name string) bool {
 // or imports dynamically with a literal (dynamic imports built from variables are left to
 // `include`): import x from "a", import "a", export * from "a",
 // import("a"), and the same with import attributes. Type-only imports aren't included.
-func scanImportSpecifiers(name, source string) ([]string, error) {
+func scanImportSpecifiers(name, source string, experimentalDecorators bool) ([]string, error) {
 	loader, ok := bundleLoaders[path.Ext(name)]
 	if !ok {
 		return nil, fmt.Errorf("%s isn't a JavaScript or TypeScript file", name)
@@ -51,7 +52,7 @@ func scanImportSpecifiers(name, source string) ([]string, error) {
 		LogLevel:    api.LogLevelSilent,
 		Format:      api.FormatESModule,
 		Platform:    api.PlatformNeutral,
-		TsconfigRaw: bundleTsconfig,
+		TsconfigRaw: fmt.Sprintf(bundleTsconfig, experimentalDecorators),
 	})
 	if len(result.Errors) > 0 {
 		messages := make([]string, 0, len(result.Errors))

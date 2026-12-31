@@ -32,6 +32,8 @@ type bundleBuilder struct {
 	bundle    *edgeFunctionBundle
 	imports   *bundleImportMap
 	queue     []string
+	// Set by compilerOptions.experimentalDecorators in the function's deno.json.
+	experimentalDecorators bool
 }
 
 // Collects the entrypoint, the import map and lock file next to it, the files matching the
@@ -180,6 +182,7 @@ func (b *bundleBuilder) addImportMap(dir string) error {
 			return fmt.Errorf("unable to parse %s: %w", b.localPath(name), err)
 		}
 		b.imports = newBundleImportMap(dir, config)
+		b.experimentalDecorators = config.CompilerOptions["experimentalDecorators"] == true
 		if config.ImportMap != "" && !config.hasImports {
 			if err := b.addSeparateImportMap(name, config.ImportMap); err != nil {
 				return err
@@ -216,7 +219,7 @@ func (b *bundleBuilder) addSeparateImportMap(configName, importMap string) error
 
 // Adds the local modules that a code file imports.
 func (b *bundleBuilder) addImports(name string) error {
-	specifiers, err := scanImportSpecifiers(name, string(b.bundle.Files[name]))
+	specifiers, err := scanImportSpecifiers(name, string(b.bundle.Files[name]), b.experimentalDecorators)
 	if err != nil {
 		return fmt.Errorf("unable to parse %s: %w", b.localPath(name), err)
 	}
@@ -444,9 +447,10 @@ func canMatchBelow(pattern, dir []string) bool {
 }
 
 type bundleImportMapConfig struct {
-	Imports   jsonObjectEntries[string]                    `json:"imports"`
-	Scopes    jsonObjectEntries[jsonObjectEntries[string]] `json:"scopes"`
-	ImportMap string                                       `json:"importMap"`
+	Imports         jsonObjectEntries[string]                    `json:"imports"`
+	Scopes          jsonObjectEntries[jsonObjectEntries[string]] `json:"scopes"`
+	ImportMap       string                                       `json:"importMap"`
+	CompilerOptions map[string]any                               `json:"compilerOptions"`
 	// Whether imports or scopes are set.
 	hasImports bool
 }

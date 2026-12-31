@@ -70,7 +70,7 @@ func TestScanImportSpecifiers(t *testing.T) {
 			if file == "" {
 				file = "index.ts"
 			}
-			got, err := scanImportSpecifiers(file, tc.source)
+			got, err := scanImportSpecifiers(file, tc.source, false)
 			if err != nil {
 				t.Fatalf("scanImportSpecifiers: %v", err)
 			}
@@ -84,7 +84,7 @@ func TestScanImportSpecifiers(t *testing.T) {
 func TestScanImportSpecifiers_SyntaxError(t *testing.T) {
 	t.Parallel()
 
-	_, err := scanImportSpecifiers("index.ts", "import { from \"./a.ts\"")
+	_, err := scanImportSpecifiers("index.ts", "import { from \"./a.ts\"", false)
 	if err == nil || !strings.Contains(err.Error(), "line 1") {
 		t.Errorf("error = %v, want one naming line 1", err)
 	}
@@ -582,6 +582,58 @@ func TestBuildEdgeFunctionBundle_ImportMapFiles(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestBuildEdgeFunctionBundle_Decorators(t *testing.T) {
+	t.Parallel()
+
+	const (
+		parameter     = `class A { constructor(@inject("dep") dep: string) {} }`
+		privateMethod = `class A { @log #run() {} }`
+		experimental  = `{"compilerOptions": {"experimentalDecorators": true}}`
+	)
+	for name, tc := range map[string]struct {
+		files   map[string]string
+		wantErr string
+	}{
+		"experimental decorators in deno.json": {
+			files: map[string]string{"hello/deno.json": experimental, "hello/service.ts": parameter},
+		},
+		"experimental decorators in deno.jsonc with a separate import map": {
+			files: map[string]string{
+				"hello/deno.jsonc":      `{"compilerOptions": {"experimentalDecorators": true}, "importMap": "./import_map.json"}`,
+				"hello/import_map.json": `{"imports": {}}`,
+				"hello/service.ts":      parameter,
+			},
+		},
+		"parameter decorator without the option": {
+			files:   map[string]string{"hello/service.ts": parameter},
+			wantErr: "Parameter decorators only work when experimental decorators are enabled",
+		},
+		"standard decorator without the option": {
+			files: map[string]string{"hello/deno.json": `{"compilerOptions": {}}`, "hello/service.ts": privateMethod},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.files["hello/index.ts"] = `import "./service.ts"`
+			dir := writeTestFiles(t, t.TempDir(), tc.files)
+
+			bundle, err := buildEdgeFunctionBundle(dir, "hello/index.ts", nil)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("buildEdgeFunctionBundle: %v", err)
+			}
+			if names := bundle.Names(); !slices.Contains(names, "hello/service.ts") {
+				t.Errorf("files = %q, want hello/service.ts among them", names)
+			}
+		})
+	}
 }
 
 func TestBuildEdgeFunctionBundle_Symlinks(t *testing.T) {
