@@ -349,71 +349,42 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 	}
 }
 
-func TestProjectResource_readForceDestroy(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]struct {
-		prior types.Bool
-		want  types.Bool
-	}{
-		// An imported project, or one saved before force_destroy was added.
-		"null becomes the default": {
-			prior: types.BoolNull(),
-			want:  types.BoolValue(false),
-		},
-		"true is kept": {
-			prior: types.BoolValue(true),
-			want:  types.BoolValue(true),
-		},
+func TestAccProjectResource_upgradeForceDestroy(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
 	}
 
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	rName := acctest.RandomName()
+	// Must be valid for both 1.11.1 and the current provider: no force_destroy, no write-only attributes.
+	cfg := fmt.Sprintf(`
+resource "supabase_project" "test" {
+  organization_id   = %q
+  name              = %q
+  database_password = "barbaz"
+  region            = "us-east-1"
+}
+`, organizationID, rName)
 
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				switch {
-				case r.Method == http.MethodGet && r.URL.Path == projectApiPath:
-					_, _ = fmt.Fprintf(w, `{"id":%q,"name":"foo","organization_id":"continued-brown-smelt","region":"us-east-1"}`, testProjectRef)
-				case r.Method == http.MethodGet && r.URL.Path == apiKeysApiPath+"/legacy":
-					_, _ = w.Write([]byte(`{"enabled":false}`))
-				case r.Method == http.MethodGet && r.URL.Path == billingApiPath:
-					_, _ = w.Write([]byte(`{"selected_addons":[],"available_addons":[]}`))
-				default:
-					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-					w.WriteHeader(http.StatusInternalServerError)
-				}
-			}))
-			defer server.Close()
-
-			client, err := api.NewClientWithResponses(server.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			r := newTestProjectResource(t, client)
-			s := testResourceSchema(t, r)
-			state := tfsdk.State{Schema: s, Raw: testObjectValue(t, s, map[string]string{"id": testProjectRef})}
-			if diags := state.SetAttribute(t.Context(), path.Root("force_destroy"), tc.prior); diags.HasError() {
-				t.Fatalf("setting force_destroy: %v", diags)
-			}
-
-			resp := &fwresource.ReadResponse{State: state}
-			r.Read(t.Context(), fwresource.ReadRequest{State: state}, resp)
-			if resp.Diagnostics.HasError() {
-				t.Fatalf("unexpected error: %v", resp.Diagnostics)
-			}
-
-			var got types.Bool
-			if diags := resp.State.GetAttribute(t.Context(), path.Root("force_destroy"), &got); diags.HasError() {
-				t.Fatalf("reading force_destroy: %v", diags)
-			}
-			if !got.Equal(tc.want) {
-				t.Errorf("force_destroy in state = %s, want %s", got, tc.want)
-			}
-		})
-	}
+	resource.ParallelTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				// The last release before force_destroy existed (added in 1.12.0).
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"supabase": {Source: "supabase/supabase", VersionConstraint: "1.11.1"},
+				},
+				Config: cfg,
+			},
+			{
+				// State from 1.11.1 has no force_destroy. Upgrading must not plan a change.
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+				Config:                   cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
 }
 
 // The API never returns the password, so this test can't check what was sent.
