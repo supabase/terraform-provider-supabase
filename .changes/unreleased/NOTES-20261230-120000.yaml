@@ -2,4 +2,4 @@ kind: NOTES
 body: 'resource/supabase_edge_function_secrets: Deprecate `id`, which has the same value as `project_ref`. Use `project_ref` instead. `id` will be removed in a future major version'
 time: 2026-12-30T12:00:00-05:00
 custom:
-    PR: ""
+    PR: "578"
