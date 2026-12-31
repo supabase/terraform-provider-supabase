@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'data-source/supabase_edge_function_bundle: Accept parameter decorators when the function''s `deno.json` sets `experimentalDecorators`, instead of failing the plan'
+time: 2026-12-31T20:43:00+05:30
+custom:
+    PR: "582"
