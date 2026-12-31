@@ -99,10 +99,10 @@ jobs:
     # once. Pull requests and merge queue entries get a group each, so one cannot cancel another or
     # a run on main. A push to main cancels the run in progress on main, including the nightly run,
     # because a push tests every acceptance test on a commit that includes the earlier one. The
-    # nightly run doesn't cancel a run in progress. It waits, and a later push can still replace it while it waits. A run on main tests main as it
-    # is when this job starts, so whichever run is left after the cancellations tests the tip of
-    # main, even when an older commit's run joined the group last. A nightly run that replaces a
-    # waiting push run tests that push too.
+    # nightly run doesn't cancel a run in progress. It waits, and a later push can still replace it
+    # while it waits. A run on main tests main as it is when this job starts, so whichever run is
+    # left after the cancellations tests the tip of main, even when an older commit's run joined the
+    # group last. A nightly run that replaces a waiting push run tests that push too.
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && format('testacc-pr-{0}', github.event.pull_request.number)

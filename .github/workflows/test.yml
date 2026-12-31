@@ -74,14 +74,17 @@ jobs:
   #   - push to main and nightly: every test.
   #   - merge queue entry: the tests for changed files. This is the only run with secrets for pull
   #     requests from forks and from Dependabot, and it starts after review.
-  #   - pull request from a branch in this repository: the tests for changed files, on each push.
+  #   - pull request from a branch in this repository: the tests for changed files, on each push by
+  #     a person. Pushes by bots wait for the merge queue, so no app gets the secrets before review.
+  #     Dependabot's pull requests always wait, even when a person pushes to them.
   testacc:
     name: Terraform Provider Acceptance Tests
     needs: build
     if: >-
       github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login != 'dependabot[bot]')
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.sender.type != 'Bot')
     permissions:
       contents: read
     uses: ./.github/workflows/testacc.yml
