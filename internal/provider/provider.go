@@ -93,10 +93,10 @@ func (p *SupabaseProvider) Configure(ctx context.Context, req provider.Configure
 
 	// Configuration values are now available.
 
-	apiEndpoint, diags := resolveEndpoint(data.Endpoint)
+	apiEndpoint, diags := resolveEndpoint(data.Endpoint, os.Getenv(client.EndpointEnvVar))
 	resp.Diagnostics.Append(diags...)
 	// Intentionally not returning here so Terraform can also evaluate access_token errors.
-	accessToken, diags := resolveAccessToken(data.AccessToken)
+	accessToken, diags := resolveAccessToken(data.AccessToken, os.Getenv(client.AccessTokenEnvVar))
 	resp.Diagnostics.Append(diags...)
 
 	if resp.Diagnostics.HasError() {
@@ -135,8 +135,8 @@ func (p *SupabaseProvider) Configure(ctx context.Context, req provider.Configure
 	resp.EphemeralResourceData = client
 }
 
-// resolveEndpoint returns the API endpoint from the provider config, then SUPABASE_API_ENDPOINT, then the default.
-func resolveEndpoint(config types.String) (string, diag.Diagnostics) {
+// resolveEndpoint returns the API endpoint from the provider config, then env (the value of SUPABASE_API_ENDPOINT), then the default.
+func resolveEndpoint(config types.String, env string) (string, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
 	if config.IsUnknown() {
@@ -150,7 +150,7 @@ func resolveEndpoint(config types.String) (string, diag.Diagnostics) {
 		return "", diags
 	}
 
-	endpoint := os.Getenv(client.EndpointEnvVar)
+	endpoint := env
 	if !config.IsNull() {
 		endpoint = config.ValueString()
 	}
@@ -196,9 +196,10 @@ func resolveEndpoint(config types.String) (string, diag.Diagnostics) {
 	return endpoint, diags
 }
 
-// resolveAccessToken returns the access token from the provider config, then
-// SUPABASE_ACCESS_TOKEN, with surrounding whitespace removed. A token is required.
-func resolveAccessToken(config types.String) (string, diag.Diagnostics) {
+// resolveAccessToken returns the access token from the provider config, then env
+// (the value of SUPABASE_ACCESS_TOKEN), with surrounding whitespace removed. A
+// token is required.
+func resolveAccessToken(config types.String, env string) (string, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
 	if config.IsUnknown() {
@@ -210,7 +211,7 @@ func resolveAccessToken(config types.String) (string, diag.Diagnostics) {
 		)
 		return "", diags
 	}
-	token := os.Getenv(client.AccessTokenEnvVar)
+	token := env
 	if !config.IsNull() {
 		token = config.ValueString()
 	}
