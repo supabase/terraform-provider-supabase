@@ -34,8 +34,13 @@ func testAccUniqueSuffix() string {
 	return strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 }
 
-// sharedProjectWaitTimeout is how long the shared project gets to become healthy.
-const sharedProjectWaitTimeout = 15 * time.Minute
+const (
+	// sharedProjectCreateTimeout is how long the shared project gets to become healthy. It matches the default create
+	// timeout of supabase_project, because creating a project can be slow.
+	sharedProjectCreateTimeout = 30 * time.Minute
+	// sharedProjectDeleteTimeout bounds the delete of a project a test created.
+	sharedProjectDeleteTimeout = 15 * time.Minute
+)
 
 // testAccSharedProject returns the ref of the shared project, creating it on first use and waiting until it is
 // healthy. It skips the test unless TF_ACC is set, like resource.Test, so unit test runs never create a project.
@@ -56,6 +61,8 @@ const sharedProjectWaitTimeout = 15 * time.Minute
 //
 // Tests using it share the project, so they must not change project-wide state, such as the project's default keys
 // or settings, and must give their objects unique names. A test that does either creates its own project instead.
+// Adding an API key or a secret raises the version of every edge function in the project, so don't expect exact
+// function versions.
 func testAccSharedProject(t *testing.T, organizationID string) string {
 	t.Helper()
 
@@ -93,7 +100,7 @@ func createSharedProject(ctx context.Context, organizationID string) (string, er
 
 	ref := data.Id.ValueString()
 	log.Printf("[INFO] Created shared test project %q (id: %s)", data.Name.ValueString(), ref)
-	if diags := wait.ProjectActive(ctx, ref, client, sharedProjectWaitTimeout); diags.HasError() {
+	if diags := wait.ProjectActive(ctx, ref, client, sharedProjectCreateTimeout); diags.HasError() {
 		return ref, fmt.Errorf("waiting for project %s to become healthy: %w", ref, diagnosticsError(diags))
 	}
 	return ref, nil
@@ -129,7 +136,7 @@ func deleteTestProject(ref string) error {
 	}
 	// Bound the delete, so a stalled request ends with an error instead of hanging the run until go test kills it.
 	// The bound is longer than the delete's own wait, so that wait times out first.
-	ctx, cancel := context.WithTimeout(context.Background(), sharedProjectWaitTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), sharedProjectDeleteTimeout)
 	defer cancel()
 	return deleteWithResource(ctx, client, NewProjectResource, map[string]any{
 		"id":            ref,
