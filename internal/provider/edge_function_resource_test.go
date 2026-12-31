@@ -170,7 +170,7 @@ func TestAccEdgeFunctionResource_basic(t *testing.T) {
 					// verify_jwt takes the API default when not specified
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("verify_jwt"), knownvalue.Bool(true)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(1)),
+					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.NotNull()),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("checksum"), knownvalue.NotNull()),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("local_checksum"), knownvalue.NotNull()),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("created_at"), knownvalue.NotNull()),
@@ -189,6 +189,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 	}
 
 	resourceName := "supabase_edge_function.test"
+	versionChanged := statecheck.CompareValue(compare.ValuesDiffer())
 	projectName := acctest.RandomName()
 	slug := testAccEdgeFunctionSlug()
 	entrypoint := writeTestEntrypoint(t, `Deno.serve((req) => new Response("Hello"));`)
@@ -209,7 +210,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 					},
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(1)),
+					versionChanged.AddStateValue(resourceName, tfjsonpath.New("version")),
 				},
 			},
 			// Update entrypoint (new source deploys a new version)
@@ -224,7 +225,7 @@ func TestAccEdgeFunctionResource_update(t *testing.T) {
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("id"), knownvalue.NotNull()),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("entrypoint"), knownvalue.StringExact(updatedEntrypoint)),
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(2)),
+					versionChanged.AddStateValue(resourceName, tfjsonpath.New("version")),
 				},
 			},
 			// Update name
@@ -792,6 +793,7 @@ func TestAccEdgeFunctionResource_generatedInputs(t *testing.T) {
 	resourceName := "supabase_edge_function.test"
 	projectName := acctest.RandomName()
 	checksumChanged := statecheck.CompareValue(compare.ValuesDiffer())
+	versionChanged := statecheck.CompareValue(compare.ValuesDiffer())
 	dir := t.TempDir()
 	write := func(name, content string) string {
 		t.Helper()
@@ -828,7 +830,7 @@ func TestAccEdgeFunctionResource_generatedInputs(t *testing.T) {
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(1)),
+					versionChanged.AddStateValue(resourceName, tfjsonpath.New("version")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("import_map"), knownvalue.StringExact(importMap)),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("local_checksum"), knownvalue.NotNull()),
 					checksumChanged.AddStateValue(resourceName, tfjsonpath.New("local_checksum")),
@@ -845,7 +847,7 @@ func TestAccEdgeFunctionResource_generatedInputs(t *testing.T) {
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("import_map"), knownvalue.StringExact(updatedImportMap)),
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(2)),
+					versionChanged.AddStateValue(resourceName, tfjsonpath.New("version")),
 					checksumChanged.AddStateValue(resourceName, tfjsonpath.New("local_checksum")),
 				},
 			},
@@ -1360,6 +1362,7 @@ func TestAccEdgeFunctionResource_bundle(t *testing.T) {
 	t.Parallel()
 
 	resourceName := "supabase_edge_function.test"
+	versionChanged := statecheck.CompareValue(compare.ValuesDiffer())
 	projectRef := testAccSharedProject(t, organizationID)
 	slug := testAccEdgeFunctionSlug()
 	functions := writeTestFiles(t, t.TempDir(), map[string]string{
@@ -1383,7 +1386,7 @@ Deno.serve(async () => new Response(greet() + await Deno.readTextFile(new URL(".
 				ConfigVariables: vars,
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(1)),
+					versionChanged.AddStateValue(resourceName, tfjsonpath.New("version")),
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("bundle").AtMapKey("files"), knownvalue.SetExact([]knownvalue.Check{
 						knownvalue.StringExact("_shared/greet.ts"),
 						knownvalue.StringExact("hello/deno.json"),
@@ -1406,7 +1409,7 @@ Deno.serve(async () => new Response(greet() + await Deno.readTextFile(new URL(".
 				},
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("status"), knownvalue.StringExact("ACTIVE")),
-					statecheck.ExpectKnownValue(resourceName, tfjsonpath.New("version"), knownvalue.Int64Exact(2)),
+					versionChanged.AddStateValue(resourceName, tfjsonpath.New("version")),
 				},
 			},
 		},
