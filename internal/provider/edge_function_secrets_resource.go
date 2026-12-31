@@ -157,8 +157,9 @@ func (r *edgeFunctionSecretsResource) Schema(ctx context.Context, req resource.S
 				},
 			},
 			"id": schema.StringAttribute{
-				MarkdownDescription: "Reference ID of the project. It has the same value as `project_ref`.",
+				MarkdownDescription: "Deprecated: use `project_ref`, which has the same value. `id` will be removed in the next major version.",
 				Computed:            true,
+				DeprecationMessage:  "Use project_ref instead, which has the same value. id will be removed in the next major version.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
@@ -251,7 +252,8 @@ func (r *edgeFunctionSecretsResource) Read(ctx context.Context, req resource.Rea
 		return
 	}
 
-	data.ProjectRef = data.Id
+	// State keeps id in step with project_ref until id is removed.
+	data.Id = data.ProjectRef
 
 	tflog.Trace(ctx, "read edge function secrets")
 

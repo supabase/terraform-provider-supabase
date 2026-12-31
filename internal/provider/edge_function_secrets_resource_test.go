@@ -60,13 +60,13 @@ func testAccSecretChecks(resourceName string, secrets ...testAccSecret) []statec
 	}
 }
 
-func testAccEdgeFunctionSecretsImportStateID(projectResource string) testresource.ImportStateIdFunc {
+func testAccEdgeFunctionSecretsImportStateID(secretsResource string) testresource.ImportStateIdFunc {
 	return func(s *terraform.State) (string, error) {
-		project, ok := s.RootModule().Resources[projectResource]
+		secrets, ok := s.RootModule().Resources[secretsResource]
 		if !ok {
-			return "", fmt.Errorf("resource %s not found in state", projectResource)
+			return "", fmt.Errorf("resource %s not found in state", secretsResource)
 		}
-		return project.Primary.ID, nil
+		return secrets.Primary.Attributes["project_ref"], nil
 	}
 }
 
@@ -117,8 +117,10 @@ func TestAccEdgeFunctionSecretsResource_basic(t *testing.T) {
 				ResourceName:            resourceName,
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateIdFunc:       testAccEdgeFunctionSecretsImportStateID(projectResourceName),
+				ImportStateIdFunc:       testAccEdgeFunctionSecretsImportStateID(resourceName),
 				ImportStateVerifyIgnore: []string{"secrets"},
+				// The test framework matches on id by default, which is deprecated.
+				ImportStateVerifyIdentifierAttribute: "project_ref",
 			},
 		},
 	})
