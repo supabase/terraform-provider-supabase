@@ -95,10 +95,11 @@ jobs:
   # The required status check for the acceptance tests. The checks of the job above have names that
   # depend on the run, and none report when it is skipped, so branch protection requires this one.
   # It passes when the tests passed or did not need to run, such as on a pull request from a fork.
+  # It skips runs on main, where a newer push cancels the older run on purpose.
   testacc-result:
     name: Acceptance Tests Result
     needs: [build, testacc]
-    if: always()
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
