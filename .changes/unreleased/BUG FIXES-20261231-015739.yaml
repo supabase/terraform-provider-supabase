@@ -1,0 +1,5 @@
+kind: BUG FIXES
+body: 'resource/supabase_project: Stop showing `force_destroy` as a change after an upgrade from 1.11.1 or older, or after an import'
+time: 2026-12-31T01:57:39Z
+custom:
+    PR: "577"

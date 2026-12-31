@@ -74,8 +74,8 @@ func TestAccProjectResource_basic(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 
-				// database_password and force_destroy are not returned by the API
-				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
+				// database_password is not returned by the API
+				ImportStateVerifyIgnore: []string{"database_password"},
 			},
 		},
 	})
@@ -168,8 +168,8 @@ func TestAccProjectResource_update(t *testing.T) {
 				ImportState:       true,
 				ImportStateVerify: true,
 
-				// database_password and force_destroy are not returned by the API
-				ImportStateVerifyIgnore: []string{"database_password", "force_destroy"},
+				// database_password is not returned by the API
+				ImportStateVerifyIgnore: []string{"database_password"},
 			},
 		},
 	})
@@ -349,6 +349,44 @@ func TestProjectResource_forceDestroy(t *testing.T) {
 	}
 }
 
+func TestAccProjectResource_upgradeForceDestroy(t *testing.T) {
+	organizationID := os.Getenv("ORGANIZATION_ID")
+	if organizationID == "" {
+		t.Skip("Organization ID not set")
+	}
+
+	rName := acctest.RandomName()
+	// Must be valid for both 1.11.1 and the current provider: no force_destroy, no write-only attributes.
+	cfg := fmt.Sprintf(`
+resource "supabase_project" "test" {
+  organization_id   = %q
+  name              = %q
+  database_password = "barbaz"
+  region            = "us-east-1"
+}
+`, organizationID, rName)
+
+	resource.ParallelTest(t, resource.TestCase{
+		Steps: []resource.TestStep{
+			{
+				// The last release before force_destroy existed (added in 1.12.0).
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"supabase": {Source: "supabase/supabase", VersionConstraint: "1.11.1"},
+				},
+				Config: cfg,
+			},
+			{
+				// State from 1.11.1 has no force_destroy. Upgrading must not plan a change.
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactoriesActual,
+				Config:                   cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+		},
+	})
+}
+
 // The API never returns the password, so this test can't check what was sent.
 // TestProjectResource_updatePassword and TestCreateProject_password check that.
 func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
@@ -413,8 +451,6 @@ func TestAccProjectResource_writeOnlyPassword(t *testing.T) {
 				ImportStateVerifyIgnore: []string{
 					// The API doesn't return the password, so its version counter can't be imported.
 					"database_password_wo_version",
-					// force_destroy is not returned by the API either.
-					"force_destroy",
 				},
 			},
 			// Bumping the version rotates the password in place.
