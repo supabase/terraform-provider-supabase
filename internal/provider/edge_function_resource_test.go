@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -34,6 +36,7 @@ import (
 	"gopkg.in/h2non/gock.v1"
 
 	"github.com/supabase/terraform-provider-supabase/internal/acctest"
+	"github.com/supabase/terraform-provider-supabase/internal/testhttp"
 )
 
 func mockMultipartBodyResponse(t *testing.T, projectRef, slug, entrypointPath string, files map[string]string) {
@@ -1242,6 +1245,77 @@ func TestDeployEdgeFunction_Bundle(t *testing.T) {
 	}
 	if checksum := bundle.Attributes()["checksum"]; !data.LocalChecksum.Equal(checksum) {
 		t.Errorf("local_checksum = %s, want the bundle's %s", data.LocalChecksum, checksum)
+	}
+}
+
+// A deploy that conflicts with another deployment is retried, because the API
+// rejects it before saving anything.
+func TestDeployEdgeFunction_Conflict(t *testing.T) {
+	t.Parallel()
+
+	conflict := func(message string) testhttp.Reply {
+		return testhttp.Reply{Status: http.StatusConflict, Body: fmt.Sprintf(`{"message":"%s"}`, message)}
+	}
+	concurrent := conflict("Function was deployed concurrently by another request, please retry")
+	deployed := testhttp.Reply{Status: http.StatusCreated, Body: fmt.Sprintf(
+		`{"id":"%s","slug":"%s","name":"%s","status":"ACTIVE","version":2}`,
+		testThirdPartyAuthUUID, functionSlug, functionSlug)}
+
+	for name, tc := range map[string]struct {
+		replies   []testhttp.Reply
+		wantCalls int // Exact number of deploys; 0 means more than one.
+		wantError string
+	}{
+		"deployed concurrently": {replies: []testhttp.Reply{concurrent, deployed}, wantCalls: 2},
+		"gives up":              {replies: []testhttp.Reply{concurrent}, wantError: "deployed concurrently"},
+		"other conflict":        {replies: []testhttp.Reply{conflict("deployment already exists")}, wantCalls: 1, wantError: "status 409"},
+		"other errors":          {replies: []testhttp.Reply{{Status: http.StatusInternalServerError}}, wantCalls: 1, wantError: "status 500"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// Built outside the bubble: the bundler's goroutines outlive it.
+			bundle := testBundleObject(t, writeTestBundleTree(t), "hello/index.ts")
+			synctest.Test(t, func(t *testing.T) {
+				replies := testhttp.NewSequence(tc.replies...)
+				var bodies [][]byte
+				client := testhttp.NewClient(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodPost || r.URL.Path != "/v1/projects/"+testProjectRef+"/functions/deploy" {
+						t.Errorf("unexpected request %s %s", r.Method, r.URL)
+					}
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Errorf("read request body: %v", err)
+					}
+					bodies = append(bodies, body)
+					replies.Next().Write(w)
+				})
+				data := EdgeFunctionResourceModel{
+					ProjectRef: types.StringValue(testProjectRef),
+					Slug:       types.StringValue(functionSlug),
+					Bundle:     bundle,
+				}
+
+				diags := deployEdgeFunction(t.Context(), &data, client)
+
+				switch {
+				case tc.wantError == "" && diags.HasError():
+					t.Errorf("deployEdgeFunction: %v", diags)
+				case tc.wantError != "" && (!diags.HasError() || !strings.Contains(diags[0].Detail(), tc.wantError)):
+					t.Errorf("deployEdgeFunction = %v, want an error with %q", diags, tc.wantError)
+				}
+				if tc.wantCalls == 0 && len(bodies) < 2 {
+					t.Errorf("deploys = %d, want more than one", len(bodies))
+				}
+				if tc.wantCalls != 0 && len(bodies) != tc.wantCalls {
+					t.Fatalf("deploys = %d, want %d", len(bodies), tc.wantCalls)
+				}
+				for _, body := range bodies[1:] {
+					if !bytes.Equal(body, bodies[0]) {
+						t.Error("a retry sent a different body")
+					}
+				}
+			})
+		})
 	}
 }
 
